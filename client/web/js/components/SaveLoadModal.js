@@ -49,7 +49,7 @@ export class SaveLoadModal {
     this.content.classList.add('scale-95');
     setTimeout(() => {
       this.backdrop.classList.add('hidden');
-    }, 300); // matches duration-300
+    }, 180); // Asymmetric exit: 180ms fast response
   }
 
   async renderSaves() {

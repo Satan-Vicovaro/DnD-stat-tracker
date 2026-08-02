@@ -1,12 +1,12 @@
-<div id="payment-modal-backdrop" class="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center hidden opacity-0 transition-opacity duration-300">
-  <div class="bg-gray-800 rounded-xl shadow-2xl border border-gray-600 w-full max-w-md p-6 transform scale-95 transition-transform duration-300" id="payment-modal-content">
+<div id="payment-modal-backdrop" class="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center hidden opacity-0 transition-opacity duration-200 ease-out" role="dialog" aria-modal="true" aria-labelledby="payment-modal-title">
+  <div class="bg-gray-800 rounded-xl shadow-2xl border border-gray-600 w-full max-w-md p-6 transform scale-95 modal-content-transition" id="payment-modal-content">
     <div class="flex justify-between items-start mb-4 border-b border-gray-700 pb-4">
       <div>
-        <h2 class="text-2xl font-bold text-white uppercase tracking-wide">Płatność</h2>
-        <p class="text-gray-400 text-sm mt-1">Przedmiot: <span id="payment-item-name" class="text-indigo-400 font-semibold">---</span></p>
-        <p class="text-gray-500 text-xs mt-1">Sugerowana cena: <span id="payment-item-cost" class="text-gray-300">---</span></p>
+        <h2 id="payment-modal-title" class="text-2xl font-bold text-white uppercase tracking-wide">Płatność</h2>
+        <p class="text-gray-300 text-sm mt-1">Przedmiot: <span id="payment-item-name" class="text-amber-400 font-semibold">---</span></p>
+        <p class="text-gray-400 text-xs mt-1">Sugerowana cena: <span id="payment-item-cost" class="text-gray-200">---</span></p>
       </div>
-      <button id="payment-modal-close" class="text-gray-400 hover:text-white transition-colors">
+      <button id="payment-modal-close" class="text-gray-400 hover:text-white transition-colors p-1" aria-label="Zamknij">
         <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
       </button>
     </div>

@@ -1,7 +1,7 @@
 <div id="item-editor-modal-backdrop"
-  class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center hidden opacity-0 transition-opacity duration-300 overflow-y-auto py-10">
+  class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center hidden opacity-0 transition-opacity duration-200 ease-out overflow-y-auto py-10" role="dialog" aria-modal="true" aria-labelledby="item-editor-title">
   <div
-    class="bg-gray-800 rounded-xl shadow-2xl border border-indigo-500/50 w-full max-w-4xl p-6 transform scale-95 transition-transform duration-300 relative my-auto"
+    class="bg-gray-800 rounded-xl shadow-2xl border border-amber-500/40 w-full max-w-4xl p-6 transform scale-95 modal-content-transition relative my-auto"
     id="item-editor-modal-content">
 
     <div class="flex justify-between items-start mb-6 border-b border-gray-700 pb-4">
@@ -10,7 +10,7 @@
         <p class="text-gray-400 text-sm mt-1">Skonfiguruj właściwości i statystyki</p>
       </div>
       <button id="item-editor-modal-close"
-        class="text-gray-400 hover:text-white transition-colors bg-gray-700 hover:bg-gray-600 rounded-full p-1">
+        class="text-gray-400 hover:text-white transition-colors bg-gray-700 hover:bg-gray-600 rounded-full p-1" aria-label="Zamknij">
         <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
         </svg>
@@ -21,36 +21,36 @@
 
       <!-- Basic Info -->
       <div class="space-y-4 bg-gray-900 p-4 rounded border border-gray-700">
-        <h3 class="text-indigo-400 font-bold uppercase text-xs tracking-wider mb-2">1. Podstawowe Informacje</h3>
+        <h3 class="text-amber-400 font-bold uppercase text-xs tracking-wider mb-2">1. Podstawowe Informacje</h3>
         <div class="grid grid-cols-2 gap-4">
           <div class="col-span-2 md:col-span-1">
-            <label class="block text-gray-400 text-xs font-bold mb-1">Nazwa</label>
+            <label class="block text-gray-300 text-xs font-bold mb-1">Nazwa</label>
             <input type="text" id="item-editor-name"
-              class="w-full bg-gray-800 border border-gray-600 text-white rounded px-3 py-2 focus:outline-none focus:border-indigo-500">
+              class="w-full bg-gray-800 border border-gray-600 text-white rounded px-3 py-2 focus:outline-none focus:border-amber-500">
           </div>
           <div class="col-span-2 md:col-span-1">
-            <label class="block text-gray-400 text-xs font-bold mb-1">Typ Przedmiotu</label>
+            <label class="block text-gray-300 text-xs font-bold mb-1">Typ Przedmiotu</label>
             <select id="item-editor-type"
-              class="w-full bg-gray-800 border border-gray-600 text-white rounded px-3 py-2 focus:outline-none focus:border-indigo-500">
+              class="w-full bg-gray-800 border border-gray-600 text-white rounded px-3 py-2 focus:outline-none focus:border-amber-500">
               <option value="Misc">Różne</option>
               <option value="Weapon">Broń</option>
               <option value="Armor">Zbroja</option>
             </select>
           </div>
           <div class="col-span-2">
-            <label class="block text-gray-400 text-xs font-bold mb-1">Opis</label>
+            <label class="block text-gray-300 text-xs font-bold mb-1">Opis</label>
             <textarea id="item-editor-desc" rows="2"
-              class="w-full bg-gray-800 border border-gray-600 text-white rounded px-3 py-2 focus:outline-none focus:border-indigo-500"></textarea>
+              class="w-full bg-gray-800 border border-gray-600 text-white rounded px-3 py-2 focus:outline-none focus:border-amber-500"></textarea>
           </div>
           <div class="col-span-2 md:col-span-1">
-            <label class="block text-gray-400 text-xs font-bold mb-1">Zajmowane Miejsce</label>
+            <label class="block text-gray-300 text-xs font-bold mb-1">Zajmowane Miejsce</label>
             <input type="number" id="item-editor-space" step="0.5" min="0"
-              class="w-full bg-gray-800 border border-gray-600 text-white rounded px-3 py-2 focus:outline-none focus:border-indigo-500">
+              class="w-full bg-gray-800 border border-gray-600 text-white rounded px-3 py-2 focus:outline-none focus:border-amber-500">
           </div>
           <div class="col-span-2 md:col-span-1">
-            <label class="block text-gray-400 text-xs font-bold mb-1">Ilość w stosie</label>
+            <label class="block text-gray-300 text-xs font-bold mb-1">Ilość w stosie</label>
             <input type="number" id="item-editor-quantity" min="1" value="1"
-              class="w-full bg-gray-800 border border-gray-600 text-white rounded px-3 py-2 focus:outline-none focus:border-indigo-500">
+              class="w-full bg-gray-800 border border-gray-600 text-white rounded px-3 py-2 focus:outline-none focus:border-amber-500">
           </div>
         </div>
       </div>
@@ -58,9 +58,9 @@
       <!-- Modifiers -->
       <div class="space-y-4 bg-gray-900 p-4 rounded border border-gray-700">
         <div class="flex justify-between items-center mb-2">
-          <h3 class="text-indigo-400 font-bold uppercase text-xs tracking-wider">2. Modyfikatory Statystyk</h3>
+          <h3 class="text-amber-400 font-bold uppercase text-xs tracking-wider">2. Modyfikatory Statystyk</h3>
           <button id="btn-add-modifier"
-            class="text-xs bg-indigo-600 hover:bg-indigo-500 text-white px-2 py-1 rounded transition-colors">+
+            class="text-xs bg-amber-600 hover:bg-amber-500 text-white font-bold px-2 py-1 rounded transition-colors">+
             Dodaj</button>
         </div>
         <p class="text-xs text-gray-500 mb-2">Te bonusy będą aktywne tylko gdy przedmiot znajdzie się w "Założonych".

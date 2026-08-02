@@ -13,6 +13,41 @@
     <link rel="stylesheet" href="https://uicdn.toast.com/editor/latest/theme/toastui-editor-dark.min.css" />
     <script src="https://uicdn.toast.com/editor/latest/toastui-editor-all.min.js"></script>
     <style>
+      :root {
+        --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+        --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+      }
+
+      /* Focus Ring Accessibility */
+      :focus-visible {
+        outline: 2px solid #f59e0b !important;
+        outline-offset: 2px !important;
+      }
+
+      /* Micro-interactions & animations (Emil Kowalski Design Eng) */
+      button, .btn-interactive {
+        transition: transform 160ms var(--ease-out), background-color 160ms ease, opacity 160ms ease, border-color 160ms ease;
+      }
+      button:active:not(:disabled), .btn-interactive:active:not(:disabled) {
+        transform: scale(0.97) !important;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        *, ::before, ::after {
+          animation-duration: 0.01ms !important;
+          animation-iteration-count: 1 !important;
+          transition-duration: 0.01ms !important;
+          scroll-behavior: auto !important;
+        }
+        button:active:not(:disabled), .btn-interactive:active:not(:disabled) {
+          transform: none !important;
+        }
+      }
+
+      .modal-content-transition {
+        transition: transform 200ms var(--ease-out), opacity 200ms ease-out;
+      }
+
       .gm-readonly #app-character button,
       .gm-readonly #app-character input,
       .gm-readonly #app-character select,
@@ -114,27 +149,27 @@
     </style>
   </head>
   <body
-    class="bg-gray-900 text-gray-100 min-h-screen font-sans selection:bg-indigo-500/30 m-0"
+    class="bg-gray-900 text-slate-100 min-h-screen font-sans m-0"
   >
     <!-- ─── Initial Selection Screen ─────────────────────────────────────────────────── -->
     <div
       id="app-selection"
-      class="flex flex-col items-center justify-center min-h-screen w-full relative overflow-hidden bg-gradient-to-br from-gray-900 via-gray-800 to-indigo-950"
+      class="flex flex-col items-center justify-center min-h-screen w-full relative overflow-hidden bg-gradient-to-br from-gray-950 via-gray-900 to-slate-900"
     >
       <!-- background decorations -->
       <div
         class="absolute top-0 left-0 w-full h-full overflow-hidden pointer-events-none"
       >
         <div
-          class="absolute top-[-10%] left-[-10%] w-96 h-96 bg-indigo-600/20 rounded-full blur-3xl"
+          class="absolute top-[-10%] left-[-10%] w-96 h-96 bg-amber-600/15 rounded-full blur-3xl"
         ></div>
         <div
-          class="absolute bottom-[-10%] right-[-10%] w-96 h-96 bg-emerald-600/20 rounded-full blur-3xl"
+          class="absolute bottom-[-10%] right-[-10%] w-96 h-96 bg-emerald-600/15 rounded-full blur-3xl"
         ></div>
       </div>
 
       <h1
-        class="text-6xl font-black mb-4 text-transparent bg-clip-text bg-gradient-to-r from-indigo-400 to-emerald-400 drop-shadow-lg z-10 text-center tracking-tight"
+        class="text-6xl font-black mb-4 text-amber-400 drop-shadow-xl z-10 text-center tracking-tight"
       >
         Kajzer RPG
       </h1>
@@ -394,7 +429,7 @@
             id="btn-undo"
             disabled
             title="Cofnij ostatnią akcję (Ctrl+Z)"
-            class="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-semibold bg-gray-700 text-gray-500 border border-gray-600 transition-all duration-150 select-none cursor-not-allowed enabled:cursor-pointer enabled:text-indigo-300 enabled:border-indigo-500/50 enabled:bg-indigo-900/40 enabled:hover:bg-indigo-800/60 enabled:hover:text-white active:scale-95"
+            class="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-semibold bg-gray-800 text-white/40 border border-gray-700 transition-all duration-150 select-none cursor-not-allowed enabled:cursor-pointer enabled:text-amber-300 enabled:border-amber-500/50 enabled:hover:bg-amber-600 enabled:hover:text-white active:scale-95"
           >
             <svg
               class="w-4 h-4 shrink-0"
@@ -416,7 +451,7 @@
           <button
             id="btn-load-saves"
             title="Wczytaj zapisaną grę"
-            class="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-semibold bg-indigo-900/40 text-indigo-300 border border-indigo-500/50 transition-all duration-150 select-none cursor-pointer hover:bg-indigo-800/60 hover:text-white active:scale-95 ml-2"
+            class="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-semibold bg-gray-800 text-amber-300 border border-amber-500/50 transition-all duration-150 select-none cursor-pointer hover:bg-amber-600 hover:text-white active:scale-95 ml-2"
           >
             <svg
               class="w-4 h-4 shrink-0"
@@ -439,7 +474,7 @@
             id="btn-redo"
             disabled
             title="Ponów akcję (Ctrl+Y)"
-            class="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-semibold bg-gray-700 text-gray-500 border border-gray-600 transition-all duration-150 select-none cursor-not-allowed enabled:cursor-pointer enabled:text-emerald-300 enabled:border-emerald-500/50 enabled:bg-emerald-900/40 enabled:hover:bg-emerald-800/60 enabled:hover:text-white active:scale-95"
+            class="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-semibold bg-gray-800 text-white/40 border border-gray-700 transition-all duration-150 select-none cursor-not-allowed enabled:cursor-pointer enabled:text-emerald-300 enabled:border-emerald-500/50 enabled:hover:bg-emerald-600 enabled:hover:text-white active:scale-95"
           >
             <svg
               class="w-4 h-4 shrink-0"
@@ -535,34 +570,55 @@
       <div class="w-3/4 mx-auto mb-8">
         <nav
           class="flex space-x-4 border-b border-gray-700"
-          aria-label="Tabs"
+          role="tablist"
+          aria-label="Nawigacja główna"
           id="main-tabs"
         >
           <button
+            id="tab-btn-character"
+            role="tab"
+            aria-selected="true"
+            aria-controls="tab-content-character"
             data-target="tab-content-character"
             class="tab-btn bg-gray-800 text-white px-4 py-2 rounded-t-lg border-t border-l border-r border-gray-700 font-bold focus:outline-none transition-colors"
           >
             Postać
           </button>
           <button
+            id="tab-btn-items"
+            role="tab"
+            aria-selected="false"
+            aria-controls="tab-content-items"
             data-target="tab-content-items"
             class="tab-btn bg-transparent text-gray-400 hover:text-gray-300 hover:bg-gray-800/50 px-4 py-2 rounded-t-lg font-semibold focus:outline-none transition-colors"
           >
             Przedmioty
           </button>
           <button
+            id="tab-btn-shop"
+            role="tab"
+            aria-selected="false"
+            aria-controls="tab-content-shop"
             data-target="tab-content-shop"
             class="tab-btn bg-transparent text-gray-400 hover:text-gray-300 hover:bg-gray-800/50 px-4 py-2 rounded-t-lg font-semibold focus:outline-none transition-colors"
           >
             Sklep
           </button>
           <button
+            id="tab-btn-fight"
+            role="tab"
+            aria-selected="false"
+            aria-controls="tab-content-fight"
             data-target="tab-content-fight"
             class="tab-btn bg-transparent text-gray-400 hover:text-gray-300 hover:bg-gray-800/50 px-4 py-2 rounded-t-lg font-semibold focus:outline-none transition-colors flex items-center gap-2"
           >
             Walka
           </button>
           <button
+            id="tab-btn-notes"
+            role="tab"
+            aria-selected="false"
+            aria-controls="tab-content-notes"
             data-target="tab-content-notes"
             class="tab-btn bg-transparent text-gray-400 hover:text-gray-300 hover:bg-gray-800/50 px-4 py-2 rounded-t-lg font-semibold focus:outline-none transition-colors flex items-center gap-2"
           >

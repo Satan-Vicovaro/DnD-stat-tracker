@@ -9,3 +9,7 @@ dist
 players
 wagon.json
 players.json
+.agents
+.gemini
+.impeccable
+.opencode

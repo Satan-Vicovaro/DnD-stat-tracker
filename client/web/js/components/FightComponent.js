@@ -773,18 +773,18 @@ export class FightComponent {
       WAGON: "Wóz",
     };
     const locTag = locMap[item.location] || item.location;
-    const locBadge = `<span class="bg-indigo-900/50 text-indigo-300 text-[10px] px-1.5 py-0.5 rounded border border-indigo-500/50 uppercase tracking-wider">${locTag}</span>`;
+    const locBadge = `<span class="bg-amber-950/60 text-amber-300 text-[10px] px-2 py-0.5 rounded border border-amber-500/40 uppercase tracking-wider font-bold">${locTag}</span>`;
 
-    const spaceText = `<span class="text-gray-500 text-[9px]">Masa: ${item.space_taken}</span>`;
+    const spaceText = `<span class="text-gray-400 text-[10px]">Masa: ${item.space_taken}</span>`;
 
     let modsHtml = "";
     if (item.modifiers && item.modifiers.length > 0) {
       modsHtml =
-        `<div class="mt-1.5 flex flex-wrap gap-1">` +
+        `<div class="mt-1.5 flex flex-wrap gap-1.5">` +
         item.modifiers
           .map(
             (m) =>
-              `<span class="bg-indigo-900/50 text-indigo-300 text-[9px] px-1.5 py-0.5 rounded border border-indigo-500/30">${m.stat_name}: ${m.value > 0 ? "+" + m.value : m.value}</span>`,
+              `<span class="bg-slate-800 text-amber-300 text-[10px] px-2 py-0.5 rounded border border-amber-500/30 font-semibold">${m.stat_name}: ${m.value > 0 ? "+" + m.value : m.value}</span>`,
           )
           .join("") +
         `</div>`;
@@ -800,25 +800,23 @@ export class FightComponent {
               .split("||")
               .map((s) => s.trim())
               .filter((s) => s.length > 0);
-            valHtml = `<ul class="list-disc list-outside ml-5 block w-full mt-1 font-medium">${parts.map((p) => `<li>${p}</li>`).join("")}</ul>`;
+            valHtml = parts.join(", ");
           }
           const formattedKey = k
             .replace(/_/g, " ")
             .replace(/\b\w/g, (l) => l.toUpperCase());
           return `
-          <div class="bg-black/50 px-3 py-2 rounded-lg border border-slate-700 flex flex-col items-start shadow-sm flex-1 min-w-[120px]">
-            <span class="text-slate-400 text-[10px] font-extrabold uppercase tracking-wide mb-1">${formattedKey}:</span>
-            <span class="font-bold text-white text-xs w-full">${valHtml}</span>
+          <div class="bg-gray-900/80 px-2.5 py-1 rounded border border-gray-700/80 flex items-center gap-1.5 text-xs">
+            <span class="text-gray-400 text-[10px] font-bold uppercase">${formattedKey}:</span>
+            <span class="font-bold text-white text-xs truncate max-w-[180px]">${valHtml}</span>
           </div>
         `;
         })
         .join("");
 
       propsHtml = `
-        <div class="mt-3">
-          <div class="flex flex-wrap gap-2 w-full">
-            ${propItems}
-          </div>
+        <div class="mt-2 flex flex-wrap gap-1.5">
+          ${propItems}
         </div>
       `;
     }
@@ -854,53 +852,55 @@ export class FightComponent {
             .split("||")
             .map((s) => s.trim())
             .filter((s) => s.length > 0);
-          if (parts.length === 1) descHtml = parts[0];
-          else
-            descHtml = `<ul class="list-disc list-outside space-y-1 ml-5">${parts.map((p) => `<li>${p}</li>`).join("")}</ul>`;
+          descHtml = parts.join(" • ");
         }
 
         const isUltimate = parseInt(act.card_value) >= 10;
         const isUsed = this.usedSlots.has(slotKey);
         const cardWrapperClasses = isUltimate
-          ? `bg-black/90 rounded-lg p-3 border-2 border-amber-500/80 mt-3 relative transition-all duration-300 flex-1 flex flex-col ${isUsed ? 'opacity-40 grayscale pointer-events-none' : 'shadow-[0_0_15px_rgba(245,158,11,0.5)]'}`
-          : `bg-black/80 rounded-lg p-3 border-2 border-slate-600 mt-3 relative transition-all duration-300 flex-1 flex flex-col ${isUsed ? 'opacity-40 grayscale pointer-events-none' : 'shadow-md'}`;
+          ? `bg-gray-950 rounded-xl p-3 border-2 border-amber-500/80 mt-2 relative transition-all flex-1 flex flex-col ${isUsed ? 'opacity-40 grayscale pointer-events-none' : 'shadow-lg'}`
+          : `bg-gray-950 rounded-xl p-3 border border-amber-500/40 mt-2 relative transition-all flex-1 flex flex-col ${isUsed ? 'opacity-40 grayscale pointer-events-none' : 'shadow-md'}`;
 
         selectedActionHtml = `
           <div class="${cardWrapperClasses}">
-            <div class="flex justify-between items-center text-indigo-200 mb-2 pb-2 border-b border-slate-600">
-              <span class="text-sm font-extrabold tracking-wide">${act.action_name}</span>
-              <span class="text-emerald-400 font-bold text-xs bg-emerald-900/40 px-2 py-1 rounded border border-emerald-500/30">AP: ${act.action_cost}</span>
+            <div class="flex justify-between items-center text-white mb-2 pb-1.5 border-b border-gray-700">
+              <span class="text-sm font-extrabold tracking-wide text-amber-300 truncate">${act.action_name}</span>
+              <span class="text-xs font-bold bg-amber-950 text-amber-300 px-2 py-0.5 rounded border border-amber-500/40 shrink-0 ml-1">PA: ${act.action_cost}</span>
             </div>
-            <div class="flex flex-col gap-2 mb-2">
-              <div class="flex gap-2">
-                <span class="bg-slate-800/80 px-2 py-1 rounded border border-slate-700 flex items-center shadow-inner"><span class="text-slate-400 uppercase text-[9px] font-extrabold mr-1">Odp:</span> <span class="font-bold text-white text-xs">${act.card_value !== undefined ? act.card_value : "&nbsp;"}</span></span>
-                <span class="bg-slate-800/80 px-2 py-1 rounded border border-slate-700 flex items-center shadow-inner"><span class="text-slate-400 uppercase text-[9px] font-extrabold mr-1">Traf:</span> <span class="font-bold text-amber-400 text-xs">${act.hit_roll || "-"}</span></span>
-                <span class="bg-slate-800/80 px-2 py-1 rounded border border-slate-700 flex items-center shadow-inner"><span class="text-slate-400 uppercase text-[9px] font-extrabold mr-1">Obr:</span> <span class="font-bold text-rose-400 text-xs">${act.damage_roll || "-"}</span></span>
-              </div>
-              <div class="flex gap-2">
-                <span class="bg-slate-800/80 px-2 py-1 rounded border border-slate-700 flex items-center shadow-inner"><span class="text-slate-400 uppercase text-[9px] font-extrabold mr-1">Zas:</span> <span class="font-bold text-white text-xs">${act.range || act.range_str || "-"}</span></span>
-                ${act.targets ? `<span class="bg-slate-800/80 px-2 py-1 rounded border border-slate-700 flex items-center shadow-inner"><span class="text-slate-400 uppercase text-[9px] font-extrabold mr-1">Cel:</span> <span class="font-bold text-indigo-300 text-xs">${act.targets}</span></span>` : ""}
-              </div>
+
+            <!-- Single Row Badges -->
+            <div class="flex flex-wrap gap-1.5 mb-2">
+              <span class="bg-gray-900 px-2 py-0.5 rounded border border-gray-700 text-[11px] font-semibold text-gray-300">Odp: <strong class="text-white">${act.card_value !== undefined ? act.card_value : "-"}</strong></span>
+              <span class="bg-gray-900 px-2 py-0.5 rounded border border-gray-700 text-[11px] font-semibold text-gray-300">Traf: <strong class="text-amber-400">${act.hit_roll || "-"}</strong></span>
+              <span class="bg-gray-900 px-2 py-0.5 rounded border border-gray-700 text-[11px] font-semibold text-gray-300">Obr: <strong class="text-rose-400">${act.damage_roll || "-"}</strong></span>
+              ${act.range || act.range_str ? `<span class="bg-gray-900 px-2 py-0.5 rounded border border-gray-700 text-[11px] font-semibold text-gray-300">Zas: <strong class="text-slate-200">${act.range || act.range_str}</strong></span>` : ""}
+              ${act.targets ? `<span class="bg-gray-900 px-2 py-0.5 rounded border border-gray-700 text-[11px] font-semibold text-gray-300">Cel: <strong class="text-purple-300">${act.targets}</strong></span>` : ""}
             </div>
-            <div class="text-slate-200 italic text-xs leading-relaxed border-t border-slate-600/50 pt-2 mt-1 font-medium mb-3 flex-1">${descHtml}</div>
+
+            ${descHtml ? `<div class="text-gray-300 text-xs leading-tight line-clamp-2 italic mb-3 font-normal">${descHtml}</div>` : ""}
             
-            <div class="mt-auto flex flex-col gap-1">
-              <button data-action="fight-weapon-use" data-slot-key="${slotKey}" data-cost="${act.action_cost}" class="w-full bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-sm py-1.5 px-3 rounded shadow-md transition-colors border border-rose-500/50 flex items-center justify-center gap-2">
-                <span>⚔</span> Użyj
+            <div class="mt-auto pt-1">
+              <button data-action="fight-weapon-use" data-slot-key="${slotKey}" data-cost="${act.action_cost}" class="w-full bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-xs py-2 px-3 rounded-lg shadow transition-all active:scale-95 flex items-center justify-center gap-1.5">
+                <span>⚔</span> Użyj (${act.action_cost} PA)
               </button>
               <span data-weapon-err="${slotKey}" class="hidden text-[10px] text-rose-400 font-semibold text-center mt-1"></span>
             </div>
           </div>
         `;
       } else if (inputVal !== "") {
-        selectedActionHtml = `<div class="text-xs text-rose-400 mt-2 font-semibold">Brak akcji dla tej wartości.</div>`;
+        selectedActionHtml = `<div class="text-xs text-rose-400 mt-2 font-semibold bg-rose-950/40 p-2 rounded border border-rose-800/50">Brak akcji dla tej karty (${inputVal}).</div>`;
       }
 
       slotsHtml += `
-        <div class="bg-gray-800/50 p-3 rounded-lg border border-gray-600 min-w-[250px] max-w-[320px] flex-none flex flex-col">
-          <div class="flex items-center justify-between gap-2 mb-2">
-            <label class="text-[10px] text-amber-400 font-bold uppercase tracking-wide">🎲 Slot ${slotIndex + 1}</label>
-            <input type="number" min="0" data-weapon-input="${slotKey}" class="w-20 bg-gray-900 border border-amber-500/60 text-white text-sm text-center rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-amber-400 placeholder-gray-600 shadow-inner" value="${inputVal}" placeholder="Wartość">
+        <div class="bg-gray-900/60 p-3 rounded-xl border border-gray-700/80 flex flex-col min-w-0">
+          <div class="flex items-center justify-between gap-2">
+            <label class="text-xs text-amber-400 font-bold uppercase tracking-wider flex items-center gap-1">
+              <span>🎲</span> Slot ${slotIndex + 1}
+            </label>
+            <div class="flex items-center gap-1">
+              <span class="text-[10px] text-gray-400 uppercase font-semibold">Karta:</span>
+              <input type="number" min="0" data-weapon-input="${slotKey}" class="w-16 bg-gray-800 border border-amber-500/60 text-white text-xs font-bold text-center rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-amber-400 placeholder-gray-500" value="${inputVal}" placeholder="np. 5" aria-label="Wartość karty dla slotu ${slotIndex + 1}">
+            </div>
           </div>
           ${selectedActionHtml}
         </div>
@@ -908,30 +908,32 @@ export class FightComponent {
     }
 
     return `
-      <div class="bg-gray-800 rounded-xl border border-gray-700 shadow-sm overflow-hidden flex flex-col mb-4">
+      <div class="bg-gray-800 rounded-2xl border border-gray-700 shadow-lg overflow-hidden flex flex-col mb-2">
         <!-- Weapon Header Info -->
-        <div class="p-4 bg-gray-700/30 border-b border-gray-700 flex flex-wrap lg:flex-nowrap gap-4 justify-between items-start">
+        <div class="p-4 bg-gray-900/50 border-b border-gray-700 flex flex-wrap lg:flex-nowrap gap-4 justify-between items-start">
           <div class="flex-1">
-            <h4 class="font-black text-xl text-white leading-tight mb-1 flex items-center gap-2">
-              <span class="text-rose-400">⚔</span> ${item.name}
-              ${item.quantity > 1 ? `<span class="text-indigo-400 text-sm">(x${item.quantity})</span>` : ""}
-            </h4>
-            <div class="text-[10px] font-bold uppercase tracking-wider text-rose-400 mb-1 flex items-center flex-wrap gap-2 mt-0.5">
+            <div class="flex items-center gap-3 mb-1">
+              <h4 class="font-black text-xl text-white leading-tight flex items-center gap-2">
+                <span class="text-amber-400">⚔️</span> ${item.name}
+                ${item.quantity > 1 ? `<span class="text-amber-300 text-sm">(x${item.quantity})</span>` : ""}
+              </h4>
+              ${locBadge}
+            </div>
+            <div class="text-[10px] font-bold uppercase tracking-wider text-amber-400/80 mb-1 flex items-center flex-wrap gap-2">
                 <span>${item.item_type}</span> <span class="text-gray-500">&bull;</span> ${spaceText}
-                ${locBadge}
             </div>
             ${modsHtml}
-            ${item.description ? `<p class="text-[11px] text-gray-400 italic mt-2 leading-snug">${item.description}</p>` : ""}
+            ${item.description ? `<p class="text-xs text-gray-300 italic mt-1.5 leading-snug">${item.description}</p>` : ""}
             ${propsHtml}
           </div>
         </div>
 
         <!-- Stamina Slots Grid -->
-        <div class="p-4 bg-gray-900/40">
-          <h5 class="text-xs font-bold text-amber-400 uppercase tracking-wider mb-3 flex items-center gap-2">
+        <div class="p-4 bg-gray-950/40">
+          <h5 class="text-xs font-bold text-amber-300 uppercase tracking-wider mb-3 flex items-center gap-2">
             <span>⚡</span> Sloty Wytrwałości (${stamina})
           </h5>
-          <div class="flex flex-row flex-wrap gap-4 pb-2 items-stretch min-h-[250px]">
+          <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 items-stretch">
             ${slotsHtml}
           </div>
         </div>

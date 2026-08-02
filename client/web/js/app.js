@@ -34,7 +34,9 @@ window.updateSyncStatus = (isSuccess, textMsg = null) => {
   }
 };
 // Expose to Eel
-eel.expose(window.updateSyncStatus, "updateSyncStatus");
+if (typeof eel !== "undefined" && eel.expose) {
+  eel.expose(window.updateSyncStatus, "updateSyncStatus");
+}
 
 // ─── Undo / Redo Manager ─────────────────────────────────────────────────────
 
@@ -126,8 +128,12 @@ window.onload = async () => {
   });
 
   // Initialize Modals
-  window.paymentModal = new PaymentModal("payment-modal-container");
-  await window.paymentModal.init();
+  try {
+    window.paymentModal = new PaymentModal("payment-modal-container");
+    await window.paymentModal.init();
+  } catch (e) {
+    console.warn("PaymentModal init warning:", e);
+  }
 
   // ─── GM Panel Logic ────────────────────────────────────────────────────────
   const gmPlayersGrid = document.getElementById("gm-players-grid");
@@ -221,52 +227,59 @@ window.onload = async () => {
       );
     });
 
-  window.itemEditorModal = new ItemEditorModal("item-editor-modal-container");
-  await window.itemEditorModal.init();
+  try {
+    window.itemEditorModal = new ItemEditorModal("item-editor-modal-container");
+    await window.itemEditorModal.init();
+  } catch (e) {
+    console.warn("ItemEditorModal init warning:", e);
+  }
 
-  window.saveLoadModal = new SaveLoadModal("saveload-modal-container");
-  await window.saveLoadModal.init();
+  try {
+    window.saveLoadModal = new SaveLoadModal("saveload-modal-container");
+    await window.saveLoadModal.init();
+  } catch (e) {
+    console.warn("SaveLoadModal init warning:", e);
+  }
 
-  // Initialize the Character View Component
-  const characterView = new CharacterComponent("character-view-container");
-  characterView.init();
+  // Initialize View Components
+  try {
+    const characterView = new CharacterComponent("character-view-container");
+    characterView.init();
 
-  // Initialize the Armor View Component
-  const armorView = new ArmorComponent("armor-view-container");
-  armorView.init();
+    const armorView = new ArmorComponent("armor-view-container");
+    armorView.init();
 
-  const magiaView = new MagiaComponent("magia-view-container");
-  magiaView.init();
+    const magiaView = new MagiaComponent("magia-view-container");
+    magiaView.init();
 
-  // Single EconomyComponent instance mounts to both tabs simultaneously.
-  const economyView = new EconomyComponent(
-    "economy-view-container-items",
-    "economy-view-container-shop",
-  );
-  economyView.init();
+    const economyView = new EconomyComponent(
+      "economy-view-container-items",
+      "economy-view-container-shop",
+    );
+    economyView.init();
 
-  // Initialize the Inventory View Component
-  const inventoryView = new InventoryComponent("inventory-view-container");
-  inventoryView.init();
+    const inventoryView = new InventoryComponent("inventory-view-container");
+    inventoryView.init();
 
-  const fightView = new FightComponent("fight-view-container");
-  fightView.init();
+    const fightView = new FightComponent("fight-view-container");
+    fightView.init();
 
-  const fightArmorView = new ArmorComponent("fight-armor-view-container", true);
-  fightArmorView.init();
+    const fightArmorView = new ArmorComponent("fight-armor-view-container", true);
+    fightArmorView.init();
 
-  const statusEffectsView = new StatusEffectsComponent(
-    "status-effects-view-container",
-  );
-  statusEffectsView.init();
+    const statusEffectsView = new StatusEffectsComponent(
+      "status-effects-view-container",
+    );
+    statusEffectsView.init();
 
-  // Initialize the Shop View Component
-  const shopView = new ShopComponent("shop-view-container");
-  shopView.init();
+    const shopView = new ShopComponent("shop-view-container");
+    shopView.init();
 
-  // Initialize the Notes View Component
-  const notesView = new NotesComponent("notes-view-container");
-  notesView.init();
+    const notesView = new NotesComponent("notes-view-container");
+    notesView.init();
+  } catch (e) {
+    console.warn("View components init warning:", e);
+  }
 
   // ─── Connection Panel Logic ────────────────────────────────────────────────
   const appConnection = document.getElementById("app-connection");
@@ -436,11 +449,17 @@ window.onload = async () => {
     }
   });
 
-  // Seed initial button state from backend
-  const initData = await eel.get_character()();
-  undoManager.sync(initData);
-  if (initData && initData.name) {
-    window.connectSyncWebSocket(initData.name);
+  // Seed initial button state  // Initial character load
+  try {
+    if (typeof eel !== "undefined" && eel.get_character) {
+      const initData = await eel.get_character()();
+      undoManager.sync(initData);
+      if (initData && initData.name) {
+        window.connectSyncWebSocket(initData.name);
+      }
+    }
+  } catch (e) {
+    console.warn("Initial character load warning:", e);
   }
 
   document.getElementById("btn-reconnect-sync").addEventListener("click", async () => {
@@ -560,5 +579,11 @@ window.trigger_js_sync = function (payload) {
 
 
 
-eel.expose(window.trigger_js_sync, "trigger_js_sync");
+if (typeof eel !== "undefined" && eel.expose) {
+  eel.expose(window.trigger_js_sync, "trigger_js_sync");
+}
+
+if (document.readyState === "complete" || document.readyState === "interactive") {
+  window.onload();
+}
 
