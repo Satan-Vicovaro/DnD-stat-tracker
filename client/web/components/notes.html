@@ -1,72 +1,72 @@
 <style>
-  /* Toast UI Editor Custom Dark Theme Overrides to match Tailwind bg-gray-900 / bg-gray-800 */
+  /* Toast UI Editor Custom Dark Theme Overrides to match Tailwind bg-slate-900 / bg-slate-950 */
   .toastui-editor-dark .toastui-editor-defaultUI {
     border: none !important;
   }
   .toastui-editor-dark .toastui-editor-toolbar {
-    background-color: #1f2937 !important; /* bg-gray-800 */
-    border-bottom: 1px solid #374151 !important; /* border-gray-700 */
+    background-color: #0f172a !important; /* bg-slate-900 */
+    border-bottom: 1px solid #1e293b !important; /* border-slate-800 */
     border-top-left-radius: 0.5rem;
     border-top-right-radius: 0.5rem;
   }
   .toastui-editor-dark .toastui-editor-defaultUI-toolbar {
-    background-color: #1f2937 !important;
+    background-color: #0f172a !important;
   }
   .toastui-editor-dark .toastui-editor-main-container {
-    background-color: #111827 !important; /* bg-gray-900 */
+    background-color: #020617 !important; /* bg-slate-950 */
     border: none !important;
   }
   .toastui-editor-dark .toastui-editor-ww-container {
-    background-color: #111827 !important;
+    background-color: #020617 !important;
   }
   .toastui-editor-dark .toastui-editor-mode-switch {
-    background-color: #1f2937 !important;
-    border-top: 1px solid #374151 !important;
+    background-color: #0f172a !important;
+    border-top: 1px solid #1e293b !important;
     border-bottom-left-radius: 0.5rem;
     border-bottom-right-radius: 0.5rem;
   }
   .toastui-editor-dark .toastui-editor-mode-switch .tab-item {
-    background-color: #1f2937 !important;
-    color: #9ca3af !important; /* text-gray-400 */
-    border-color: #374151 !important;
+    background-color: #0f172a !important;
+    color: #cbd5e1 !important; /* text-slate-300 */
+    border-color: #1e293b !important;
   }
   .toastui-editor-dark .toastui-editor-mode-switch .tab-item.active {
-    background-color: #374151 !important; /* bg-gray-700 */
-    color: #f3f4f6 !important; /* text-gray-100 */
+    background-color: #1e293b !important; /* bg-slate-800 */
+    color: #f8fafc !important; /* text-slate-50 */
   }
   .toastui-editor-dark .toastui-editor-md-tab-container {
-    background-color: #1f2937 !important;
-    border-bottom: 1px solid #374151 !important;
+    background-color: #0f172a !important;
+    border-bottom: 1px solid #1e293b !important;
   }
   .toastui-editor-dark .toastui-editor-md-tab-style .tab-item {
-    background-color: #1f2937 !important;
-    color: #9ca3af !important;
+    background-color: #0f172a !important;
+    color: #cbd5e1 !important;
     border-color: transparent !important;
   }
   .toastui-editor-dark .toastui-editor-md-tab-style .tab-item.active {
-    background-color: #374151 !important;
-    color: #f3f4f6 !important;
-    border-color: #374151 !important;
+    background-color: #1e293b !important;
+    color: #f8fafc !important;
+    border-color: #1e293b !important;
   }
   .toastui-editor-dark .toastui-editor-contents {
-    color: #f3f4f6 !important; /* text-gray-100 */
+    color: #f8fafc !important; /* text-slate-50 */
     font-family: inherit !important;
   }
   .toastui-editor-dark .ProseMirror {
-    color: #f3f4f6 !important;
+    color: #f8fafc !important;
   }
 </style>
 
-<div class="bg-gray-800 p-6 rounded-lg shadow-lg border border-gray-700 w-full mb-6 relative">
-  <div class="flex justify-between items-center mb-4">
-    <h2 class="text-2xl font-bold text-gray-100 flex items-center gap-2">
-      <svg class="w-6 h-6 text-amber-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6.042A8.967 8.967 0 0 0 6 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 0 1 6 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 0 1 6-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0 0 18 18c-2.305 0-4.408.867-6 2.292m0-14.25v14.25"/></svg>
+<div class="bg-slate-900/90 p-6 rounded-xl shadow-xl border border-slate-800 w-full mb-6 relative">
+  <div class="flex justify-between items-center mb-4 border-b border-slate-800 pb-3">
+    <h2 class="text-2xl font-extrabold text-white flex items-center gap-2 uppercase tracking-wider">
+      <svg class="w-6 h-6 text-amber-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6.042A8.967 8.967 0 0 0 6 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 0 1 6 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 0 1 6-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0 1 18 18c-2.305 0-4.408.867-6 2.292m0-14.25v14.25"/></svg>
       Notatki
     </h2>
-    <span id="notes-save-status" class="text-sm text-gray-400 opacity-0 transition-opacity duration-300">Zapisano</span>
+    <span id="notes-save-status" class="text-sm font-semibold text-slate-300 opacity-0 transition-opacity duration-300">Zapisano</span>
   </div>
 
-  <div class="bg-gray-900 rounded-lg p-0 border border-gray-700">
+  <div class="bg-slate-950 rounded-xl p-0 border border-slate-800 overflow-hidden shadow-inner">
     <div id="notes-editor"></div>
   </div>
 </div>

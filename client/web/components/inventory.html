@@ -1,6 +1,6 @@
-<div class="bg-gray-800 rounded-xl shadow-lg border-2 border-gray-700 p-6">
+<div class="bg-slate-900/90 rounded-xl shadow-xl border border-slate-800 p-6">
   <div
-    class="flex justify-between items-center mb-6 border-b border-gray-700 pb-4"
+    class="flex justify-between items-center mb-6 border-b border-slate-800 pb-4"
   >
     <h2
       class="text-2xl font-extrabold text-white uppercase tracking-wider flex items-center"
@@ -23,7 +23,7 @@
     <div class="flex items-center gap-4">
       <button
         id="btn-add-custom-item"
-        class="bg-amber-600 hover:bg-amber-500 text-white font-bold py-2 px-4 rounded shadow transition-colors border border-amber-500/50 flex items-center active:scale-95"
+        class="bg-amber-600 hover:bg-amber-500 text-white font-bold py-2 px-4 rounded-lg shadow-md transition-all border border-amber-500/50 flex items-center active:scale-95 cursor-pointer"
       >
         <svg
           class="w-5 h-5 mr-1"
@@ -47,11 +47,11 @@
   <div class="flex flex-col gap-6">
     <!-- Equipped (Miejsce Podręczne) -->
     <div
-      class="bg-gray-900/50 rounded-xl border border-emerald-900/50 p-4 min-h-[150px]"
+      class="bg-slate-950/60 rounded-xl border border-emerald-900/40 p-4 min-h-[150px] shadow-sm"
     >
       <div class="flex justify-between items-center mb-2">
         <h3
-          class="text-emerald-400 font-bold uppercase tracking-wider flex items-center"
+          class="text-emerald-400 font-bold uppercase tracking-wider flex items-center text-sm"
         >
           <svg
             class="w-5 h-5 mr-2"
@@ -70,11 +70,11 @@
         </h3>
         <span
           id="inventory-space-quick-text"
-          class="text-white font-mono text-sm font-bold"
+          class="text-slate-100 font-mono text-sm font-bold"
           >0 / 0</span
         >
       </div>
-      <div class="w-full bg-gray-700 rounded-full h-2 mb-4">
+      <div class="w-full bg-slate-800 rounded-full h-2 mb-4">
         <div
           id="inventory-space-quick-bar"
           class="bg-emerald-500 h-2 rounded-full transition-all duration-500"
@@ -86,7 +86,7 @@
       </div>
       <div
         id="inventory-empty-equipped"
-        class="text-center text-gray-500 text-sm mt-4 hidden italic"
+        class="text-center text-slate-500 text-sm mt-4 hidden italic"
       >
         Brak założonych przedmiotów
       </div>
@@ -94,11 +94,11 @@
 
     <!-- Backpack (Miejsce Niepodręczne) -->
     <div
-      class="bg-gray-900/50 rounded-xl border border-indigo-900/50 p-4 min-h-[150px]"
+      class="bg-slate-950/60 rounded-xl border border-amber-900/40 p-4 min-h-[150px] shadow-sm"
     >
       <div class="flex justify-between items-center mb-2">
         <h3
-          class="text-indigo-400 font-bold uppercase tracking-wider flex items-center"
+          class="text-amber-400 font-bold uppercase tracking-wider flex items-center text-sm"
         >
           <svg
             class="w-5 h-5 mr-2"
@@ -117,14 +117,14 @@
         </h3>
         <span
           id="inventory-space-backpack-text"
-          class="text-white font-mono text-sm font-bold"
+          class="text-slate-100 font-mono text-sm font-bold"
           >0 / 0</span
         >
       </div>
-      <div class="w-full bg-gray-700 rounded-full h-2 mb-4">
+      <div class="w-full bg-slate-800 rounded-full h-2 mb-4">
         <div
           id="inventory-space-backpack-bar"
-          class="bg-indigo-500 h-2 rounded-full transition-all duration-500"
+          class="bg-amber-500 h-2 rounded-full transition-all duration-500"
           style="width: 0%"
         ></div>
       </div>
@@ -133,7 +133,7 @@
       </div>
       <div
         id="inventory-empty-backpack"
-        class="text-center text-gray-500 text-sm mt-4 hidden italic"
+        class="text-center text-slate-500 text-sm mt-4 hidden italic"
       >
         Plecak jest pusty
       </div>
@@ -141,11 +141,11 @@
 
     <!-- Back (Plecy) -->
     <div
-      class="bg-gray-900/50 rounded-xl border border-blue-900/50 p-4 min-h-[100px]"
+      class="bg-slate-950/60 rounded-xl border border-sky-900/40 p-4 min-h-[100px] shadow-sm"
     >
       <div class="flex justify-between items-center mb-2">
         <h3
-          class="text-blue-400 font-bold uppercase tracking-wider flex items-center"
+          class="text-sky-400 font-bold uppercase tracking-wider flex items-center text-sm"
         >
           <svg
             class="w-5 h-5 mr-2"
@@ -164,14 +164,14 @@
         </h3>
         <span
           id="inventory-space-back-text"
-          class="text-white font-mono text-sm font-bold"
+          class="text-slate-100 font-mono text-sm font-bold"
           >0 / 0</span
         >
       </div>
-      <div class="w-full bg-gray-700 rounded-full h-2 mb-4">
+      <div class="w-full bg-slate-800 rounded-full h-2 mb-4">
         <div
           id="inventory-space-back-bar"
-          class="bg-blue-500 h-2 rounded-full transition-all duration-500"
+          class="bg-sky-500 h-2 rounded-full transition-all duration-500"
           style="width: 0%"
         ></div>
       </div>
@@ -180,7 +180,7 @@
       </div>
       <div
         id="inventory-empty-back"
-        class="text-center text-gray-500 text-sm mt-4 hidden italic"
+        class="text-center text-slate-500 text-sm mt-4 hidden italic"
       >
         Pusto
       </div>
@@ -189,11 +189,11 @@
     <!-- Quiver (Kołczan) -->
     <div
       id="section-quiver"
-      class="bg-gray-900/50 rounded-xl border border-rose-900/50 p-4 min-h-[100px] hidden"
+      class="bg-slate-950/60 rounded-xl border border-rose-900/40 p-4 min-h-[100px] hidden shadow-sm"
     >
       <div class="flex justify-between items-center mb-2">
         <h3
-          class="text-rose-400 font-bold uppercase tracking-wider flex items-center"
+          class="text-rose-400 font-bold uppercase tracking-wider flex items-center text-sm"
         >
           <svg
             class="w-5 h-5 mr-2"
@@ -212,11 +212,11 @@
         </h3>
         <span
           id="inventory-space-quiver-text"
-          class="text-white font-mono text-sm font-bold"
+          class="text-slate-100 font-mono text-sm font-bold"
           >0 / 0</span
         >
       </div>
-      <div class="w-full bg-gray-700 rounded-full h-2 mb-4">
+      <div class="w-full bg-slate-800 rounded-full h-2 mb-4">
         <div
           id="inventory-space-quiver-bar"
           class="bg-rose-500 h-2 rounded-full transition-all duration-500"
@@ -228,7 +228,7 @@
       </div>
       <div
         id="inventory-empty-quiver"
-        class="text-center text-gray-500 text-sm mt-4 hidden italic"
+        class="text-center text-slate-500 text-sm mt-4 hidden italic"
       >
         Pusto
       </div>
@@ -237,11 +237,11 @@
     <!-- Clothes (Ubranie) -->
     <div
       id="section-clothes"
-      class="bg-gray-900/50 rounded-xl border border-pink-900/50 p-4 min-h-[100px] hidden"
+      class="bg-slate-950/60 rounded-xl border border-purple-900/40 p-4 min-h-[100px] hidden shadow-sm"
     >
       <div class="flex justify-between items-center mb-2">
         <h3
-          class="text-pink-400 font-bold uppercase tracking-wider flex items-center"
+          class="text-purple-300 font-bold uppercase tracking-wider flex items-center text-sm"
         >
           <svg
             class="w-5 h-5 mr-2"
@@ -264,7 +264,7 @@
       </div>
       <div
         id="inventory-empty-clothes"
-        class="text-center text-gray-500 text-sm mt-4 hidden italic"
+        class="text-center text-slate-500 text-sm mt-4 hidden italic"
       >
         Brak założonego ubrania
       </div>
@@ -272,10 +272,10 @@
 
     <!-- Stash (Schowek) -->
     <div
-      class="bg-gray-900/50 rounded-xl border border-amber-900/50 p-4 min-h-[150px]"
+      class="bg-slate-950/60 rounded-xl border border-slate-800 p-4 min-h-[150px] shadow-sm"
     >
       <h3
-        class="text-amber-500 font-bold uppercase tracking-wider mb-4 border-b border-amber-900/50 pb-2 flex items-center"
+        class="text-slate-300 font-bold uppercase tracking-wider mb-4 border-b border-slate-800 pb-2 flex items-center text-sm"
       >
         <svg
           class="w-5 h-5 mr-2"
@@ -297,7 +297,7 @@
       </div>
       <div
         id="inventory-empty-stash"
-        class="text-center text-gray-500 text-sm mt-4 hidden italic"
+        class="text-center text-slate-500 text-sm mt-4 hidden italic"
       >
         Schowek jest pusty
       </div>
@@ -305,10 +305,10 @@
 
     <!-- Shared Wagon (Wóz) -->
     <div
-      class="bg-gray-900/50 rounded-xl border border-yellow-900/50 p-4 min-h-[150px]"
+      class="bg-slate-950/60 rounded-xl border border-amber-900/40 p-4 min-h-[150px] shadow-sm"
     >
       <h3
-        class="text-yellow-400 font-bold uppercase tracking-wider mb-4 border-b border-yellow-900/50 pb-2 flex items-center"
+        class="text-amber-400 font-bold uppercase tracking-wider mb-4 border-b border-amber-900/40 pb-2 flex items-center text-sm"
       >
         <svg
           class="w-5 h-5 mr-2"
@@ -325,7 +325,7 @@
       </div>
       <div
         id="inventory-empty-wagon"
-        class="text-center text-gray-500 text-sm mt-4 hidden italic"
+        class="text-center text-slate-500 text-sm mt-4 hidden italic"
       >
         Wóz jest pusty
       </div>

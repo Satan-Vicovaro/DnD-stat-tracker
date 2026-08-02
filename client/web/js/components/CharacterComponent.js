@@ -99,14 +99,15 @@ export class CharacterComponent {
     // Helper to render breakdown tooltips
     const renderBreakdown = (containerId, breakdownArray) => {
       const container = document.getElementById(containerId);
+      if (!container) return;
       container.innerHTML = breakdownArray
         .map((item) => {
           const colorClass =
-            item.value >= 0 ? "text-emerald-400" : "text-rose-400";
+            item.value >= 0 ? "text-emerald-300" : "text-rose-300";
           const sign = item.value > 0 ? "+" : "";
-          return `<li class="flex justify-between">
-                          <span class="text-gray-400">${item.source}</span>
-                          <span class="${colorClass} font-semibold">${sign}${item.value}</span>
+          return `<li class="flex justify-between gap-3 text-xs">
+                          <span class="text-slate-300 font-medium">${item.source}</span>
+                          <span class="${colorClass} font-semibold font-mono">${sign}${item.value}</span>
                         </li>`;
         })
         .join("");

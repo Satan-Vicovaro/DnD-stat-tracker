@@ -45,33 +45,33 @@ export class ArmorComponent {
 
       const row = document.createElement("div");
       row.className =
-        "flex justify-between items-center bg-slate-950/70 py-2 px-3 rounded-lg border border-slate-800/80";
+        "flex justify-between items-center bg-slate-900/90 py-2 px-3 rounded-lg border border-slate-700/70 shadow-sm";
 
       let buttonsHtml = "";
       if (this.isReadonly) {
-        buttonsHtml = `<span class="font-black text-sky-300 font-mono text-base w-6 text-center">${type.quantity}</span>`;
+        buttonsHtml = `<span class="font-black text-sky-200 font-mono text-base w-6 text-center">${type.quantity}</span>`;
       } else {
         buttonsHtml = `
-          <button data-action="modify-armor" data-name="${type.name}" data-delta="-1" class="w-7 h-7 rounded-lg bg-slate-800 hover:bg-rose-600 text-white flex items-center justify-center transition-colors font-black text-sm active:scale-95">-</button>
-          <span class="font-black text-sky-300 font-mono text-base w-6 text-center">${type.quantity}</span>
-          <button data-action="modify-armor" data-name="${type.name}" data-delta="1" class="w-7 h-7 rounded-lg bg-slate-800 hover:bg-emerald-600 text-white flex items-center justify-center transition-colors font-black text-sm active:scale-95 ${armorData.remaining_space < type.space_per_fragment ? "opacity-30 cursor-not-allowed" : ""}">+</button>
+          <button data-action="modify-armor" data-name="${type.name}" data-delta="-1" aria-label="Decrease ${type.name}" class="w-7 h-7 rounded-lg bg-slate-800 border border-slate-700 hover:bg-rose-700 hover:border-rose-500 text-white flex items-center justify-center transition-colors font-black text-sm active:scale-95">-</button>
+          <span class="font-black text-sky-200 font-mono text-base w-6 text-center">${type.quantity}</span>
+          <button data-action="modify-armor" data-name="${type.name}" data-delta="1" aria-label="Increase ${type.name}" class="w-7 h-7 rounded-lg bg-slate-800 border border-slate-700 hover:bg-emerald-700 hover:border-emerald-500 text-white flex items-center justify-center transition-colors font-black text-sm active:scale-95 ${armorData.remaining_space < type.space_per_fragment ? "opacity-30 cursor-not-allowed" : ""}">+</button>
         `;
       }
 
       const hpColor =
         type.current_hp < type.max_hp && type.max_hp > 0
-          ? "text-rose-400"
-          : "text-emerald-400";
+          ? "text-rose-300 font-semibold"
+          : "text-emerald-300 font-semibold";
       const hpDisplay =
         type.max_hp > 0
-          ? `<span class="text-[10px] ${hpColor} font-mono font-bold">HP: ${type.current_hp}/${type.max_hp}</span>`
+          ? `<span class="text-xs ${hpColor} font-mono font-bold">HP: ${type.current_hp}/${type.max_hp}</span>`
           : "";
 
       row.innerHTML = `
         <div class="flex flex-col flex-1 pr-2">
-            <span class="text-slate-200 font-bold text-xs">${type.name}</span>
+            <span class="text-slate-100 font-bold text-xs">${type.name}</span>
             <div class="flex items-center gap-2 mt-0.5">
-              <span class="text-[9px] text-slate-400 font-mono">${type.space_per_fragment} space / frag</span>
+              <span class="text-xs text-slate-300 font-mono">${type.space_per_fragment} space / frag</span>
               ${hpDisplay}
             </div>
         </div>
@@ -79,7 +79,7 @@ export class ArmorComponent {
             ${buttonsHtml}
         </div>
         <div class="w-10 text-right pl-2">
-            <span class="text-xs font-mono font-black text-slate-300" title="Zużyte miejsce">${type.used_space}</span>
+            <span class="text-xs font-mono font-black text-slate-200" title="Zużyte miejsce">${type.used_space}</span>
         </div>
       `;
       container.appendChild(row);

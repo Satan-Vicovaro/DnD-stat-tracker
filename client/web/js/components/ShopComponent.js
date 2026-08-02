@@ -177,7 +177,7 @@ export class ShopComponent {
         if (otherProps.length > 0) {
           detailsHtml += `
           <div class="${item.actions && item.actions.length > 0 ? "mt-6" : ""} w-full">
-            <h4 class="text-sm font-bold text-indigo-400 mb-3 uppercase tracking-wider">Właściwości</h4>
+            <h4 class="text-sm font-bold text-amber-400 mb-3 uppercase tracking-wider">Właściwości</h4>
             <div class="flex flex-wrap gap-3 w-full">
               ${otherProps
                 .map((prop) => {
@@ -191,9 +191,9 @@ export class ShopComponent {
                   }
 
                   return `
-                <div class="bg-black/80 px-4 py-3 rounded-lg border-2 border-slate-600 flex flex-col items-start shadow-md w-full">
+                <div class="bg-slate-950/80 px-4 py-3 rounded-lg border border-slate-700/70 flex flex-col items-start shadow-md w-full">
                   <span class="text-slate-400 text-xs font-extrabold uppercase tracking-wide mb-1">${prop.k}:</span>
-                  <span class="font-bold text-white text-sm md:text-base w-full">${valHtml}</span>
+                  <span class="font-bold text-slate-100 text-sm md:text-base w-full">${valHtml}</span>
                 </div>
                 `;
                 })
@@ -204,26 +204,26 @@ export class ShopComponent {
         }
 
         return `
-        <details class="bg-gray-800 rounded-xl shadow-lg hover:shadow-xl transition-all duration-300 border-2 border-gray-700 hover:border-indigo-400 group/item">
+        <details class="bg-slate-900/90 rounded-xl shadow-lg hover:shadow-xl transition-all duration-300 border border-slate-700/80 hover:border-amber-500/60 group/item">
           
           <summary class="p-4 flex justify-between items-center cursor-pointer select-none list-none outline-none">
             <!-- Left side: Name -->
             <div class="flex items-center gap-3">
-              <div class="bg-gray-700 p-1.5 rounded-full group-hover/item:bg-indigo-600 transition-colors">
-                <svg class="w-5 h-5 text-gray-300 group-hover/item:text-white group-open/item:rotate-90 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M9 5l7 7-7 7"></path></svg>
+              <div class="bg-slate-800 p-1.5 rounded-full group-hover/item:bg-amber-600 transition-colors">
+                <svg class="w-5 h-5 text-slate-300 group-hover/item:text-white group-open/item:rotate-90 transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M9 5l7 7-7 7"></path></svg>
               </div>
-              <h3 class="text-2xl font-extrabold text-white leading-tight group-hover/item:text-indigo-300 transition-colors">${name}</h3>
+              <h3 class="text-2xl font-extrabold text-white leading-tight group-hover/item:text-amber-300 transition-colors">${name}</h3>
             </div>
             
             <!-- Right side: Cost -->
-            <div class="bg-yellow-500/20 text-yellow-400 font-extrabold px-4 py-1.5 rounded border border-yellow-500/40 whitespace-nowrap flex items-center shadow-sm text-lg">
+            <div class="bg-amber-500/15 text-amber-300 font-extrabold px-4 py-1.5 rounded-lg border border-amber-500/30 whitespace-nowrap flex items-center shadow-sm text-lg">
               <svg class="w-5 h-5 mr-2" fill="currentColor" viewBox="0 0 20 20"><path d="M10 2a8 8 0 100 16 8 8 0 000-16zm0 14a6 6 0 110-12 6 6 0 010 12z"/><path d="M10 6a4 4 0 100 8 4 4 0 000-8z"/></svg>
               ${cost} Ag
             </div>
           </summary>
           
           <!-- Expanded Content -->
-          <div class="p-5 border-t border-gray-700 bg-gray-900/40 rounded-b-xl">
+          <div class="p-5 border-t border-slate-800 bg-slate-950/60 rounded-b-xl">
             <div class="flex flex-col md:flex-row justify-between items-start gap-6">
               <div class="flex-1 w-full flex flex-col">
                 ${detailsHtml}
@@ -231,7 +231,7 @@ export class ShopComponent {
               
               <!-- Right Button -->
               <div class="w-full md:w-auto flex-shrink-0 flex items-stretch md:self-end mt-4 md:mt-0">
-                <button data-buy-index="${index}" class="w-full md:w-32 bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold text-lg py-3 px-6 rounded-lg shadow-md transition-colors border-2 border-indigo-500/50 whitespace-nowrap flex items-center justify-center">
+                <button data-buy-index="${index}" class="w-full md:w-32 bg-emerald-700 hover:bg-emerald-600 text-white font-extrabold text-lg py-3 px-6 rounded-lg shadow-md transition-colors border border-emerald-500/50 whitespace-nowrap flex items-center justify-center">
                   Kup
                 </button>
               </div>

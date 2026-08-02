@@ -190,22 +190,22 @@ export class StatusEffectsComponent {
       li.innerHTML = `
         <!-- stat select -->
         <select data-mod-idx="${idx}" data-mod-field="stat_name"
-                class="flex-1 bg-gray-900 border border-gray-600 rounded-md px-2 py-1.5 text-sm text-gray-200 focus:border-purple-500 focus:outline-none">
+                class="flex-1 bg-slate-900 border border-slate-700 rounded-md px-2 py-1.5 text-sm text-slate-100 focus:border-amber-500 focus:ring-1 focus:ring-amber-500/50 focus:outline-none">
           ${STATS.map(s => `<option value="${s}" ${mod.stat_name === s ? 'selected' : ''}>${this._statLabel(s)}</option>`).join('')}
         </select>
         <!-- value -->
         <input type="number" step="0.5" data-mod-idx="${idx}" data-mod-field="value"
                value="${mod.value}"
-               class="w-20 bg-gray-900 border border-gray-600 rounded-md px-2 py-1.5 text-sm text-gray-200 text-right focus:border-purple-500 focus:outline-none" />
+               class="w-20 bg-slate-900 border border-slate-700 rounded-md px-2 py-1.5 text-sm text-slate-100 text-right focus:border-amber-500 focus:ring-1 focus:ring-amber-500/50 focus:outline-none" />
         <!-- mod_type -->
         <select data-mod-idx="${idx}" data-mod-field="mod_type"
-                class="w-20 bg-gray-900 border border-gray-600 rounded-md px-2 py-1.5 text-sm text-gray-200 focus:border-purple-500 focus:outline-none">
+                class="w-20 bg-slate-900 border border-slate-700 rounded-md px-2 py-1.5 text-sm text-slate-100 focus:border-amber-500 focus:ring-1 focus:ring-amber-500/50 focus:outline-none">
           <option value="ADD" ${mod.mod_type === 'ADD' ? 'selected' : ''}>+/−</option>
           <option value="MULT" ${mod.mod_type === 'MULT' ? 'selected' : ''}>×</option>
         </select>
         <!-- remove -->
         <button data-mod-remove="${idx}"
-                class="w-7 h-7 flex items-center justify-center rounded-md text-gray-600 hover:text-rose-400 hover:bg-rose-900/20 transition-colors shrink-0">
+                class="w-7 h-7 flex items-center justify-center rounded-md text-rose-200 hover:text-white hover:bg-rose-900/60 transition-colors shrink-0">
           ${this._iconTrash(14)}
         </button>
       `;
@@ -261,8 +261,8 @@ export class StatusEffectsComponent {
       li.className = [
         'flex items-start gap-3 p-3 rounded-xl border transition-all duration-150',
         se.active
-          ? 'bg-purple-900/20 border-purple-700/40 hover:border-purple-500/60'
-          : 'bg-gray-800/40 border-gray-700/30 opacity-60 hover:opacity-80',
+          ? 'bg-purple-950/60 border-purple-600/50 hover:border-purple-400/80 shadow-md shadow-purple-950/40'
+          : 'bg-slate-900/60 border-slate-800 opacity-70 hover:opacity-90',
       ].join(' ');
 
       const modSummary = (se.modifiers || []).map(m => {
@@ -271,29 +271,32 @@ export class StatusEffectsComponent {
         return `${this._statLabel(m.stat_name)} ${prefix}${m.value}`;
       }).join(' · ') || 'Brak modyfikatorów';
 
+      const toggleBtnClass = se.active
+        ? 'text-purple-100 bg-purple-950/80 hover:bg-purple-900'
+        : 'text-slate-100 bg-slate-900/80 hover:bg-slate-800';
+
       li.innerHTML = `
         <div class="flex-1 min-w-0">
           <div class="flex items-center gap-2 mb-0.5">
-            <span class="text-sm font-bold ${se.active ? 'text-purple-200' : 'text-gray-400'} truncate">${this._esc(se.title)}</span>
+            <span class="text-sm font-bold ${se.active ? 'text-purple-100' : 'text-slate-200'} truncate">${this._esc(se.title)}</span>
             ${se.active
-              ? '<span class="text-[10px] px-1.5 py-0.5 rounded-full bg-purple-700/50 text-purple-300 font-semibold uppercase tracking-wide shrink-0">Aktywny</span>'
-              : '<span class="text-[10px] px-1.5 py-0.5 rounded-full bg-gray-700/50 text-gray-500 font-semibold uppercase tracking-wide shrink-0">Wył.</span>'}
+              ? '<span class="text-[10px] px-1.5 py-0.5 rounded-full bg-purple-800/80 text-purple-100 border border-purple-500/40 font-bold uppercase tracking-wide shrink-0">Aktywny</span>'
+              : '<span class="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 font-semibold uppercase tracking-wide shrink-0">Wył.</span>'}
           </div>
-          ${se.description ? `<p class="text-xs text-gray-500 mb-1 line-clamp-2">${this._esc(se.description)}</p>` : ''}
-          <p class="text-xs ${se.active ? 'text-purple-400/80' : 'text-gray-600'} font-mono">${this._esc(modSummary)}</p>
+          ${se.description ? `<p class="text-xs text-slate-300 mb-1 line-clamp-2">${this._esc(se.description)}</p>` : ''}
+          <p class="text-xs ${se.active ? 'text-purple-300 font-semibold' : 'text-slate-300'} font-mono">${this._esc(modSummary)}</p>
         </div>
         <div class="flex items-center gap-1 shrink-0">
           <button data-se-toggle="${se.status_id}" title="${se.active ? 'Dezaktywuj' : 'Aktywuj'}"
-                  class="w-8 h-8 rounded-lg flex items-center justify-center transition-colors
-                         ${se.active ? 'text-purple-400 hover:bg-purple-700/30' : 'text-gray-500 hover:bg-gray-700/40'}">
+                  class="w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${toggleBtnClass}">
             ${se.active ? this._iconPause() : this._iconPlay()}
           </button>
           <button data-se-edit="${se.status_id}" title="Edytuj"
-                  class="w-8 h-8 rounded-lg flex items-center justify-center text-gray-500 hover:text-blue-400 hover:bg-blue-900/20 transition-colors">
+                  class="w-8 h-8 rounded-lg flex items-center justify-center text-sky-200 hover:text-white hover:bg-sky-900/60 transition-colors">
             ${this._iconEdit()}
           </button>
           <button data-se-delete="${se.status_id}" title="Usuń"
-                  class="w-8 h-8 rounded-lg flex items-center justify-center text-gray-600 hover:text-rose-400 hover:bg-rose-900/20 transition-colors">
+                  class="w-8 h-8 rounded-lg flex items-center justify-center text-rose-200 hover:text-white hover:bg-rose-900/60 transition-colors">
             ${this._iconTrash()}
           </button>
         </div>
