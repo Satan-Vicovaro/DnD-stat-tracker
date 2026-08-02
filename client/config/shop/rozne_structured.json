@@ -42,7 +42,7 @@
     "cost_silver": "~100",
     "action_cost": "5 akcji",
     "description": "różnie",
-    "space_taken": "2,5/10"
+    "space_taken": "2.5/10"
   },
   {
     "name": "Duża mikstura",
@@ -105,7 +105,7 @@
     "cost_silver": "40",
     "action_cost": "",
     "description": "dodaje 2 miejsca w ekwipunku || możesz nosić jeden bez kary do miejsca w eq",
-    "space_taken": "7,5 lub 20/10",
+    "space_taken": "7.5 lub 20/10",
     "modifiers": [
       {
         "stat_name": "backpack_space",

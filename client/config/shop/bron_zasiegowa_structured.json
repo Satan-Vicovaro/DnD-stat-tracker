@@ -77,7 +77,7 @@
         "description": "Wykonujesz ataki w wroga, do momentu w którym któryś z nich nie trafi lub gdy wykonasz ich 6"
       }
     ],
-    "space_taken": "3,3"
+    "space_taken": "3.3"
   },
   {
     "name": "Noże do rzucania",
@@ -117,7 +117,7 @@
         "description": "Możesz wykonać rzuty wszystkimi wyjętymi przez ciebie nożami"
       }
     ],
-    "space_taken": "2,5"
+    "space_taken": "2.5"
   },
   {
     "name": "Kusza ręczna",
@@ -168,7 +168,7 @@
         "description": "Z tego się nie pozbiera (1 bełt)"
       }
     ],
-    "space_taken": "7,5"
+    "space_taken": "7.5"
   },
   {
     "name": "Kusza ciężka",
@@ -224,26 +224,35 @@
   {
     "name": "bełt",
     "cost_silver": "1",
-    "actions": []
+    "actions": [],
+    "space_taken": "0"
   },
   {
     "name": "bełt ciężki",
     "cost_silver": "6",
-    "actions": [{
+    "actions": [
+      {
         "card_value": "0",
         "hit_roll": "-2",
-        "damage_roll": "d4/d4+4"
-    }]
+        "damage_roll": "d4/d4+4",
+        "action_name": "Efekt amunicji"
+      }
+    ],
+    "space_taken": "0"
   },
   {
     "name": "płonący bełt",
     "cost_silver": "4",
     "description": "adv na ataki w płonącego przeciwnika (save: d20+str<13)",
-    "actions": [{
+    "actions": [
+      {
         "card_value": "0",
         "hit_roll": "-2",
-        "damage_roll": "d4/2xd4"
-    }]
+        "damage_roll": "d4/2xd4",
+        "action_name": "Efekt amunicji"
+      }
+    ],
+    "space_taken": "0"
   },
   {
     "name": "Łuk krótki",
@@ -283,7 +292,7 @@
         "description": "Istoty na wybranych pięciu sąsiadujących polach jeżeli nie uda im się save throw, otrzymują obrażenia krytyczne (save: d20+dex>14+dex) (8 strzał)"
       }
     ],
-    "space_taken": "7,5"
+    "space_taken": "7.5"
   },
   {
     "name": "Łuk długi",
@@ -306,7 +315,7 @@
         "action_cost": "2",
         "range": "80/400",
         "hit_roll": "d20+d4+2dex",
-        "damage_roll": "d8+1,5str",
+        "damage_roll": "d8+1.5str",
         "targets": "1",
         "turn_execution": "Gracza",
         "description": "Twój dex wlicza się do wyrzuconej kostki na trafienie (np. 17+3dex = kryt) (1 strzała)"
@@ -328,27 +337,36 @@
   {
     "name": "strzała",
     "cost_silver": "1",
-    "actions": []
+    "actions": [],
+    "space_taken": "0"
   },
   {
     "name": "strzała giętka",
     "cost_silver": "3",
-    "description":"ruch wroga zmniejszony zostaje o 10ft",
-    "actions": [{
+    "description": "ruch wroga zmniejszony zostaje o 10ft",
+    "actions": [
+      {
         "card_value": "0",
         "hit_roll": "-1",
-        "damage_roll": "d4/d4 + str"
-    }]
+        "damage_roll": "d4/d4 + str",
+        "action_name": "Efekt amunicji"
+      }
+    ],
+    "space_taken": "0"
   },
   {
     "name": "płonąca strzała",
     "cost_silver": "4",
-    "description":"adv na ataki w płonącego przeciwnika (save: d20+str<13)",
-    "actions": [{
+    "description": "adv na ataki w płonącego przeciwnika (save: d20+str<13)",
+    "actions": [
+      {
         "card_value": "0",
         "hit_roll": "-1",
-        "damage_roll": "d4/2xd4"
-    }]
+        "damage_roll": "d4/2xd4",
+        "action_name": "Efekt amunicji"
+      }
+    ],
+    "space_taken": "0"
   },
   {
     "name": "Samopał",
@@ -422,24 +440,33 @@
   {
     "name": "kula",
     "cost_silver": "5",
-    "actions": []
+    "actions": [],
+    "space_taken": "0"
   },
   {
     "name": "amunicja rozbijająca",
     "cost_silver": "10",
-    "actions": [{
+    "actions": [
+      {
         "card_value": "0",
         "hit_roll": "-2",
-        "damage_roll": "d6+stała --> 2d4 + 0,5 stała"
-    }]
+        "damage_roll": "d6+stała --> 2d4 + 0.5 stała",
+        "action_name": "Efekt amunicji"
+      }
+    ],
+    "space_taken": "0"
   },
   {
     "name": "amunicja przeciwpancerna",
     "cost_silver": "20",
-    "actions": [{
+    "actions": [
+      {
         "card_value": "0",
         "hit_roll": "1",
-        "damage_roll": "d6+stała --> d8 + 1,5 stała"
-    }]
+        "damage_roll": "d6+stała --> d8 + 1.5 stała",
+        "action_name": "Efekt amunicji"
+      }
+    ],
+    "space_taken": "0"
   }
 ]

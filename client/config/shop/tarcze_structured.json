@@ -37,7 +37,7 @@
         "description": "Otrzymujesz 15ft ruchu (raz na turę) || Przeciwnik w którego uderzysz zostaje wyrzucony na koniec turn ordera"
       }
     ],
-    "space_taken": "7,5",
+    "space_taken": "7.5",
     "item_type": "Weapon"
   },
   {
@@ -190,7 +190,7 @@
         "description": "Otrzymujesz 15ft ruchu (raz na turę) || Przeciwnik w którego uderzysz zostaje wyrzucony na koniec turn ordera"
       }
     ],
-    "space_taken": "7,5",
+    "space_taken": "7.5",
     "item_type": "Weapon"
   },
   {
