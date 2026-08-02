@@ -4,6 +4,12 @@ export class FightComponent {
     this.characterData = null;
     this.usedSlots = new Set();
     this.openItemCards = new Set();
+    this.openCheatsheets = new Set();
+    this.unraveledSlots = new Set();
+    this.selectedActionOverride = new Map();
+    this.lastUsedCosts = new Map();
+    this.hoveredSlotKey = null;
+    this.hoverKeybound = false;
     this.plannedBuffs = {
       Obrona: 0,
       Akcje: 0,
@@ -268,15 +274,15 @@ export class FightComponent {
           const planned = this.plannedBuffs[stat] || 0;
 
           buffsHtml += `
-            <div class="flex items-center justify-between bg-indigo-900/40 p-3 rounded-lg border border-indigo-500/30">
-              <span class="text-sm text-indigo-300 font-bold w-full truncate" title="${stat}">${stat}</span>
-              <div class="flex items-center gap-2">
-                <span class="text-[10px] font-mono text-indigo-400">Aktywne: +${activeBuff}</span>
-                <div class="flex items-center gap-1">
-                  <button data-action="fight-mana-buff-dec" data-stat="${stat}" class="w-6 h-6 rounded bg-gray-700 text-white flex items-center justify-center font-bold hover:bg-rose-500 transition-colors ${planned > 0 ? "" : "opacity-50 cursor-not-allowed"}" ${planned > 0 ? "" : "disabled"}>-</button>
-                  <span class="text-sm font-mono font-bold w-6 text-center text-indigo-200">${planned}</span>
-                  <button data-action="fight-mana-buff-inc" data-stat="${stat}" class="w-6 h-6 rounded bg-gray-700 text-white flex items-center justify-center font-bold hover:bg-indigo-500 transition-colors ${turnManaAvailable - totalCost > 0 ? "" : "opacity-50 cursor-not-allowed"}" ${turnManaAvailable - totalCost > 0 ? "" : "disabled"}>+</button>
-                </div>
+            <div class="flex items-center justify-between bg-indigo-950/60 py-1.5 px-3 rounded-lg border border-indigo-500/30">
+              <div class="flex items-center gap-2 min-w-0 pr-2">
+                <span class="text-xs text-indigo-200 font-bold truncate" title="${stat}">${stat}</span>
+                ${activeBuff > 0 ? `<span class="text-[10px] font-mono font-bold text-emerald-400 bg-emerald-950/80 px-1.5 py-0.5 rounded border border-emerald-500/30 shrink-0">+${activeBuff}</span>` : `<span class="text-[10px] font-mono text-indigo-400/60 shrink-0">+0</span>`}
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button data-action="fight-mana-buff-dec" data-stat="${stat}" class="w-6 h-6 rounded bg-slate-800 text-white flex items-center justify-center font-black text-xs hover:bg-rose-600 transition-colors active:scale-95 ${planned > 0 ? "" : "opacity-40 cursor-not-allowed"}" ${planned > 0 ? "" : "disabled"}>-</button>
+                <span class="text-xs font-mono font-black w-5 text-center text-amber-300">${planned}</span>
+                <button data-action="fight-mana-buff-inc" data-stat="${stat}" class="w-6 h-6 rounded bg-slate-800 text-white flex items-center justify-center font-black text-xs hover:bg-emerald-600 transition-colors active:scale-95 ${turnManaAvailable - totalCost > 0 ? "" : "opacity-40 cursor-not-allowed"}" ${turnManaAvailable - totalCost > 0 ? "" : "disabled"}>+</button>
               </div>
             </div>
           `;
@@ -354,6 +360,9 @@ export class FightComponent {
     setText("fight-stat-cha", char.stats?.cha?.total ?? "—");
 
     this.bindDynamicActions();
+    if (window.lucide && typeof window.lucide.createIcons === "function") {
+      window.lucide.createIcons();
+    }
   }
 
   bindDynamicActions() {
@@ -406,7 +415,57 @@ export class FightComponent {
       });
     });
 
-    // Bind weapon inputs
+    // Bind weapon inputs & hover-typing state
+    container.querySelectorAll("[data-slot-card]").forEach((cardEl) => {
+      const slotKey = cardEl.getAttribute("data-slot-card");
+      cardEl.addEventListener("mouseenter", () => {
+        this.hoveredSlotKey = slotKey;
+      });
+      cardEl.addEventListener("mouseleave", () => {
+        if (this.hoveredSlotKey === slotKey) {
+          this.hoveredSlotKey = null;
+        }
+      });
+    });
+
+    if (!this.hoverKeybound) {
+      this.hoverKeybound = true;
+      document.addEventListener("keydown", (e) => {
+        if (!this.hoveredSlotKey) return;
+
+        const targetInput = document.querySelector(
+          `input[data-weapon-input="${this.hoveredSlotKey}"]`,
+        );
+        if (!targetInput) return;
+
+        const active = document.activeElement;
+        if (
+          active &&
+          active !== targetInput &&
+          (active.tagName === "INPUT" || active.tagName === "TEXTAREA")
+        ) {
+          return;
+        }
+
+        const isNumberKey = e.key >= "0" && e.key <= "9";
+        const isBackspace = e.key === "Backspace";
+        const isDelete = e.key === "Delete";
+
+        if (isNumberKey || isBackspace || isDelete) {
+          targetInput.focus();
+
+          if (active !== targetInput) {
+            if (isNumberKey) {
+              targetInput.value = (targetInput.value || "") + e.key;
+            } else if (isBackspace || isDelete) {
+              targetInput.value = (targetInput.value || "").slice(0, -1);
+            }
+            targetInput.dispatchEvent(new Event("input", { bubbles: true }));
+          }
+        }
+      });
+    }
+
     container.querySelectorAll("input[data-weapon-input]").forEach((input) => {
       input.addEventListener("input", (e) => {
         const slotKey = e.currentTarget.getAttribute("data-weapon-input");
@@ -437,6 +496,68 @@ export class FightComponent {
       });
     });
 
+    // Bind cheatsheet toggle buttons
+    container
+      .querySelectorAll('button[data-action="fight-weapon-cheatsheet-toggle"]')
+      .forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          const wIdx = parseInt(e.currentTarget.getAttribute("data-weapon-index"));
+          if (this.openCheatsheets.has(wIdx)) {
+            this.openCheatsheets.delete(wIdx);
+          } else {
+            this.openCheatsheets.add(wIdx);
+          }
+          this.render();
+        });
+      });
+
+    // Bind unravel toggle buttons
+    container
+      .querySelectorAll('button[data-action="fight-weapon-unravel"]')
+      .forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          const slotKey = e.currentTarget.getAttribute("data-slot-key");
+          if (this.unraveledSlots.has(slotKey)) {
+            this.unraveledSlots.delete(slotKey);
+          } else {
+            this.unraveledSlots.add(slotKey);
+          }
+          this.render();
+        });
+      });
+
+    // Bind action selection buttons (lower tier selection)
+    container
+      .querySelectorAll('button[data-action="fight-weapon-select-action"]')
+      .forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          const slotKey = e.currentTarget.getAttribute("data-slot-key");
+          const actIndex = parseInt(e.currentTarget.getAttribute("data-act-index"));
+          this.selectedActionOverride.set(slotKey, actIndex);
+          this.render();
+        });
+      });
+
+    // Bind weapon undo buttons
+    container
+      .querySelectorAll('button[data-action="fight-weapon-undo"]')
+      .forEach((btn) => {
+        btn.addEventListener("click", async (e) => {
+          const slotKey = e.currentTarget.getAttribute("data-slot-key");
+          this.usedSlots.delete(slotKey);
+          const paidCost = this.lastUsedCosts.get(slotKey) || 0;
+          if (paidCost > 0) {
+            const curAP = this.characterData.current_action_points ?? 0;
+            this.characterData = await eel.set_action_points(curAP + paidCost)();
+            this.lastUsedCosts.delete(slotKey);
+            document.dispatchEvent(
+              new CustomEvent("characterUpdated", { detail: this.characterData }),
+            );
+          }
+          this.render();
+        });
+      });
+
     // Bind weapon attack buttons
     container
       .querySelectorAll('button[data-action="fight-weapon-use"]')
@@ -459,23 +580,14 @@ export class FightComponent {
           if (errEl) errEl.classList.add("hidden");
 
           this.usedSlots.add(slotKey);
+          this.lastUsedCosts.set(slotKey, actionCost);
           this.characterData = await eel.set_action_points(
             Math.max(0, curAP - actionCost),
           )();
           document.dispatchEvent(
             new CustomEvent("characterUpdated", { detail: this.characterData }),
           );
-
-          // Optional visual feedback
-          const originalText = e.currentTarget.innerHTML;
-          e.currentTarget.innerHTML = `<span>⚔</span> Atak!`;
-          e.currentTarget.classList.replace("bg-rose-600", "bg-rose-400");
-          setTimeout(() => {
-            if (document.contains(e.currentTarget)) {
-              e.currentTarget.innerHTML = originalText;
-              e.currentTarget.classList.replace("bg-rose-400", "bg-rose-600");
-            }
-          }, 400);
+          this.render();
         });
       });
 
@@ -672,8 +784,8 @@ export class FightComponent {
             <div class="text-slate-200 italic text-xs leading-relaxed border-t border-slate-600/50 pt-2 mt-1 font-medium">${descHtml}</div>
             
             <div class="mt-3 flex flex-col gap-1">
-              <button data-action="fight-weapon-use" data-index="${index}" data-cost="${act.action_cost}" class="w-full bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-sm py-1.5 px-3 rounded shadow-md transition-colors border border-rose-500/50 flex items-center justify-center gap-2">
-                <span>⚔</span> Użyj
+              <button data-action="fight-weapon-use" data-index="${index}" data-cost="${act.action_cost}" class="w-full bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-sm py-2 px-4 rounded-lg shadow-md transition-all active:scale-95 border border-rose-500/50 flex items-center justify-center gap-2">
+                <i data-lucide="swords" class="w-4 h-4"></i> Użyj Ataku
               </button>
               <span data-weapon-err="${index}" class="hidden text-[10px] text-rose-400 font-semibold text-center mt-1"></span>
             </div>
@@ -739,13 +851,15 @@ export class FightComponent {
     const isOpen = this.openItemCards.has(index) ? "open" : "";
     const arrowIcon = `<svg class="w-4 h-4 text-gray-400 group-open:rotate-180 transition-transform mt-1 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" /></svg>`;
 
+    const actionBadgeHtml = item.action_cost ? `<span class="text-white">&bull;</span> <span class="bg-amber-950 text-amber-200 text-[9px] font-extrabold px-1.5 py-0.5 rounded border border-amber-500/50">Akcja: ${item.action_cost}</span>` : "";
+
     return `
-      <details data-card-index="${index}" ${isOpen} class="bg-gray-800 rounded border border-gray-700 mb-3 shadow-sm group">
-        <summary class="p-3 cursor-pointer select-none flex justify-between items-start hover:bg-gray-700/50 transition-colors list-none">
+      <details data-card-index="${index}" ${isOpen} class="bg-slate-900/90 rounded-xl border border-slate-800 mb-3 shadow-md group">
+        <summary class="p-3.5 cursor-pointer select-none flex justify-between items-start hover:bg-slate-800/60 transition-colors list-none">
           <div class="flex-1 pr-3">
-            <h4 class="font-bold text-white leading-tight">${item.name}${item.quantity > 1 ? ` <span class="text-indigo-400 font-bold ml-1 text-sm">(x${item.quantity})</span>` : ""}</h4>
+            <h4 class="font-bold text-white text-base leading-tight">${item.name}${item.quantity > 1 ? ` <span class="text-indigo-400 font-bold ml-1 text-sm">(x${item.quantity})</span>` : ""}</h4>
             <div class="text-[10px] font-bold uppercase tracking-wider ${typeColor} mb-1 flex items-center flex-wrap gap-1 mt-0.5">
-                <span>${item.item_type}</span> <span class="text-gray-500">&bull;</span> ${spaceText} ${item.action_cost ? `<span class="text-gray-500">&bull;</span> <span class="bg-amber-900/60 text-amber-400 text-[9px] px-1.5 py-0.5 rounded border border-amber-500/50">Akcja: ${item.action_cost}</span>` : ""} ${usesBadge ? `<span class="text-gray-500">&bull;</span> ${usesBadge}` : ""}
+                <span>${item.item_type}</span> <span class="text-white">&bull;</span> ${spaceText} ${actionBadgeHtml} ${usesBadge ? `<span class="text-white">&bull;</span> ${usesBadge}` : ""}
             </div>
             ${modsHtml}
           </div>
@@ -754,13 +868,202 @@ export class FightComponent {
             ${arrowIcon}
           </div>
         </summary>
-        <div class="p-3 border-t border-gray-700 bg-gray-800/50">
-          ${item.description ? `<p class="text-[11px] text-gray-400 italic mb-2 leading-snug">${item.description}</p>` : ""}
-          ${propsHtml}
-          ${actionsHtml}
-          ${consHtml}
+        <div class="p-4 border-t border-slate-800 bg-slate-950/70">
+          <div class="grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
+            <div class="md:col-span-5 flex flex-col gap-3 border-b md:border-b-0 md:border-r border-slate-800/80 pb-3 md:pb-0 md:pr-4">
+              ${item.description ? `<p class="text-xs text-slate-300 italic leading-relaxed">${item.description}</p>` : `<p class="text-xs text-slate-500 italic">Brak dodatkowego opisu.</p>`}
+              ${propsHtml}
+            </div>
+            <div class="md:col-span-7 flex flex-col gap-3">
+              ${actionsHtml}
+              ${consHtml}
+            </div>
+          </div>
         </div>
       </details>
+    `;
+  }
+
+  evaluateRollFormula(formula, stats) {
+    if (!formula || formula === "-" || formula.toLowerCase() === "zawsze") {
+      return {
+        formattedFormula: formula || "-",
+        formattedCalc: "-",
+      };
+    }
+
+    const str = stats?.str?.total ?? 0;
+    const dex = stats?.dex?.total ?? 0;
+    const wis = stats?.wis?.total ?? 0;
+    const cha = stats?.cha?.total ?? 0;
+    const statMap = { str, dex, wis, cha };
+
+    const inlineDice = formula.match(/(\d*d\d+)/i);
+    let dicePart = "";
+    let bonusExpr = formula;
+
+    if (inlineDice) {
+      dicePart = inlineDice[1];
+      bonusExpr = formula.replace(inlineDice[1], "").replace(/^\+/, "").replace(/\+$|\+$/, "");
+    }
+
+    let totalBonus = 0;
+    let cleaned = bonusExpr.replace(/\s+/g, "").toLowerCase();
+    const terms = cleaned.match(/([+-]?[^+-]+)/g) || (cleaned ? [cleaned] : []);
+
+    for (let term of terms) {
+      let sign = 1;
+      if (term.startsWith("-")) {
+        sign = -1;
+        term = term.slice(1);
+      } else if (term.startsWith("+")) {
+        term = term.slice(1);
+      }
+
+      if (!term) continue;
+
+      let matchedStat = null;
+      for (let statName of ["str", "dex", "wis", "cha"]) {
+        if (term.includes(statName)) {
+          matchedStat = statName;
+          break;
+        }
+      }
+
+      if (matchedStat) {
+        let statVal = statMap[matchedStat];
+        let multiplierStr = term.replace("x", "").replace(matchedStat, "").trim();
+
+        let val = 0;
+        if (!multiplierStr) {
+          val = statVal;
+        } else if (multiplierStr.includes("/")) {
+          const fracParts = multiplierStr.split("/");
+          const num = parseFloat(fracParts[0]) || 1;
+          const den = parseFloat(fracParts[1]) || 1;
+          val = (num / den) * statVal;
+        } else {
+          const mult = parseFloat(multiplierStr);
+          val = isNaN(mult) ? statVal : mult * statVal;
+        }
+
+        totalBonus += sign * val;
+      } else {
+        const num = parseFloat(term);
+        if (!isNaN(num)) {
+          totalBonus += sign * num;
+        }
+      }
+    }
+
+    const roundedBonus = Math.round(totalBonus);
+
+    let formattedFormula = formula;
+    if (dicePart && bonusExpr) {
+      const cleanBonusStr = bonusExpr.replace(/^\+/, "").replace(/\+/g, " + ");
+      formattedFormula = `${dicePart} + ${cleanBonusStr}`;
+    } else if (!dicePart) {
+      formattedFormula = formula.replace(/\+/g, " + ");
+    }
+
+    let formattedCalc = "";
+    if (dicePart) {
+      formattedCalc = roundedBonus >= 0 ? `+${roundedBonus}` : `${roundedBonus}`;
+    } else {
+      formattedCalc = `${roundedBonus}`;
+    }
+
+    return {
+      formattedFormula,
+      formattedCalc,
+    };
+  }
+
+  formatRollDisplay(label, formulaStr) {
+    if (!formulaStr || formulaStr === "-" || formulaStr.toLowerCase() === "zawsze") {
+      return `
+        <div class="bg-gray-900 px-2.5 py-1 rounded border border-gray-700/80 flex items-center justify-between text-xs gap-2">
+          <span class="text-gray-400 font-bold uppercase text-[10px]">${label}:</span>
+          <span class="font-mono text-amber-300 font-bold text-[11px]">${formulaStr || "-"}</span>
+        </div>
+      `;
+    }
+
+    const stats = this.characterData?.stats || {};
+    const parsed = this.evaluateRollFormula(formulaStr, stats);
+
+    return `
+      <div class="bg-gray-900 px-2.5 py-1 rounded border border-gray-700/80 flex items-center justify-between text-xs gap-2">
+        <span class="text-gray-400 font-bold uppercase text-[10px]">${label}:</span>
+        <div class="flex items-center gap-1.5 font-mono">
+          <span class="text-amber-300 font-bold text-[11px]">${parsed.formattedFormula}</span>
+          <span class="text-gray-500 font-bold">:</span>
+          <span class="text-emerald-400 font-extrabold bg-emerald-950/80 px-1.5 py-0.5 rounded border border-emerald-500/40 text-[11px]">${parsed.formattedCalc}</span>
+        </div>
+      </div>
+    `;
+  }
+
+  formatRangeDisplay(rangeStr) {
+    if (!rangeStr || rangeStr === "-") return "";
+
+    const str = rangeStr.trim();
+    const lower = str.toLowerCase();
+
+    // Omit default melee range values
+    if (lower === "mele" || lower === "melee" || lower === "broń krótka" || lower === "wręcz") {
+      return "";
+    }
+
+    let formattedText = str;
+    if (str.includes("/")) {
+      const parts = str.split("/").map((s) => s.trim());
+      const numParts = parts.filter((p) => !isNaN(parseFloat(p)));
+      const textParts = parts.filter((p) => isNaN(parseFloat(p)));
+
+      if (numParts.length >= 2) {
+        formattedText = `Efektywny: ${numParts[0]} | Maks: ${numParts[1]}`;
+        if (textParts.length > 0) {
+          formattedText += ` (${textParts.join(", ")})`;
+        }
+      }
+    }
+
+    return `
+      <div class="bg-gray-900 px-2.5 py-1 rounded border border-gray-700/80 flex items-center justify-between text-xs gap-2">
+        <span class="text-gray-400 font-bold uppercase text-[10px]">Zasięg:</span>
+        <span class="font-mono text-slate-200 font-bold text-[11px]">${formattedText}</span>
+      </div>
+    `;
+  }
+
+  formatTargetsDisplay(targetsStr) {
+    if (!targetsStr || targetsStr === "-" || targetsStr.toString().trim() === "1" || targetsStr.toString().trim() === "") {
+      return "";
+    }
+
+    return `
+      <div class="bg-gray-900 px-2.5 py-1 rounded border border-gray-700/80 flex items-center justify-between text-xs gap-2">
+        <span class="text-gray-400 font-bold uppercase text-[10px]">Cel:</span>
+        <span class="font-mono text-purple-300 font-bold text-[11px]">${targetsStr}</span>
+      </div>
+    `;
+  }
+
+  formatTurnExecutionDisplay(turnStr) {
+    if (!turnStr || turnStr === "-") return "";
+
+    const lower = turnStr.toString().trim().toLowerCase();
+    // Omit default player turn execution
+    if (lower === "gracza" || lower === "gracz") {
+      return "";
+    }
+
+    return `
+      <div class="bg-gray-900 px-2.5 py-1 rounded border border-gray-700/80 flex items-center justify-between text-xs gap-2">
+        <span class="text-gray-400 font-bold uppercase text-[10px]">Tura:</span>
+        <span class="font-mono text-teal-300 font-bold text-[11px]">${turnStr}</span>
+      </div>
     `;
   }
 
@@ -821,88 +1124,248 @@ export class FightComponent {
       `;
     }
 
-    // Slots
+    // 1. Cheatsheet Overview Bar (Togglable, hidden by default)
+    let cheatsheetHtml = "";
+    if (item.actions && item.actions.length > 0) {
+      const sortedAll = [...item.actions].sort(
+        (a, b) => parseInt(a.card_value || 0) - parseInt(b.card_value || 0),
+      );
+      const isCheatsheetOpen = this.openCheatsheets.has(index);
+
+      cheatsheetHtml = `
+        <div class="mt-3 pt-3 border-t border-gray-700/80 flex flex-col gap-2">
+          <div class="flex items-center justify-between">
+            <button data-action="fight-weapon-cheatsheet-toggle" data-weapon-index="${index}" class="text-[10px] font-bold bg-gray-900 hover:bg-gray-800 text-amber-400 px-2.5 py-1 rounded border border-gray-700 transition-colors flex items-center gap-1.5">
+              <span>${isCheatsheetOpen ? "▲ Ukryj ściągę akcji" : "▼ Ściąga kart akcji"}</span>
+              <span class="text-gray-500 font-mono text-[9px]">(${sortedAll.length} warianty)</span>
+            </button>
+          </div>
+          ${
+            isCheatsheetOpen
+              ? `
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2 mt-1">
+              ${sortedAll
+                .map((act) => {
+                  const isUlt = parseInt(act.card_value || 0) >= 10;
+                  return `
+                <div class="bg-gray-900/90 p-2.5 rounded-lg border ${
+                  isUlt ? "border-amber-500/60 shadow-[0_0_10px_rgba(245,158,11,0.15)]" : "border-gray-700/70"
+                } flex flex-col justify-between">
+                  <div>
+                    <div class="flex items-center justify-between gap-1 mb-1">
+                      <span class="bg-amber-950/80 text-amber-300 text-[10px] px-1.5 py-0.5 rounded font-mono font-bold border border-amber-500/30">Karta ${
+                        act.card_value ?? 0
+                      }+</span>
+                      <span class="text-gray-300 text-[10px] font-bold bg-gray-800 px-1.5 py-0.5 rounded border border-gray-700">PA: ${
+                        act.action_cost
+                      }</span>
+                    </div>
+                    <div class="font-bold text-white text-xs truncate mb-1" title="${act.action_name}">${
+                    act.action_name
+                  }</div>
+                  </div>
+                  <div class="text-[10px] text-gray-400 flex flex-col gap-1 pt-1 border-t border-gray-800">
+                    ${this.formatRollDisplay("Traf", act.hit_roll)}
+                    ${this.formatRollDisplay("Obr", act.damage_roll)}
+                    ${this.formatRangeDisplay(act.range || act.range_str)}
+                    ${this.formatTargetsDisplay(act.targets)}
+                    ${this.formatTurnExecutionDisplay(act.turn_execution)}
+                  </div>
+                </div>
+              `;
+                })
+                .join("")}
+            </div>
+          `
+              : ""
+          }
+        </div>
+      `;
+    }
+
+    // 2. Stamina Slots Grid
     let slotsHtml = "";
     for (let slotIndex = 0; slotIndex < stamina; slotIndex++) {
       const slotKey = `${index}-${slotIndex}`;
-      const inputVal = (item.card_inputs && item.card_inputs[slotIndex] !== undefined && item.card_inputs[slotIndex] !== null) ? item.card_inputs[slotIndex] : "";
+      const inputVal =
+        item.card_inputs &&
+        item.card_inputs[slotIndex] !== undefined &&
+        item.card_inputs[slotIndex] !== null
+          ? item.card_inputs[slotIndex]
+          : "";
 
-      let selectedAction = null;
-      if (inputVal !== "") {
-        const numericVal = parseInt(inputVal);
-        if (!isNaN(numericVal) && item.actions) {
-          const sortedActions = [...item.actions].sort(
-            (a, b) => parseInt(a.card_value) - parseInt(b.card_value),
-          );
-          for (let i = sortedActions.length - 1; i >= 0; i--) {
-            if (numericVal >= parseInt(sortedActions[i].card_value)) {
-              selectedAction = sortedActions[i];
-              break;
+      const numericVal = parseInt(inputVal);
+      const hasInput = inputVal !== "" && !isNaN(numericVal);
+      const isUsed = this.usedSlots.has(slotKey);
+      const isUnraveled = this.unraveledSlots.has(slotKey);
+
+      let slotContentHtml = "";
+
+      if (hasInput && item.actions && item.actions.length > 0) {
+        // Find unlocked actions: card_value <= numericVal
+        const unlockedActions = item.actions
+          .filter((act) => parseInt(act.card_value || 0) <= numericVal)
+          .sort((a, b) => parseInt(a.card_value || 0) - parseInt(b.card_value || 0));
+
+        if (unlockedActions.length > 0) {
+          // Default primary action is the highest unlocked action
+          let primaryAction = unlockedActions[unlockedActions.length - 1];
+
+          // Check if user manually selected an override for this slot
+          if (this.selectedActionOverride.has(slotKey)) {
+            const overrideIdx = this.selectedActionOverride.get(slotKey);
+            if (item.actions[overrideIdx]) {
+              primaryAction = item.actions[overrideIdx];
             }
           }
+
+          // Filter lower tier unlocked actions (other unlocked options available)
+          const lowerUnlockedActions = unlockedActions.filter(
+            (act) => act !== primaryAction,
+          );
+
+          let descHtml = "";
+          if (primaryAction.description) {
+            const parts = primaryAction.description
+              .split("||")
+              .map((s) => s.trim())
+              .filter((s) => s.length > 0);
+            descHtml = parts.join(" • ");
+          }
+
+          const isUltimate = parseInt(primaryAction.card_value || 0) >= 10;
+          const cardBorder = isUltimate
+            ? "border-2 border-amber-500/80 bg-gray-950"
+            : "border border-amber-500/40 bg-gray-950";
+
+          // Lower tier stack HTML if unraveled
+          let unraveledStackHtml = "";
+          if (isUnraveled && lowerUnlockedActions.length > 0) {
+            const subCards = lowerUnlockedActions
+              .map((act) => {
+                const originalActIdx = item.actions.indexOf(act);
+                return `
+                <div class="bg-gray-900 border border-gray-700/80 rounded-lg p-2.5 flex flex-col gap-1.5 transition-all">
+                  <div class="flex items-center justify-between text-xs">
+                    <span class="font-bold text-amber-300 truncate">${act.action_name}</span>
+                    <div class="flex items-center gap-1">
+                      <span class="text-[10px] bg-amber-950/80 text-amber-300 font-mono px-1.5 py-0.5 rounded border border-amber-500/30">Karta ${act.card_value}+</span>
+                      <span class="text-[10px] bg-gray-800 text-gray-300 font-mono px-1.5 py-0.5 rounded border border-gray-700">PA: ${act.action_cost}</span>
+                    </div>
+                  </div>
+                  <div class="flex flex-col gap-1 text-[10px]">
+                    ${this.formatRollDisplay("Traf", act.hit_roll)}
+                    ${this.formatRollDisplay("Obr", act.damage_roll)}
+                    ${this.formatRangeDisplay(act.range || act.range_str)}
+                    ${this.formatTargetsDisplay(act.targets)}
+                    ${this.formatTurnExecutionDisplay(act.turn_execution)}
+                  </div>
+                  ${act.description ? `<div class="text-[10px] text-gray-400 italic line-clamp-1">${act.description}</div>` : ""}
+                  <button data-action="fight-weapon-select-action" data-slot-key="${slotKey}" data-act-index="${originalActIdx}" class="mt-1 w-full bg-slate-800 hover:bg-slate-700 text-amber-300 text-[11px] font-bold py-1 px-2 rounded border border-amber-500/30 transition-colors">
+                    Wybierz ten wariant (Karta ${act.card_value}+)
+                  </button>
+                </div>
+              `;
+              })
+              .join("");
+
+            unraveledStackHtml = `
+              <div class="mt-2.5 pt-2.5 border-t border-gray-700/80 flex flex-col gap-2">
+                <div class="text-[10px] font-bold text-amber-400 uppercase tracking-wider">Niższe odblokowane warianty:</div>
+                ${subCards}
+              </div>
+            `;
+          }
+
+          // Unravel toggle button text
+          const unravelBtnHtml =
+            lowerUnlockedActions.length > 0
+              ? `
+            <button data-action="fight-weapon-unravel" data-slot-key="${slotKey}" class="w-full mt-2 bg-gray-900 hover:bg-gray-800 text-amber-400/90 hover:text-amber-300 text-[11px] font-bold py-1 px-2 rounded border border-gray-700 flex items-center justify-center gap-1 transition-colors">
+              <span>${isUnraveled ? "▲ Zwiń warianty" : `▼ Rozwiń niższe warianty (${lowerUnlockedActions.map((a) => a.card_value).join(", ")})`}</span>
+            </button>
+          `
+              : "";
+
+          slotContentHtml = `
+            <div class="${cardBorder} rounded-xl p-3 mt-2 relative flex-1 flex flex-col ${
+            isUsed ? "opacity-50 grayscale pointer-events-none" : "shadow-md"
+          }">
+              <div class="flex justify-between items-center text-white mb-2 pb-1.5 border-b border-gray-700">
+                <div class="flex items-center gap-1.5 truncate">
+                  <span class="text-sm font-extrabold tracking-wide text-amber-300 truncate">${primaryAction.action_name}</span>
+                  <span class="text-[10px] font-mono bg-amber-950/80 text-amber-300 px-1.5 py-0.5 rounded border border-amber-500/40">Karta ${primaryAction.card_value}+</span>
+                </div>
+                <span class="text-xs font-bold bg-amber-950 text-amber-300 px-2 py-0.5 rounded border border-amber-500/40 shrink-0 ml-1">PA: ${primaryAction.action_cost}</span>
+              </div>
+
+              <!-- Stat Badges -->
+              <div class="flex flex-col gap-1.5 mb-2">
+                ${this.formatRollDisplay("Trafienie", primaryAction.hit_roll)}
+                ${this.formatRollDisplay("Obrażenia", primaryAction.damage_roll)}
+                ${this.formatRangeDisplay(primaryAction.range || primaryAction.range_str)}
+                ${this.formatTargetsDisplay(primaryAction.targets)}
+                ${this.formatTurnExecutionDisplay(primaryAction.turn_execution)}
+              </div>
+
+              ${descHtml ? `<div class="text-gray-300 text-xs leading-tight italic mb-2 font-normal">${descHtml}</div>` : ""}
+
+              ${unravelBtnHtml}
+              ${unraveledStackHtml}
+              
+              <div class="mt-auto pt-3">
+                ${
+                  isUsed
+                    ? `
+                  <div class="flex items-center justify-between gap-2 bg-gray-900 p-1.5 rounded border border-gray-700">
+                    <span class="text-xs font-bold text-gray-400 uppercase tracking-wider">WYKORZYSTANE</span>
+                    <button data-action="fight-weapon-undo" data-slot-key="${slotKey}" class="pointer-events-auto bg-amber-900/80 hover:bg-amber-800 text-amber-200 text-xs font-bold py-1 px-2 rounded border border-amber-500/50 transition-colors">
+                      Cofnij
+                    </button>
+                  </div>
+                `
+                    : `
+                  <button data-action="fight-weapon-use" data-slot-key="${slotKey}" data-cost="${primaryAction.action_cost}" class="w-full bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-xs py-2 px-3 rounded-lg shadow transition-all active:scale-95 flex items-center justify-center gap-1.5">
+                    Użyj Atak (${primaryAction.action_cost} PA)
+                  </button>
+                `
+                }
+                <span data-weapon-err="${slotKey}" class="hidden text-[10px] text-rose-400 font-semibold text-center mt-1"></span>
+              </div>
+            </div>
+          `;
+        } else {
+          // Input value provided, but lower than minimum required card value
+          const lowestReq = Math.min(...item.actions.map(a => parseInt(a.card_value || 0)));
+          slotContentHtml = `
+            <div class="text-xs text-rose-400 mt-2 font-semibold bg-rose-950/40 p-2.5 rounded-xl border border-rose-800/50">
+              Wpisana karta (${numericVal}) jest za niska. Najniższy wariant wymaga karty ${lowestReq}+.
+            </div>
+          `;
         }
-      }
-
-      let selectedActionHtml = "";
-      if (selectedAction) {
-        const act = selectedAction;
-        let descHtml = "";
-        if (act.description) {
-          const parts = act.description
-            .split("||")
-            .map((s) => s.trim())
-            .filter((s) => s.length > 0);
-          descHtml = parts.join(" • ");
-        }
-
-        const isUltimate = parseInt(act.card_value) >= 10;
-        const isUsed = this.usedSlots.has(slotKey);
-        const cardWrapperClasses = isUltimate
-          ? `bg-gray-950 rounded-xl p-3 border-2 border-amber-500/80 mt-2 relative transition-all flex-1 flex flex-col ${isUsed ? 'opacity-40 grayscale pointer-events-none' : 'shadow-lg'}`
-          : `bg-gray-950 rounded-xl p-3 border border-amber-500/40 mt-2 relative transition-all flex-1 flex flex-col ${isUsed ? 'opacity-40 grayscale pointer-events-none' : 'shadow-md'}`;
-
-        selectedActionHtml = `
-          <div class="${cardWrapperClasses}">
-            <div class="flex justify-between items-center text-white mb-2 pb-1.5 border-b border-gray-700">
-              <span class="text-sm font-extrabold tracking-wide text-amber-300 truncate">${act.action_name}</span>
-              <span class="text-xs font-bold bg-amber-950 text-amber-300 px-2 py-0.5 rounded border border-amber-500/40 shrink-0 ml-1">PA: ${act.action_cost}</span>
-            </div>
-
-            <!-- Single Row Badges -->
-            <div class="flex flex-wrap gap-1.5 mb-2">
-              <span class="bg-gray-900 px-2 py-0.5 rounded border border-gray-700 text-[11px] font-semibold text-gray-300">Odp: <strong class="text-white">${act.card_value !== undefined ? act.card_value : "-"}</strong></span>
-              <span class="bg-gray-900 px-2 py-0.5 rounded border border-gray-700 text-[11px] font-semibold text-gray-300">Traf: <strong class="text-amber-400">${act.hit_roll || "-"}</strong></span>
-              <span class="bg-gray-900 px-2 py-0.5 rounded border border-gray-700 text-[11px] font-semibold text-gray-300">Obr: <strong class="text-rose-400">${act.damage_roll || "-"}</strong></span>
-              ${act.range || act.range_str ? `<span class="bg-gray-900 px-2 py-0.5 rounded border border-gray-700 text-[11px] font-semibold text-gray-300">Zas: <strong class="text-slate-200">${act.range || act.range_str}</strong></span>` : ""}
-              ${act.targets ? `<span class="bg-gray-900 px-2 py-0.5 rounded border border-gray-700 text-[11px] font-semibold text-gray-300">Cel: <strong class="text-purple-300">${act.targets}</strong></span>` : ""}
-            </div>
-
-            ${descHtml ? `<div class="text-gray-300 text-xs leading-tight line-clamp-2 italic mb-3 font-normal">${descHtml}</div>` : ""}
-            
-            <div class="mt-auto pt-1">
-              <button data-action="fight-weapon-use" data-slot-key="${slotKey}" data-cost="${act.action_cost}" class="w-full bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-xs py-2 px-3 rounded-lg shadow transition-all active:scale-95 flex items-center justify-center gap-1.5">
-                <span>⚔</span> Użyj (${act.action_cost} PA)
-              </button>
-              <span data-weapon-err="${slotKey}" class="hidden text-[10px] text-rose-400 font-semibold text-center mt-1"></span>
-            </div>
+      } else if (hasInput) {
+        slotContentHtml = `<div class="text-xs text-gray-400 mt-2 italic bg-gray-900/60 p-2.5 rounded-xl border border-gray-800">Brak zdefiniowanych kart akcji dla broni.</div>`;
+      } else {
+        // No input value yet for this slot
+        slotContentHtml = `
+          <div class="mt-2 p-3 bg-gray-900/40 rounded-xl border border-dashed border-gray-700/80 flex flex-col justify-center items-center text-center">
+            <span class="text-xs text-gray-400 font-medium">Wpisz wartość zrzuconej karty, aby aktywować wariant ataku.</span>
           </div>
         `;
-      } else if (inputVal !== "") {
-        selectedActionHtml = `<div class="text-xs text-rose-400 mt-2 font-semibold bg-rose-950/40 p-2 rounded border border-rose-800/50">Brak akcji dla tej karty (${inputVal}).</div>`;
       }
 
       slotsHtml += `
-        <div class="bg-gray-900/60 p-3 rounded-xl border border-gray-700/80 flex flex-col min-w-0">
+        <div data-slot-card="${slotKey}" class="bg-gray-900/60 p-3 rounded-xl border border-gray-700/80 hover:border-amber-500/50 hover:bg-gray-900/80 transition-all flex flex-col min-w-0">
           <div class="flex items-center justify-between gap-2">
             <label class="text-xs text-amber-400 font-bold uppercase tracking-wider flex items-center gap-1">
-              <span>🎲</span> Slot ${slotIndex + 1}
+              Slot ${slotIndex + 1}
             </label>
-            <div class="flex items-center gap-1">
+            <div class="flex items-center gap-1.5">
               <span class="text-[10px] text-gray-400 uppercase font-semibold">Karta:</span>
-              <input type="number" min="0" data-weapon-input="${slotKey}" class="w-16 bg-gray-800 border border-amber-500/60 text-white text-xs font-bold text-center rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-amber-400 placeholder-gray-500" value="${inputVal}" placeholder="np. 5" aria-label="Wartość karty dla slotu ${slotIndex + 1}">
+              <input type="number" min="0" data-weapon-input="${slotKey}" class="w-16 bg-gray-800 border border-amber-500/60 text-white text-xs font-bold text-center rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-amber-400 placeholder-gray-500" value="${inputVal}" placeholder="np. 8" aria-label="Wartość karty dla slotu ${slotIndex + 1}">
             </div>
           </div>
-          ${selectedActionHtml}
+          ${slotContentHtml}
         </div>
       `;
     }
@@ -914,7 +1377,7 @@ export class FightComponent {
           <div class="flex-1">
             <div class="flex items-center gap-3 mb-1">
               <h4 class="font-black text-xl text-white leading-tight flex items-center gap-2">
-                <span class="text-amber-400">⚔️</span> ${item.name}
+                [BROŃ] ${item.name}
                 ${item.quantity > 1 ? `<span class="text-amber-300 text-sm">(x${item.quantity})</span>` : ""}
               </h4>
               ${locBadge}
@@ -925,13 +1388,14 @@ export class FightComponent {
             ${modsHtml}
             ${item.description ? `<p class="text-xs text-gray-300 italic mt-1.5 leading-snug">${item.description}</p>` : ""}
             ${propsHtml}
+            ${cheatsheetHtml}
           </div>
         </div>
 
         <!-- Stamina Slots Grid -->
         <div class="p-4 bg-gray-950/40">
           <h5 class="text-xs font-bold text-amber-300 uppercase tracking-wider mb-3 flex items-center gap-2">
-            <span>⚡</span> Sloty Wytrwałości (${stamina})
+            Sloty Wytrwałości (${stamina})
           </h5>
           <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 items-stretch">
             ${slotsHtml}

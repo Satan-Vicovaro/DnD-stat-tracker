@@ -1,36 +1,45 @@
-<div class="bg-gray-800 rounded-2xl shadow-2xl p-8 w-full border border-gray-700 relative overflow-hidden">
-  <div class="absolute -top-10 -right-10 w-40 h-40 bg-fuchsia-600 rounded-full blur-3xl opacity-20 pointer-events-none"></div>
+<div class="bg-slate-900/90 rounded-xl shadow-xl p-4 w-full border border-slate-800 relative overflow-hidden text-white">
+  <div class="absolute -top-10 -right-10 w-32 h-32 bg-sky-500/10 rounded-full blur-2xl pointer-events-none"></div>
 
-  <h2 class="text-2xl font-extrabold text-fuchsia-400 mb-4 tracking-widest border-b border-gray-700/50 pb-2 flex justify-between items-end">
-    ZBROJA
-    <div class="text-right flex flex-col">
-      <span class="text-xs font-medium text-gray-400 tracking-normal armor-total-fragments">0 fragmentów</span>
-      <span class="text-[10px] font-bold text-rose-500 hidden armor-broken-fragments">0 zniszczonych!</span>
+  <!-- Header & Fragment Warning Badge -->
+  <div class="flex flex-col gap-2 mb-3 border-b border-slate-800 pb-2.5">
+    <div class="flex justify-between items-center">
+      <h3 class="text-base font-black text-sky-400 tracking-wider flex items-center gap-2">
+        <i data-lucide="shield" class="w-4 h-4 text-sky-400"></i> ZBROJA
+      </h3>
+      <span class="text-xs font-bold text-slate-300 bg-slate-950 px-2.5 py-0.5 rounded border border-slate-800 font-mono armor-total-fragments">0 frag</span>
     </div>
-  </h2>
+    
+    <!-- Broken Fragments Warning Banner (Stack below title so it never overflows or clips) -->
+    <div class="armor-broken-fragments hidden bg-rose-950/90 text-rose-300 border border-rose-500/50 px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5">
+      <i data-lucide="alert-triangle" class="w-3.5 h-3.5 text-rose-400 shrink-0"></i>
+      <span class="armor-broken-text">0 zniszczonych! (Redukują mniej obrażeń)</span>
+    </div>
+  </div>
 
-  <!-- Armor Table -->
-  <div class="space-y-3 mb-6 armor-list-container">
+  <!-- Armor Types Table -->
+  <div class="space-y-2.5 mb-4 armor-list-container">
     <!-- Populated by JS -->
   </div>
 
   <!-- Capacity Progress Bar -->
-  <div class="relative z-10 pt-2 border-t border-gray-700/50">
-    <div class="flex justify-between text-xs font-semibold uppercase tracking-wider text-gray-400 mb-2">
-      <span>Zużywane: <span class="text-fuchsia-300 armor-used-space">0</span></span>
-      <span>Maks.: <span class="armor-max-space">24</span></span>
+  <div class="relative z-10 pt-2 border-t border-slate-800">
+    <div class="flex justify-between text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5 font-mono">
+      <span>Zużywane: <span class="text-sky-300 armor-used-space">0</span></span>
+      <span>Maks.: <span class="text-slate-200 armor-max-space">24</span></span>
     </div>
     
-    <div class="w-full bg-gray-900 rounded-full h-3 shadow-inner overflow-hidden flex border border-gray-700">
+    <div class="w-full bg-slate-950 rounded-full h-3 shadow-inner overflow-hidden flex border border-slate-800">
       <div class="h-3 transition-all duration-300 bg-emerald-500 armor-capacity-bar-intact" style="width: 0%"></div>
       <div class="h-3 transition-all duration-300 bg-rose-500 armor-capacity-bar-damaged" style="width: 0%"></div>
     </div>
-    <div class="text-right text-xs mt-1 text-gray-500 font-medium flex justify-between items-end">
-      <div class="flex gap-2 text-[10px] uppercase font-bold tracking-wider">
-        <span class="text-emerald-500">■ Całe</span>
-        <span class="text-rose-500">■ Zniszczone</span>
+
+    <div class="text-xs mt-2 text-slate-400 font-bold flex justify-between items-center">
+      <div class="flex gap-2 text-[10px] uppercase font-bold tracking-wider font-mono">
+        <span class="text-emerald-400 flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-emerald-500"></span> Całe</span>
+        <span class="text-rose-400 flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-rose-500"></span> Zniszczone</span>
       </div>
-      <div>Pozostałe: <span class="text-gray-300 armor-remaining-space">24</span></div>
+      <div class="font-mono text-xs">Wolne: <span class="text-sky-300 armor-remaining-space">24</span></div>
     </div>
   </div>
 </div>
