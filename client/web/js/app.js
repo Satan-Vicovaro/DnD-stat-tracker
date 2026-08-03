@@ -66,7 +66,7 @@ class UndoManager {
     document.dispatchEvent(
       new CustomEvent("characterUpdated", { detail: charData }),
     );
-    this._showToast("↩ Cofnięto", "text-indigo-400");
+    this._showToast("Cofnięto", "text-amber-400");
   }
 
   async performRedo() {
@@ -75,7 +75,7 @@ class UndoManager {
     document.dispatchEvent(
       new CustomEvent("characterUpdated", { detail: charData }),
     );
-    this._showToast("↪ Ponowiono", "text-emerald-400");
+    this._showToast("Ponowiono", "text-emerald-400");
   }
 
   _showToast(text, colorClass) {
@@ -142,31 +142,201 @@ window.onload = async () => {
 
   window.fetchAndRenderPlayers = async function () {
     gmPlayersGrid.innerHTML =
-      '<div class="text-gray-500 text-center col-span-full py-20 animate-pulse">Ładowanie graczy...</div>';
+      '<div class="text-gray-500 text-center py-20 animate-pulse bg-gray-800/40 rounded-xl border border-gray-700/50">Ładowanie graczy...</div>';
     const players = await eel.get_remote_players_list()();
     if (!players || players.length === 0) {
       gmPlayersGrid.innerHTML =
-        '<div class="text-gray-500 text-center col-span-full py-20">Brak graczy na serwerze.</div>';
+        '<div class="text-gray-500 text-center py-20 bg-gray-800/40 rounded-xl border border-gray-700/50">Brak graczy na serwerze.</div>';
       return;
     }
     gmPlayersGrid.innerHTML = "";
     players.forEach((p) => {
-      const card = document.createElement("div");
-      card.className =
-        "bg-gray-800 border border-gray-700 p-6 rounded-2xl shadow-lg hover:border-emerald-500 cursor-pointer transition-colors relative";
+      const vm = p.view_model;
+      const raw = p.raw_data || {};
+
+      const name = p.name || "Nieznany Gracz";
+      const level = (vm && vm.level) || p.level || 1;
+
+      // Status
       const statusDot = p.is_online
         ? "bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.8)]"
         : "bg-red-500";
       const statusText = p.is_online ? "Online" : "Offline";
+
+      // Fallback values if no view_model
+      const f_str = (raw.base_str || 0) + (raw.mod_str || 0);
+      const f_dex = (raw.base_dex || 0) + (raw.mod_dex || 0);
+      const f_wis = (raw.base_wis || 0) + (raw.mod_wis || 0);
+      const f_cha = (raw.base_cha || 0) + (raw.mod_cha || 0);
+      const f_ap_total = Math.floor(1 + (level - 1) * 0.5 + f_dex * 0.5 + 0.5);
+      const f_base_hp = Math.floor(10 + (level - 1) * 2 + f_str * 3 + f_wis * 0.5 + 0.5);
+      const f_current_hp = Math.max(0, f_base_hp - (raw.damage_taken_magical || 0) - (raw.damage_taken_physical || 0));
+      const f_defense = Math.floor(10 + (level - 1) * 0.8 + f_dex + 0.5);
+      const f_stamina = Math.floor(1 + (level - 1) * 0.25 + f_cha * 0.25 + 0.5);
+
+      // Health metrics
+      const cur_hp = vm ? vm.health_split.base_current_hp : f_current_hp;
+      const max_hp = vm ? vm.health_split.base_max_hp : f_base_hp;
+      const hp_pct = max_hp > 0 ? Math.min(100, Math.max(0, (cur_hp / max_hp) * 100)) : 0;
+
+      // Armor Points metrics (max_armor dynamically reflects armor pieces worn)
+      const cur_armor = vm ? vm.health_split.armor_current_hp : 0;
+      const max_armor = vm ? vm.health_split.armor_max_hp : 0;
+      const armor_pct = max_armor > 0 ? Math.min(100, Math.max(0, (cur_armor / max_armor) * 100)) : 0;
+
+      // Action Points (AP) metrics
+      const cur_ap = vm ? vm.current_action_points : (raw.current_action_points !== undefined ? raw.current_action_points : f_ap_total);
+      const max_ap = vm ? vm.ap.total : f_ap_total;
+      const ap_pct = max_ap > 0 ? Math.min(100, Math.max(0, (cur_ap / max_ap) * 100)) : 0;
+      const cur_ap_str = Number.isInteger(cur_ap) ? cur_ap : cur_ap.toFixed(1);
+      const max_ap_str = Number.isInteger(max_ap) ? max_ap : max_ap.toFixed(1);
+
+      // Core Stats (DEX, CHA, STR, WIS)
+      const str = vm ? vm.stats.str.total : f_str;
+      const dex = vm ? vm.stats.dex.total : f_dex;
+      const wis = vm ? vm.stats.wis.total : f_wis;
+      const cha = vm ? vm.stats.cha.total : f_cha;
+
+      // Secondary Stats (DEF, STAM, MOVE, MANA)
+      const defense = vm ? vm.defense.total : f_defense;
+      const def_str = Number.isInteger(defense) ? defense : defense.toFixed(1);
+      const stamina = vm ? vm.stamina.total : f_stamina;
+      const stam_str = Number.isInteger(stamina) ? stamina : stamina.toFixed(1);
+      const movement = vm ? vm.movement.total : 30;
+
+      const cur_mana = vm ? (vm.magia ? vm.magia.current_mana : 0) : (raw.current_mana || 0);
+      const max_mana = vm ? (vm.magia ? vm.magia.max_mana : 0) : (raw.max_mana || 0);
+      const mana_pct = max_mana > 0 ? Math.min(100, Math.max(0, (cur_mana / max_mana) * 100)) : 0;
+
+      const card = document.createElement("div");
+      card.className =
+        "bg-slate-900/90 border border-slate-800 rounded-xl shadow-xl hover:border-emerald-500/60 w-full relative overflow-hidden transition-all cursor-pointer";
+
       card.innerHTML = `
-                <div class="absolute top-4 right-4 flex items-center gap-2">
-                    <div class="w-2 h-2 rounded-full ${statusDot}"></div>
-                    <span class="text-xs text-gray-400 font-semibold">${statusText}</span>
+        <div class="w-full flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-6 p-4">
+          
+          <!-- LEFT SECTION: User Name + Status + Lvl + Health + Armor + AP bars -->
+          <div class="flex-1 min-w-[300px] max-w-lg flex flex-col gap-2.5">
+            <div class="flex items-center justify-between gap-2 border-b border-slate-800 pb-2">
+              <div class="flex items-center gap-3">
+                <h2 class="text-xl font-extrabold text-emerald-400 tracking-wide">${name}</h2>
+                <span class="bg-blue-900/80 text-blue-200 border border-blue-700/60 text-xs font-bold px-2.5 py-0.5 rounded-full shadow-sm">Lvl ${level}</span>
+                <div class="flex items-center gap-1.5 bg-slate-950/80 px-2.5 py-1 rounded-lg border border-slate-800">
+                  <div class="w-2 h-2 rounded-full ${statusDot}"></div>
+                  <span class="text-[11px] text-slate-300 font-bold">${statusText}</span>
                 </div>
-                <h2 class="text-2xl font-bold text-emerald-400 mb-2">${p.name}</h2>
-                <p class="text-gray-400">Poziom: <span class="text-white font-semibold">${p.level}</span></p>
-                <p class="text-gray-400">HP: <span class="text-white font-semibold">${p.hp}</span></p>
-            `;
+              </div>
+              <button data-action="open-player" class="text-xs font-bold text-slate-200 hover:text-white bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1.5 rounded-lg transition-all shadow-sm active:scale-95">
+                Podgląd / Edycja
+              </button>
+            </div>
+
+            <!-- Health UI Bar -->
+            <div class="space-y-0.5">
+              <div class="flex justify-between text-xs font-bold">
+                <span class="text-emerald-400 uppercase tracking-wider text-[11px]">Zdrowie (HP)</span>
+                <span class="text-emerald-300 font-mono font-black">${cur_hp} / ${max_hp}</span>
+              </div>
+              <div class="w-full bg-slate-950 h-3 rounded-full overflow-hidden p-0.5 border border-emerald-950/60 shadow-inner">
+                <div class="bg-gradient-to-r from-emerald-600 to-emerald-400 h-full rounded-full transition-all duration-300 shadow" style="width: ${hp_pct}%"></div>
+              </div>
+            </div>
+
+            <!-- Armor Points UI Bar -->
+            <div class="space-y-0.5">
+              <div class="flex justify-between text-xs font-bold">
+                <span class="text-sky-300 uppercase tracking-wider text-[11px]">Pancerz (Punkty)</span>
+                <span class="text-sky-200 font-mono font-black">${cur_armor} / ${max_armor}</span>
+              </div>
+              <div class="w-full bg-slate-950 h-3 rounded-full overflow-hidden p-0.5 border border-sky-950/60 shadow-inner">
+                <div class="bg-gradient-to-r from-sky-600 to-cyan-400 h-full rounded-full transition-all duration-300 shadow" style="width: ${armor_pct}%"></div>
+              </div>
+            </div>
+
+            <!-- Action Points (AP) UI Bar -->
+            <div class="space-y-0.5">
+              <div class="flex justify-between text-xs font-bold">
+                <span class="text-amber-400 uppercase tracking-wider text-[11px]">Punkty Akcji (PA)</span>
+                <span class="text-amber-300 font-mono font-black">${cur_ap_str} / ${max_ap_str}</span>
+              </div>
+              <div class="w-full bg-slate-950 h-3 rounded-full overflow-hidden p-0.5 border border-amber-950/60 shadow-inner">
+                <div class="bg-gradient-to-r from-amber-500 to-yellow-400 h-full rounded-full transition-all duration-300 shadow" style="width: ${ap_pct}%"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- MIDDLE SECTION: Core Stats (Siła, Zwinność, Wiedza, Charyzma) -->
+          <div class="flex-1 min-w-[280px] max-w-sm flex flex-col justify-center gap-2 px-0 lg:px-4 border-t lg:border-t-0 lg:border-l lg:border-r border-slate-800 pt-3 lg:pt-0">
+            <div class="text-[11px] font-extrabold text-slate-300 uppercase tracking-wider text-center mb-0.5">Główne Statystyki</div>
+            <div class="grid grid-cols-2 gap-2">
+              <!-- Siła (STR) -->
+              <div class="bg-orange-950/50 border border-orange-700/60 rounded-xl p-2 flex flex-col items-center justify-center shadow-sm">
+                <span class="text-[10px] text-orange-400 font-black uppercase tracking-wider">Siła (SIŁ)</span>
+                <span class="text-lg font-black text-orange-200 font-mono">${str}</span>
+              </div>
+              <!-- Zwinność (DEX) -->
+              <div class="bg-emerald-950/50 border border-emerald-700/60 rounded-xl p-2 flex flex-col items-center justify-center shadow-sm">
+                <span class="text-[10px] text-emerald-400 font-black uppercase tracking-wider">Zwinność (ZWI)</span>
+                <span class="text-lg font-black text-emerald-200 font-mono">${dex}</span>
+              </div>
+              <!-- Wiedza (WIS) -->
+              <div class="bg-purple-950/50 border border-purple-700/60 rounded-xl p-2 flex flex-col items-center justify-center shadow-sm">
+                <span class="text-[10px] text-purple-400 font-black uppercase tracking-wider">Wiedza (WIEDZ)</span>
+                <span class="text-lg font-black text-purple-200 font-mono">${wis}</span>
+              </div>
+              <!-- Charyzma (CHA) -->
+              <div class="bg-pink-950/50 border border-pink-700/60 rounded-xl p-2 flex flex-col items-center justify-center shadow-sm">
+                <span class="text-[10px] text-pink-400 font-black uppercase tracking-wider">Charyzma (CHA)</span>
+                <span class="text-lg font-black text-pink-200 font-mono">${cha}</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- RIGHT SECTION: Rest of Stats (Obrona, Wytrwałość, Ruch, Magia) -->
+          <div class="flex-1 min-w-[240px] flex flex-col justify-center gap-2 border-t lg:border-t-0 border-slate-800 pt-3 lg:pt-0">
+            <div class="text-[11px] font-extrabold text-slate-300 uppercase tracking-wider text-center mb-0.5">Pozostałe Statystyki</div>
+            <div class="grid grid-cols-3 gap-2">
+              <!-- Obrona -->
+              <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-2 flex flex-col items-center">
+                <span class="text-[10px] text-blue-400 font-black uppercase">Obrona</span>
+                <span class="text-xs font-black text-blue-300 bg-blue-950/70 px-2 py-0.5 rounded-md border border-blue-500/40 mt-0.5 font-mono">${def_str}</span>
+              </div>
+              <!-- Wytrwałość -->
+              <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-2 flex flex-col items-center">
+                <span class="text-[10px] text-rose-400 font-black uppercase">Wytrwałość</span>
+                <span class="text-xs font-black text-rose-300 bg-rose-950/70 px-2 py-0.5 rounded-md border border-rose-500/40 mt-0.5 font-mono">${stam_str}</span>
+              </div>
+              <!-- Ruch -->
+              <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-2 flex flex-col items-center">
+                <span class="text-[10px] text-teal-400 font-black uppercase">Ruch</span>
+                <span class="text-xs font-black text-teal-300 bg-teal-950/70 px-2 py-0.5 rounded-md border border-teal-500/40 mt-0.5 font-mono">${movement}</span>
+              </div>
+            </div>
+
+            <!-- Magia (Mana) UI Bar (if max_mana > 0) -->
+            ${max_mana > 0 ? `
+            <div class="space-y-0.5 mt-1">
+              <div class="flex justify-between text-xs font-bold">
+                <span class="text-indigo-400 uppercase tracking-wider text-[10px]">Magia (Mana)</span>
+                <span class="text-indigo-300 font-mono text-xs font-black">${cur_mana} / ${max_mana}</span>
+              </div>
+              <div class="w-full bg-slate-950 h-2.5 rounded-full overflow-hidden p-0.5 border border-indigo-900/40 shadow-inner">
+                <div class="bg-indigo-500 h-full rounded-full transition-all duration-300" style="width: ${mana_pct}%"></div>
+              </div>
+            </div>
+            ` : ''}
+          </div>
+
+        </div>
+      `;
+
+      const btnOpen = card.querySelector("[data-action='open-player']");
+      if (btnOpen) {
+        btnOpen.addEventListener("click", (e) => {
+          e.stopPropagation();
+          openGmPlayerView(p.name);
+        });
+      }
       card.addEventListener("click", () => openGmPlayerView(p.name));
       gmPlayersGrid.appendChild(card);
     });

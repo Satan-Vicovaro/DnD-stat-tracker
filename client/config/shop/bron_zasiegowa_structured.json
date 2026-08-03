@@ -225,7 +225,7 @@
     "name": "bełt",
     "cost_silver": "1",
     "actions": [],
-    "space_taken": "0"
+    "space_taken": "0.5"
   },
   {
     "name": "bełt ciężki",
@@ -238,7 +238,7 @@
         "action_name": "Efekt amunicji"
       }
     ],
-    "space_taken": "0"
+    "space_taken": "0.5"
   },
   {
     "name": "płonący bełt",
@@ -252,7 +252,7 @@
         "action_name": "Efekt amunicji"
       }
     ],
-    "space_taken": "0"
+    "space_taken": "0.5"
   },
   {
     "name": "Łuk krótki",
@@ -338,7 +338,7 @@
     "name": "strzała",
     "cost_silver": "1",
     "actions": [],
-    "space_taken": "0"
+    "space_taken": "0.5"
   },
   {
     "name": "strzała giętka",
@@ -352,7 +352,7 @@
         "action_name": "Efekt amunicji"
       }
     ],
-    "space_taken": "0"
+    "space_taken": "0.5"
   },
   {
     "name": "płonąca strzała",
@@ -366,7 +366,7 @@
         "action_name": "Efekt amunicji"
       }
     ],
-    "space_taken": "0"
+    "space_taken": "0.5"
   },
   {
     "name": "Samopał",
@@ -441,7 +441,7 @@
     "name": "kula",
     "cost_silver": "5",
     "actions": [],
-    "space_taken": "0"
+    "space_taken": "1"
   },
   {
     "name": "amunicja rozbijająca",
@@ -454,7 +454,7 @@
         "action_name": "Efekt amunicji"
       }
     ],
-    "space_taken": "0"
+    "space_taken": "1"
   },
   {
     "name": "amunicja przeciwpancerna",
@@ -467,6 +467,6 @@
         "action_name": "Efekt amunicji"
       }
     ],
-    "space_taken": "0"
+    "space_taken": "1"
   }
 ]

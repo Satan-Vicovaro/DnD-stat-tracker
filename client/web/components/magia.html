@@ -1,18 +1,18 @@
 <div class="bg-slate-900/90 rounded-xl shadow-xl border border-slate-800 p-6">
   <div class="flex items-center justify-between mb-4 border-b border-slate-800 pb-3">
-    <h3 class="text-lg font-extrabold text-amber-400 flex items-center gap-2 uppercase tracking-wider">
-      <span>✨</span> Magia
+    <h3 class="text-lg font-extrabold text-indigo-400 uppercase tracking-wider">
+      Magia
     </h3>
-    <button id="btn-end-day" class="text-xs bg-slate-800 hover:bg-sky-950 text-sky-200 border border-slate-700 hover:border-sky-500/50 font-bold py-1.5 px-3 rounded-lg shadow-sm transition-colors cursor-pointer">
+    <button id="btn-end-day" class="text-xs bg-indigo-950/80 hover:bg-indigo-900 text-indigo-200 border border-indigo-700/60 font-bold py-1.5 px-3 rounded-lg shadow-sm transition-colors cursor-pointer">
       Zakończ dzień (Odśwież)
     </button>
   </div>
   
   <div class="space-y-4">
     <!-- Mana Capacity -->
-    <div class="relative group flex items-center justify-between bg-slate-950/70 p-3 rounded-lg border border-slate-800 hover:z-50">
-      <span class="text-sm font-bold text-slate-300">Max Mana:</span>
-      <span id="magia-max-display" class="text-slate-100 font-mono text-center text-sm font-bold">0</span>
+    <div class="relative group flex items-center justify-between bg-indigo-950/30 p-3 rounded-xl border border-indigo-900/40 hover:z-50 shadow-sm font-mono">
+      <span class="text-sm font-extrabold text-indigo-300">Max Mana:</span>
+      <span id="magia-max-display" class="text-indigo-200 font-mono text-center text-sm font-black">0</span>
       <div class="absolute top-full right-0 mt-2 w-56 bg-slate-950 border border-slate-700 rounded-lg shadow-2xl opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-50 p-3 text-left">
         <h4 class="text-xs font-bold text-slate-200 border-b border-slate-800 pb-1 mb-2">Szczegóły Max Many</h4>
         <ul id="breakdown-mana" class="text-xs space-y-1"></ul>
@@ -20,9 +20,9 @@
     </div>
 
     <!-- Mana Per Turn -->
-    <div class="relative group flex items-center justify-between bg-slate-950/70 p-3 rounded-lg border border-slate-800 hover:z-50">
-      <span class="text-sm font-bold text-slate-300">Mana na turę:</span>
-      <span id="magia-turn-display" class="text-slate-100 font-mono text-center text-sm font-bold">0</span>
+    <div class="relative group flex items-center justify-between bg-purple-950/30 p-3 rounded-xl border border-purple-900/40 hover:z-50 shadow-sm font-mono">
+      <span class="text-sm font-extrabold text-purple-300">Mana na turę:</span>
+      <span id="magia-turn-display" class="text-purple-200 font-mono text-center text-sm font-black">0</span>
       <div class="absolute top-full right-0 mt-2 w-56 bg-slate-950 border border-slate-700 rounded-lg shadow-2xl opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-50 p-3 text-left">
         <h4 class="text-xs font-bold text-slate-200 border-b border-slate-800 pb-1 mb-2">Szczegóły Mana na turę</h4>
         <ul id="breakdown-mana-turn" class="text-xs space-y-1"></ul>
@@ -30,23 +30,23 @@
     </div>
 
     <!-- Current Mana Bar -->
-    <div class="bg-slate-950/70 p-3 rounded-lg border border-slate-800">
+    <div class="bg-indigo-950/40 p-3 rounded-xl border border-indigo-900/50 shadow-sm">
       <div class="flex justify-between items-center mb-2">
-        <span class="text-sm font-bold text-sky-300">Aktualna Mana</span>
+        <span class="text-xs font-extrabold uppercase tracking-wider text-indigo-300">Aktualna Mana</span>
         <div class="flex items-center gap-3">
           <button id="btn-magia-current-dec" aria-label="Decrease current mana" class="min-w-[32px] min-h-[32px] rounded-lg bg-slate-800 hover:bg-rose-700 text-white font-bold transition-colors flex items-center justify-center border border-slate-700 active:scale-95 cursor-pointer">-</button>
-          <span class="text-lg font-black text-sky-200 font-mono"><span id="magia-current-text">0</span> / <span id="magia-max-text">0</span></span>
+          <span class="text-lg font-black text-indigo-200 font-mono"><span id="magia-current-text">0</span> / <span id="magia-max-text">0</span></span>
           <button id="btn-magia-current-inc" aria-label="Increase current mana" class="min-w-[32px] min-h-[32px] rounded-lg bg-slate-800 hover:bg-emerald-700 text-white font-bold transition-colors flex items-center justify-center border border-slate-700 active:scale-95 cursor-pointer">+</button>
         </div>
       </div>
-      <div class="w-full bg-slate-950 rounded-full h-3 overflow-hidden shadow-inner border border-slate-800">
-        <div id="magia-current-bar" class="bg-sky-500 h-3 rounded-full transition-all duration-500 shadow-sm shadow-sky-950" style="width: 0%"></div>
+      <div class="w-full bg-slate-950 rounded-full h-3 overflow-hidden shadow-inner border border-indigo-950">
+        <div id="magia-current-bar" class="bg-indigo-500 h-3 rounded-full transition-all duration-500 shadow-sm" style="width: 0%"></div>
       </div>
     </div>
 
     <!-- Healing Button -->
-    <button id="btn-heal-remaining" class="w-full bg-emerald-700 hover:bg-emerald-600 text-white font-extrabold py-3 rounded-lg shadow-md transition-all border border-emerald-500/50 active:scale-95 flex items-center justify-center gap-2 cursor-pointer">
-      <span>♥</span> Ulecz za pozostałą manę
+    <button id="btn-heal-remaining" class="w-full bg-emerald-700 hover:bg-emerald-600 text-white font-extrabold py-3 rounded-xl shadow-md transition-all border border-emerald-500/50 active:scale-95 flex items-center justify-center gap-2 cursor-pointer uppercase tracking-wider text-xs">
+      Ulecz za pozostałą manę
     </button>
   </div>
 </div>

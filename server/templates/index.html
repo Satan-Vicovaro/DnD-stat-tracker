@@ -8,32 +8,35 @@
     <script src="https://cdn.tailwindcss.com"></script>
     <style>
       body {
-        background-color: #1a202c;
+        background-color: #020617;
         color: #e2e8f0;
       }
       .player-card {
-        background-color: #2d3748;
+        background-color: rgba(15, 23, 42, 0.9);
       }
     </style>
   </head>
   <body class="p-6">
-    <div class="max-w-7xl mx-auto">
+    <div class="w-full max-w-[1600px] mx-auto">
       <header
-        class="flex justify-between items-center mb-8 border-b border-gray-700 pb-4"
+        class="flex justify-between items-center mb-6 border-b border-slate-800 pb-4"
       >
-        <h1 class="text-3xl font-bold text-blue-400">GM Dashboard</h1>
-        <div class="text-gray-400">
-          Logged in as:
-          <span class="text-white font-semibold">{{ gm_name }}</span>
+        <div>
+          <h1 class="text-3xl font-black text-amber-400 tracking-wide">GM Dashboard</h1>
+          <p class="text-xs text-slate-400 font-medium mt-1">Podgląd graczy na żywo (Serwer)</p>
+        </div>
+        <div class="text-slate-400 text-sm">
+          Zalogowano jako:
+          <span class="text-slate-200 font-bold ml-1 bg-slate-900 px-3 py-1 rounded-lg border border-slate-800">{{ gm_name }}</span>
         </div>
       </header>
 
       <div
         id="players-container"
-        class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"
+        class="flex flex-col space-y-4 w-full"
       >
         <!-- Player cards will be injected here by JS -->
-        <div class="text-gray-500 italic">Loading players data...</div>
+        <div class="text-slate-400 italic p-4 text-center">Loading players data...</div>
       </div>
     </div>
 
@@ -59,7 +62,7 @@
         const playerNames = Object.keys(players);
         if (playerNames.length === 0) {
           container.innerHTML =
-            '<div class="text-gray-500 italic">No players have synced yet.</div>';
+            '<div class="text-slate-400 italic p-6 bg-slate-900/60 rounded-xl border border-slate-800 text-center">No players have synced yet.</div>';
           return;
         }
 
@@ -72,10 +75,10 @@
           // Construct HTML for the player
           const card = document.createElement("div");
           card.className = vm
-            ? "player-card rounded-lg shadow-lg p-5 border border-gray-600 flex flex-col h-full"
-            : "player-card rounded-lg shadow-lg p-5 border-2 border-yellow-500 bg-gray-800 flex flex-col h-full relative overflow-hidden";
+            ? "player-card rounded-xl shadow-xl border border-slate-800 w-full relative overflow-hidden transition-all hover:border-slate-700"
+            : "player-card rounded-xl shadow-xl border-2 border-amber-500/80 bg-slate-900 w-full relative overflow-hidden";
 
-          const level = p.level || 1;
+          const level = (vm && vm.level) || p.level || 1;
 
           // Fallback calculations for legacy clients that don't send _view_model
           const f_str = (p.base_str || 0) + (p.mod_str || 0);
@@ -99,105 +102,150 @@
               (p.damage_taken_physical || 0),
           );
 
-          const hp = vm
-            ? `${vm.hp} / ${vm.health_split.total_max_hp}`
-            : `${f_current_hp} / ${f_base_hp}`;
-          const mana = vm
-            ? `${vm.magia.current_mana} / ${vm.magia.max_mana}`
-            : p.current_mana !== undefined
-              ? `${p.current_mana} / ${p.max_mana}`
-              : "?";
-          const ap = vm
-            ? `${vm.current_action_points} / ${vm.ap.total}`
-            : p.current_action_points !== undefined
-              ? `${p.current_action_points} / ${f_ap_total}`
-              : `? / ${f_ap_total}`;
-          const defense = vm ? vm.defense.total : f_defense;
-          const stamina = vm ? vm.stamina.total : f_stamina;
-          const movement = vm ? vm.movement.total : 30;
+          // Metrics
+          const cur_hp = vm ? vm.health_split.base_current_hp : f_current_hp;
+          const max_hp = vm ? vm.health_split.base_max_hp : f_base_hp;
+          const hp_pct = max_hp > 0 ? Math.min(100, Math.max(0, (cur_hp / max_hp) * 100)) : 0;
+
+          const cur_armor = vm ? vm.health_split.armor_current_hp : 0;
+          const max_armor = vm ? vm.health_split.armor_max_hp : 0;
+          const armor_pct = max_armor > 0 ? Math.min(100, Math.max(0, (cur_armor / max_armor) * 100)) : 0;
+
+          const cur_ap = vm ? vm.current_action_points : (p.current_action_points !== undefined ? p.current_action_points : f_ap_total);
+          const max_ap = vm ? vm.ap.total : f_ap_total;
+          const ap_pct = max_ap > 0 ? Math.min(100, Math.max(0, (cur_ap / max_ap) * 100)) : 0;
+          const cur_ap_str = Number.isInteger(cur_ap) ? cur_ap : cur_ap.toFixed(1);
+          const max_ap_str = Number.isInteger(max_ap) ? max_ap : max_ap.toFixed(1);
+
           const str = vm ? vm.stats.str.total : f_str;
           const dex = vm ? vm.stats.dex.total : f_dex;
           const wis = vm ? vm.stats.wis.total : f_wis;
           const cha = vm ? vm.stats.cha.total : f_cha;
 
-          let eqHtml =
-            '<ul class="text-sm text-gray-400 list-disc list-inside mt-2 space-y-1">';
-          const inv = vm
-            ? vm.inventory
-            : p.inventory && Array.isArray(p.inventory)
-              ? p.inventory
-              : p.inventory && p.inventory.items
-                ? p.inventory.items
-                : [];
+          const defense = vm ? vm.defense.total : f_defense;
+          const def_str = Number.isInteger(defense) ? defense : defense.toFixed(1);
+          const stamina = vm ? vm.stamina.total : f_stamina;
+          const stam_str = Number.isInteger(stamina) ? stamina : stamina.toFixed(1);
+          const movement = vm ? vm.movement.total : 30;
 
-          if (inv && inv.length > 0) {
-            inv.forEach((item) => {
-              eqHtml += `<li>${item.name || "Unknown Item"} <span class="text-xs text-gray-500">x${item.quantity || 1}</span></li>`;
-            });
-          } else {
-            eqHtml += "<li><i>Empty inventory</i></li>";
-          }
-          eqHtml += "</ul>";
+          const cur_mana = vm ? (vm.magia ? vm.magia.current_mana : 0) : (p.current_mana || 0);
+          const max_mana = vm ? (vm.magia ? vm.magia.max_mana : 0) : (p.max_mana || 0);
+          const mana_pct = max_mana > 0 ? Math.min(100, Math.max(0, (cur_mana / max_mana) * 100)) : 0;
 
           card.innerHTML = `
-                    ${!vm ? '<div class="absolute top-0 left-0 w-full bg-yellow-500 text-yellow-900 text-center text-[10px] font-bold py-1 uppercase tracking-wider">Tryb Awaryjny - Ograniczone dane</div><div class="mt-4"></div>' : ""}
-                    <div class="flex justify-between items-start mb-3">
-                        <div class="flex flex-col">
-                            <h2 class="text-xl font-bold text-green-400">${name}</h2>
-                            <button onclick="deletePlayer('${name}')" class="text-left text-xs text-red-500 hover:text-red-400 mt-1 focus:outline-none">Delete Player</button>
-                            ${!vm ? '<span class="text-xs text-yellow-500 mt-1">Brakuje pełnych statystyk. Stary klient gry?</span>' : ""}
-                        </div>
-                        <span class="bg-blue-900 text-blue-200 text-xs font-bold px-2 py-1 rounded">Lvl ${level}</span>
-                    </div>
-                    <div class="grid grid-cols-3 gap-2 mb-4 text-sm bg-gray-800 p-2 rounded">
-                        <div class="flex flex-col">
-                            <span class="text-gray-400 text-xs uppercase">Zdrowie</span>
-                            <span class="font-bold text-red-400">${hp}</span>
-                        </div>
-                        <div class="flex flex-col">
-                            <span class="text-gray-400 text-xs uppercase">Magia</span>
-                            <span class="font-bold text-blue-400">${mana}</span>
-                        </div>
-                        <div class="flex flex-col">
-                            <span class="text-gray-400 text-xs uppercase">Punkty akcji</span>
-                            <span class="font-bold text-yellow-400">${ap}</span>
-                        </div>
-                        <div class="flex flex-col">
-                            <span class="text-gray-400 text-xs uppercase">Obrona</span>
-                            <span class="font-bold text-gray-300">${defense}</span>
-                        </div>
-                        <div class="flex flex-col">
-                            <span class="text-gray-400 text-xs uppercase">Wytrwałość</span>
-                            <span class="font-bold text-gray-300">${stamina}</span>
-                        </div>
-                        <div class="flex flex-col">
-                            <span class="text-gray-400 text-xs uppercase">Ruch</span>
-                            <span class="font-bold text-gray-300">${movement}</span>
-                        </div>
-                        <div class="flex flex-col">
-                            <span class="text-gray-400 text-xs uppercase">Siła</span>
-                            <span class="font-bold text-orange-400">${str}</span>
-                        </div>
-                        <div class="flex flex-col">
-                            <span class="text-gray-400 text-xs uppercase">Zwinność</span>
-                            <span class="font-bold text-emerald-400">${dex}</span>
-                        </div>
-                        <div class="flex flex-col">
-                            <span class="text-gray-400 text-xs uppercase">Wiedza</span>
-                            <span class="font-bold text-purple-400">${wis}</span>
-                        </div>
-                        <div class="flex flex-col">
-                            <span class="text-gray-400 text-xs uppercase">Charyzma</span>
-                            <span class="font-bold text-pink-400">${cha}</span>
-                        </div>
-                    </div>
-                    <div class="mt-auto">
-                        <h3 class="text-sm font-semibold text-gray-300 border-b border-gray-600 pb-1 mb-2">Inventory</h3>
-                        <div class="max-h-48 overflow-y-auto pr-2">
-                            ${eqHtml}
-                        </div>
-                    </div>
-                `;
+            ${!vm ? '<div class="w-full bg-amber-500 text-slate-950 text-center text-[10px] font-extrabold py-0.5 uppercase tracking-wider">Tryb Awaryjny - Brakuje pełnych statystyk z klienta</div>' : ""}
+            <div class="w-full flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-6 p-4">
+              
+              <!-- LEFT SECTION: User Name + Lvl + Health + Armor + AP bars -->
+              <div class="flex-1 min-w-[300px] max-w-lg flex flex-col gap-2.5">
+                <div class="flex items-center justify-between gap-2 border-b border-slate-800 pb-2">
+                  <div class="flex items-center gap-3">
+                    <h2 class="text-xl font-black text-amber-400 tracking-wide">${name}</h2>
+                    <span class="bg-amber-950/80 text-amber-300 border border-amber-500/40 text-xs font-mono font-bold px-2.5 py-0.5 rounded-full shadow-sm">Poz. ${level}</span>
+                  </div>
+                  <button onclick="deletePlayer('${name}')" title="Usuń gracza" class="text-xs text-rose-400 hover:text-rose-300 hover:bg-rose-950/50 px-2.5 py-1 rounded transition-colors border border-transparent hover:border-rose-800/50 font-bold">
+                    Usuń
+                  </button>
+                </div>
+
+                <!-- Health UI Bar -->
+                <div class="space-y-0.5">
+                  <div class="flex justify-between text-xs font-bold">
+                    <span class="text-emerald-400 uppercase tracking-wider text-[11px]">Zdrowie (HP)</span>
+                    <span class="text-emerald-300 font-mono font-black">${cur_hp} / ${max_hp}</span>
+                  </div>
+                  <div class="w-full bg-slate-950 h-3 rounded-full overflow-hidden p-0.5 border border-emerald-950/60 shadow-inner">
+                    <div class="bg-gradient-to-r from-emerald-600 to-emerald-400 h-full rounded-full transition-all duration-300 shadow" style="width: ${hp_pct}%"></div>
+                  </div>
+                </div>
+
+                <!-- Armor Points UI Bar -->
+                <div class="space-y-0.5">
+                  <div class="flex justify-between text-xs font-bold">
+                    <span class="text-sky-300 uppercase tracking-wider text-[11px]">Pancerz (Punkty)</span>
+                    <span class="text-sky-200 font-mono font-black">${cur_armor} / ${max_armor}</span>
+                  </div>
+                  <div class="w-full bg-slate-950 h-3 rounded-full overflow-hidden p-0.5 border border-sky-950/60 shadow-inner">
+                    <div class="bg-gradient-to-r from-sky-600 to-cyan-400 h-full rounded-full transition-all duration-300 shadow" style="width: ${armor_pct}%"></div>
+                  </div>
+                </div>
+
+                <!-- Action Points (AP) UI Bar -->
+                <div class="space-y-0.5">
+                  <div class="flex justify-between text-xs font-bold">
+                    <span class="text-amber-400 uppercase tracking-wider text-[11px]">Punkty Akcji (PA)</span>
+                    <span class="text-amber-300 font-mono font-black">${cur_ap_str} / ${max_ap_str}</span>
+                  </div>
+                  <div class="w-full bg-slate-950 h-3 rounded-full overflow-hidden p-0.5 border border-amber-950/60 shadow-inner">
+                    <div class="bg-gradient-to-r from-amber-500 to-yellow-400 h-full rounded-full transition-all duration-300 shadow" style="width: ${ap_pct}%"></div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- MIDDLE SECTION: Core Stats (Siła, Zwinność, Wiedza, Charyzma) -->
+              <div class="flex-1 min-w-[280px] max-w-sm flex flex-col justify-center gap-2 px-0 lg:px-4 border-t lg:border-t-0 lg:border-l lg:border-r border-slate-800 pt-3 lg:pt-0">
+                <div class="text-[11px] font-extrabold text-slate-300 uppercase tracking-wider text-center mb-0.5">Główne Statystyki</div>
+                <div class="grid grid-cols-2 gap-2">
+                  <!-- Siła (STR) -->
+                  <div class="bg-orange-950/50 border border-orange-700/60 rounded-xl p-2 flex flex-col items-center justify-center shadow-sm">
+                    <span class="text-[10px] text-orange-400 font-black uppercase tracking-wider">Siła (SIŁ)</span>
+                    <span class="text-lg font-black text-orange-200 font-mono">${str}</span>
+                  </div>
+                  <!-- Zwinność (DEX) -->
+                  <div class="bg-emerald-950/50 border border-emerald-700/60 rounded-xl p-2 flex flex-col items-center justify-center shadow-sm">
+                    <span class="text-[10px] text-emerald-400 font-black uppercase tracking-wider">Zwinność (ZWI)</span>
+                    <span class="text-lg font-black text-emerald-200 font-mono">${dex}</span>
+                  </div>
+                  <!-- Wiedza (WIS) -->
+                  <div class="bg-purple-950/50 border border-purple-700/60 rounded-xl p-2 flex flex-col items-center justify-center shadow-sm">
+                    <span class="text-[10px] text-purple-400 font-black uppercase tracking-wider">Wiedza (WIEDZ)</span>
+                    <span class="text-lg font-black text-purple-200 font-mono">${wis}</span>
+                  </div>
+                  <!-- Charyzma (CHA) -->
+                  <div class="bg-pink-950/50 border border-pink-700/60 rounded-xl p-2 flex flex-col items-center justify-center shadow-sm">
+                    <span class="text-[10px] text-pink-400 font-black uppercase tracking-wider">Charyzma (CHA)</span>
+                    <span class="text-lg font-black text-pink-200 font-mono">${cha}</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- RIGHT SECTION: Rest of Stats (Obrona, Wytrwałość, Ruch, Magia) -->
+              <div class="flex-1 min-w-[240px] flex flex-col justify-center gap-2 border-t lg:border-t-0 border-slate-800 pt-3 lg:pt-0">
+                <div class="text-[11px] font-extrabold text-slate-300 uppercase tracking-wider text-center mb-0.5">Pozostałe Statystyki</div>
+                <div class="grid grid-cols-3 gap-2">
+                  <!-- Obrona -->
+                  <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-2 flex flex-col items-center">
+                    <span class="text-[10px] text-blue-400 font-black uppercase">Obrona</span>
+                    <span class="text-xs font-black text-blue-300 bg-blue-950/70 px-2 py-0.5 rounded-md border border-blue-500/40 mt-0.5 font-mono">${def_str}</span>
+                  </div>
+                  <!-- Wytrwałość -->
+                  <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-2 flex flex-col items-center">
+                    <span class="text-[10px] text-rose-400 font-black uppercase">Wytrwałość</span>
+                    <span class="text-xs font-black text-rose-300 bg-rose-950/70 px-2 py-0.5 rounded-md border border-rose-500/40 mt-0.5 font-mono">${stam_str}</span>
+                  </div>
+                  <!-- Ruch -->
+                  <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-2 flex flex-col items-center">
+                    <span class="text-[10px] text-teal-400 font-black uppercase">Ruch</span>
+                    <span class="text-xs font-black text-teal-300 bg-teal-950/70 px-2 py-0.5 rounded-md border border-teal-500/40 mt-0.5 font-mono">${movement}</span>
+                  </div>
+                </div>
+
+                <!-- Magia (Mana) UI Bar (if max_mana > 0) -->
+                ${max_mana > 0 ? `
+                <div class="space-y-0.5 mt-1">
+                  <div class="flex justify-between text-xs font-bold">
+                    <span class="text-indigo-400 uppercase tracking-wider text-[10px]">Magia (Mana)</span>
+                    <span class="text-indigo-300 font-mono text-xs font-black">${cur_mana} / ${max_mana}</span>
+                  </div>
+                  <div class="w-full bg-slate-950 h-2.5 rounded-full overflow-hidden p-0.5 border border-indigo-900/40 shadow-inner">
+                    <div class="bg-indigo-500 h-full rounded-full transition-all duration-300" style="width: ${mana_pct}%"></div>
+                  </div>
+                </div>
+                ` : ''}
+              </div>
+
+            </div>
+          `;
           container.appendChild(card);
         });
       }
@@ -257,3 +305,4 @@
     </script>
   </body>
 </html>
+

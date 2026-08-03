@@ -301,7 +301,7 @@ def _get_auth_header():
 
 @eel.expose
 def get_remote_players_list():
-    """Fetches summary of all players from the GM server."""
+    """Fetches summary of all players from the GM server including full view models."""
     if not hasattr(game_engine, "sync_service") or not game_engine.sync_service:
         return []
     
@@ -316,11 +316,21 @@ def get_remote_players_list():
             for name, pdata in players_data.items():
                 last_sync = pdata.get("_last_sync", 0)
                 is_online = (now - last_sync) < 15 # Consider online if synced in last 15s
+                
+                vm = pdata.get("_view_model")
+                if not vm:
+                    try:
+                        vm = game_engine.get_view_model_for_data(pdata)
+                    except Exception as e:
+                        logger.error(f"Error building view model for {name}: {e}")
+                        vm = None
+
                 summary.append({
                     "name": pdata.get("name", name),
-                    "level": pdata.get("level", "?"),
-                    "hp": pdata.get("current_hp", "?"),
-                    "is_online": is_online
+                    "level": vm.get("level") if (vm and "level" in vm) else pdata.get("level", 1),
+                    "is_online": is_online,
+                    "view_model": vm,
+                    "raw_data": pdata
                 })
             return summary
     except Exception as e:

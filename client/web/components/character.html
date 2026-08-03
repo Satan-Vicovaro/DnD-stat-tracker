@@ -21,42 +21,42 @@
   </div>
 
   <!-- Derived Stats Grid -->
-  <div class="grid grid-cols-2 gap-4 mb-8 relative z-30">
-    <div class="relative group bg-slate-950/70 p-4 rounded-xl text-center border border-slate-800 shadow-sm hover:z-50">
-      <p class="text-xs text-slate-300 uppercase tracking-wider font-bold mb-1">Zdrowie</p>
-      <p class="text-2xl font-bold text-emerald-400" id="char-hp">-</p>
+  <div class="grid grid-cols-2 gap-4 mb-8 relative z-30 font-mono">
+    <div class="relative group bg-emerald-950/40 p-4 rounded-xl text-center border border-emerald-800/60 shadow-sm hover:z-50">
+      <p class="text-xs text-emerald-400 uppercase tracking-wider font-extrabold mb-1">Zdrowie</p>
+      <p class="text-2xl font-black text-emerald-300" id="char-hp">-</p>
       <div class="absolute top-full left-1/2 -translate-x-1/2 mt-2 w-56 bg-slate-950 border border-slate-700 rounded-lg shadow-2xl opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-50 p-3 text-left">
         <h4 class="text-xs font-bold text-slate-200 border-b border-slate-800 pb-1 mb-2">Szczegóły HP</h4>
         <ul id="breakdown-hp" class="text-xs space-y-1"></ul>
       </div>
     </div>
-    <div class="relative group bg-slate-950/70 p-4 rounded-xl text-center border border-slate-800 shadow-sm hover:z-50">
-      <p class="text-xs text-slate-300 uppercase tracking-wider font-bold mb-1">Obrona</p>
-      <p class="text-2xl font-bold text-sky-400" id="char-def">-</p>
+    <div class="relative group bg-blue-950/40 p-4 rounded-xl text-center border border-blue-800/60 shadow-sm hover:z-50">
+      <p class="text-xs text-blue-400 uppercase tracking-wider font-extrabold mb-1">Obrona</p>
+      <p class="text-2xl font-black text-blue-300" id="char-def">-</p>
       <div class="absolute top-full left-1/2 -translate-x-1/2 mt-2 w-56 bg-slate-950 border border-slate-700 rounded-lg shadow-2xl opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-50 p-3 text-left">
         <h4 class="text-xs font-bold text-slate-200 border-b border-slate-800 pb-1 mb-2">Szczegóły Obrony</h4>
         <ul id="breakdown-def" class="text-xs space-y-1"></ul>
       </div>
     </div>
-    <div class="relative group bg-slate-950/70 p-4 rounded-xl text-center border border-slate-800 shadow-sm hover:z-50">
-      <p class="text-xs text-slate-300 uppercase tracking-wider font-bold mb-1">Punkty Akcji</p>
-      <p class="text-2xl font-bold text-amber-400" id="char-ap">-</p>
+    <div class="relative group bg-amber-950/40 p-4 rounded-xl text-center border border-amber-800/60 shadow-sm hover:z-50">
+      <p class="text-xs text-amber-400 uppercase tracking-wider font-extrabold mb-1">Punkty Akcji</p>
+      <p class="text-2xl font-black text-amber-300" id="char-ap">-</p>
       <div class="absolute top-full left-1/2 -translate-x-1/2 mt-2 w-56 bg-slate-950 border border-slate-700 rounded-lg shadow-2xl opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-50 p-3 text-left">
         <h4 class="text-xs font-bold text-slate-200 border-b border-slate-800 pb-1 mb-2">Szczegóły PA</h4>
         <ul id="breakdown-ap" class="text-xs space-y-1"></ul>
       </div>
     </div>
-    <div class="relative group bg-slate-950/70 p-4 rounded-xl text-center border border-slate-800 shadow-sm hover:z-50">
-      <p class="text-xs text-slate-300 uppercase tracking-wider font-bold mb-1">Wytrwałość</p>
-      <p class="text-2xl font-bold text-rose-400" id="char-stam">-</p>
+    <div class="relative group bg-rose-950/40 p-4 rounded-xl text-center border border-rose-800/60 shadow-sm hover:z-50">
+      <p class="text-xs text-rose-400 uppercase tracking-wider font-extrabold mb-1">Wytrwałość</p>
+      <p class="text-2xl font-black text-rose-300" id="char-stam">-</p>
       <div class="absolute top-full left-1/2 -translate-x-1/2 mt-2 w-56 bg-slate-950 border border-slate-700 rounded-lg shadow-2xl opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-50 p-3 text-left">
         <h4 class="text-xs font-bold text-slate-200 border-b border-slate-800 pb-1 mb-2">Szczegóły Wytrwałości</h4>
         <ul id="breakdown-stam" class="text-xs space-y-1"></ul>
       </div>
     </div>
-    <div class="relative group bg-slate-950/70 p-4 rounded-xl text-center border border-slate-800 shadow-sm hover:z-50 col-span-2 sm:col-span-1">
-      <p class="text-xs text-slate-300 uppercase tracking-wider font-bold mb-1">Ruch (ft)</p>
-      <p class="text-2xl font-bold text-teal-300" id="char-move">-</p>
+    <div class="relative group bg-teal-950/40 p-4 rounded-xl text-center border border-teal-800/60 shadow-sm hover:z-50 col-span-2 sm:col-span-1">
+      <p class="text-xs text-teal-400 uppercase tracking-wider font-extrabold mb-1">Ruch (ft)</p>
+      <p class="text-2xl font-black text-teal-300" id="char-move">-</p>
       <div class="absolute top-full left-1/2 -translate-x-1/2 mt-2 w-56 bg-slate-950 border border-slate-700 rounded-lg shadow-2xl opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-50 p-3 text-left">
         <h4 class="text-xs font-bold text-slate-200 border-b border-slate-800 pb-1 mb-2">Szczegóły Ruchu</h4>
         <ul id="breakdown-move" class="text-xs space-y-1"></ul>
@@ -67,20 +67,20 @@
   <!-- Base Stats -->
   <div class="relative z-10">
     <div class="flex justify-between items-end border-b border-slate-800 pb-2 mb-4">
-      <h2 class="text-lg font-bold text-amber-200 uppercase tracking-widest">
+      <h2 class="text-lg font-extrabold text-amber-300 uppercase tracking-widest">
         Podstawowe Atrybuty
       </h2>
-      <span class="text-xs font-medium text-slate-300 bg-slate-950 px-3 py-1 rounded-full border border-slate-800">
-        Punkty: <span id="unspent-points" class="text-amber-400 font-bold">-</span>
+      <span class="text-xs font-bold text-slate-300 bg-slate-950 px-3 py-1 rounded-full border border-slate-800">
+        Punkty: <span id="unspent-points" class="text-amber-400 font-black">-</span>
       </span>
     </div>
-    <div class="space-y-3">
+    <div class="space-y-3 font-mono">
       <!-- STR -->
-      <div class="relative group flex justify-between items-center bg-slate-950/60 py-2.5 px-4 rounded-lg border border-slate-800/80 hover:z-50">
-        <span class="text-slate-200 font-semibold w-32 text-sm">Siła (SIŁ)</span>
+      <div class="relative group flex justify-between items-center bg-orange-950/40 py-2.5 px-4 rounded-xl border border-orange-800/50 hover:z-50 shadow-sm">
+        <span class="text-orange-400 font-extrabold w-32 text-sm uppercase tracking-wider">Siła (SIŁ)</span>
         <div class="flex items-center space-x-3">
           <button data-action="modify-stat" data-stat="str" data-delta="-1" aria-label="Decrease Strength" class="w-8 h-8 rounded-lg bg-slate-800 border border-slate-700 hover:bg-rose-700 text-white flex items-center justify-center transition-colors font-bold active:scale-95 cursor-pointer">-</button>
-          <span class="font-bold text-amber-300 text-lg w-6 text-center" id="stat-str">-</span>
+          <span class="font-black text-orange-200 text-lg w-6 text-center" id="stat-str">-</span>
           <button data-action="modify-stat" data-stat="str" data-delta="1" aria-label="Increase Strength" class="w-8 h-8 rounded-lg bg-slate-800 border border-slate-700 hover:bg-emerald-700 text-white flex items-center justify-center transition-colors font-bold active:scale-95 cursor-pointer">+</button>
         </div>
         <div class="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-56 bg-slate-950 border border-slate-700 rounded-lg shadow-2xl opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-50 p-3 text-left">
@@ -89,11 +89,11 @@
         </div>
       </div>
       <!-- DEX -->
-      <div class="relative group flex justify-between items-center bg-slate-950/60 py-2.5 px-4 rounded-lg border border-slate-800/80 hover:z-50">
-        <span class="text-slate-200 font-semibold w-32 text-sm">Zwinność (ZWI)</span>
+      <div class="relative group flex justify-between items-center bg-emerald-950/40 py-2.5 px-4 rounded-xl border border-emerald-800/50 hover:z-50 shadow-sm">
+        <span class="text-emerald-400 font-extrabold w-32 text-sm uppercase tracking-wider">Zwinność (ZWI)</span>
         <div class="flex items-center space-x-3">
           <button data-action="modify-stat" data-stat="dex" data-delta="-1" aria-label="Decrease Dexterity" class="w-8 h-8 rounded-lg bg-slate-800 border border-slate-700 hover:bg-rose-700 text-white flex items-center justify-center transition-colors font-bold active:scale-95 cursor-pointer">-</button>
-          <span class="font-bold text-amber-300 text-lg w-6 text-center" id="stat-dex">-</span>
+          <span class="font-black text-emerald-200 text-lg w-6 text-center" id="stat-dex">-</span>
           <button data-action="modify-stat" data-stat="dex" data-delta="1" aria-label="Increase Dexterity" class="w-8 h-8 rounded-lg bg-slate-800 border border-slate-700 hover:bg-emerald-700 text-white flex items-center justify-center transition-colors font-bold active:scale-95 cursor-pointer">+</button>
         </div>
         <div class="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-56 bg-slate-950 border border-slate-700 rounded-lg shadow-2xl opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-50 p-3 text-left">
@@ -102,11 +102,11 @@
         </div>
       </div>
       <!-- WIS -->
-      <div class="relative group flex justify-between items-center bg-slate-950/60 py-2.5 px-4 rounded-lg border border-slate-800/80 hover:z-50">
-        <span class="text-slate-200 font-semibold w-32 text-sm">Wiedza (WIEDZ)</span>
+      <div class="relative group flex justify-between items-center bg-purple-950/40 py-2.5 px-4 rounded-xl border border-purple-800/50 hover:z-50 shadow-sm">
+        <span class="text-purple-400 font-extrabold w-32 text-sm uppercase tracking-wider">Wiedza (WIEDZ)</span>
         <div class="flex items-center space-x-3">
           <button data-action="modify-stat" data-stat="wis" data-delta="-1" aria-label="Decrease Wisdom" class="w-8 h-8 rounded-lg bg-slate-800 border border-slate-700 hover:bg-rose-700 text-white flex items-center justify-center transition-colors font-bold active:scale-95 cursor-pointer">-</button>
-          <span class="font-bold text-amber-300 text-lg w-6 text-center" id="stat-wis">-</span>
+          <span class="font-black text-purple-200 text-lg w-6 text-center" id="stat-wis">-</span>
           <button data-action="modify-stat" data-stat="wis" data-delta="1" aria-label="Increase Wisdom" class="w-8 h-8 rounded-lg bg-slate-800 border border-slate-700 hover:bg-emerald-700 text-white flex items-center justify-center transition-colors font-bold active:scale-95 cursor-pointer">+</button>
         </div>
         <div class="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-56 bg-slate-950 border border-slate-700 rounded-lg shadow-2xl opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-50 p-3 text-left">
@@ -115,11 +115,11 @@
         </div>
       </div>
       <!-- CHA -->
-      <div class="relative group flex justify-between items-center bg-slate-950/60 py-2.5 px-4 rounded-lg border border-slate-800/80 hover:z-50">
-        <span class="text-slate-200 font-semibold w-32 text-sm">Charyzma (CHA)</span>
+      <div class="relative group flex justify-between items-center bg-pink-950/40 py-2.5 px-4 rounded-xl border border-pink-800/50 hover:z-50 shadow-sm">
+        <span class="text-pink-400 font-extrabold w-32 text-sm uppercase tracking-wider">Charyzma (CHA)</span>
         <div class="flex items-center space-x-3">
           <button data-action="modify-stat" data-stat="cha" data-delta="-1" aria-label="Decrease Charisma" class="w-8 h-8 rounded-lg bg-slate-800 border border-slate-700 hover:bg-rose-700 text-white flex items-center justify-center transition-colors font-bold active:scale-95 cursor-pointer">-</button>
-          <span class="font-bold text-amber-300 text-lg w-6 text-center" id="stat-cha">-</span>
+          <span class="font-black text-pink-200 text-lg w-6 text-center" id="stat-cha">-</span>
           <button data-action="modify-stat" data-stat="cha" data-delta="1" aria-label="Increase Charisma" class="w-8 h-8 rounded-lg bg-slate-800 border border-slate-700 hover:bg-emerald-700 text-white flex items-center justify-center transition-colors font-bold active:scale-95 cursor-pointer">+</button>
         </div>
         <div class="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-56 bg-slate-950 border border-slate-700 rounded-lg shadow-2xl opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-50 p-3 text-left">
