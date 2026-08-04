@@ -1,18 +1,60 @@
-.venv
-__pycache__
-.idea
-quick_save.json
-saves
-build
-dist
-.wine-env
-players
-wagon.json
-players.json
-.agents
-.gemini
-.impeccable
-.opencode
-GieraKajzera.spec
+# Environment & Secrets
+.env
+.env.*
+*.env
+
+# Python Bytecode & Caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Virtual Environments
+.venv/
+env/
+venv/
+ENV/
+
+# PyInstaller / Executables & Build output
+build/
+dist/
+*.spec
+*.manifest
+*.pkg
+.wine-env/
 python-3.11.9-amd64.exe
+
+# Game Data & Local Saves
+saves/
+quick_save.json
 debug_inventory.json
+players/
+players.json
+wagon.json
+
+# IDEs & Editors
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Operating System Files
+.DS_Store
+Thumbs.db
+
+# Logs & Local Databases
+*.log
+*.db
+*.sqlite3
+
+# AI Agent Configs & Artifacts
+.agents/
+.gemini/
+.impeccable/
+.opencode/
+.claude/
