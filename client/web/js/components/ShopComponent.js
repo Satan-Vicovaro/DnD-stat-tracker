@@ -252,20 +252,20 @@ export class ShopComponent {
                   }
 
                   return `
-                <div class="bg-black/80 rounded-lg p-4 border-2 border-slate-600 flex-1 min-w-[280px] max-w-sm shadow-md">
-                  <div class="flex justify-between items-center text-indigo-200 mb-3 pb-2 border-b border-slate-600">
-                    <span class="text-lg font-extrabold tracking-wide">${act.action_name}</span>
-                    <span class="text-emerald-400 font-bold text-sm bg-emerald-900/40 px-2 py-1 rounded border border-emerald-500/30">AP: ${act.action_cost}</span>
+                <div class="bg-gradient-to-b from-slate-900 via-slate-950 to-black rounded-xl p-4 border border-amber-500/30 hover:border-amber-400/60 flex-1 min-w-[280px] max-w-sm shadow-xl shadow-black/70 transition-all duration-200">
+                  <div class="flex justify-between items-center mb-3 pb-2 border-b border-amber-500/20">
+                    <span class="text-lg font-extrabold tracking-wide text-amber-300">${act.action_name}</span>
+                    <span class="text-emerald-300 font-extrabold text-sm bg-emerald-950/90 px-2.5 py-1 rounded-full border border-emerald-500/50 shadow-sm">PA: ${act.action_cost}</span>
                   </div>
                   <div class="flex flex-wrap gap-2 mb-3">
-                    <span class="bg-slate-800/80 px-2.5 py-1 rounded border border-slate-700 flex items-center shadow-inner"><span class="text-slate-400 uppercase text-[10px] font-extrabold mr-1.5">Odp:</span> <span class="font-bold text-white text-sm">${act.card_value !== undefined ? act.card_value : "&nbsp;"}</span></span>
-                    <span class="bg-slate-800/80 px-2.5 py-1 rounded border border-slate-700 flex items-center shadow-inner"><span class="text-slate-400 uppercase text-[10px] font-extrabold mr-1.5">Zas:</span> <span class="font-bold text-white text-sm">${act.range || act.range_str || "-"}</span></span>
-                    <span class="bg-slate-800/80 px-2.5 py-1 rounded border border-slate-700 flex items-center shadow-inner"><span class="text-slate-400 uppercase text-[10px] font-extrabold mr-1.5">Traf:</span> <span class="font-bold text-amber-400 text-sm">${act.hit_roll || "-"}</span></span>
-                    <span class="bg-slate-800/80 px-2.5 py-1 rounded border border-slate-700 flex items-center shadow-inner"><span class="text-slate-400 uppercase text-[10px] font-extrabold mr-1.5">Obr:</span> <span class="font-bold text-rose-400 text-sm">${act.damage_roll || "-"}</span></span>
-                    ${act.targets ? `<span class="bg-slate-800/80 px-2.5 py-1 rounded border border-slate-700 flex items-center shadow-inner"><span class="text-slate-400 uppercase text-[10px] font-extrabold mr-1.5">Cel:</span> <span class="font-bold text-indigo-300 text-sm">${act.targets}</span></span>` : ''}
-                    ${act.turn_execution ? `<span class="bg-slate-800/80 px-2.5 py-1 rounded border border-slate-700 flex items-center shadow-inner"><span class="text-slate-400 uppercase text-[10px] font-extrabold mr-1.5">Tura:</span> <span class="font-bold text-teal-300 text-sm">${act.turn_execution}</span></span>` : ''}
+                    <span class="bg-slate-950/90 px-2.5 py-1 rounded-md border border-slate-700/80 flex items-center shadow-sm"><span class="text-indigo-400 uppercase text-[10px] font-extrabold mr-1.5">Odp:</span> <span class="font-black text-indigo-200 text-sm">${act.card_value !== undefined ? act.card_value : "&nbsp;"}</span></span>
+                    <span class="bg-slate-950/90 px-2.5 py-1 rounded-md border border-slate-700/80 flex items-center shadow-sm"><span class="text-purple-400 uppercase text-[10px] font-extrabold mr-1.5">Zas:</span> <span class="font-black text-purple-200 text-sm">${act.range || act.range_str || "-"}</span></span>
+                    <span class="bg-slate-950/90 px-2.5 py-1 rounded-md border border-slate-700/80 flex items-center shadow-sm"><span class="text-amber-400 uppercase text-[10px] font-extrabold mr-1.5">Traf:</span> <span class="font-black text-amber-300 text-sm">${act.hit_roll || "-"}</span></span>
+                    <span class="bg-slate-950/90 px-2.5 py-1 rounded-md border border-slate-700/80 flex items-center shadow-sm"><span class="text-rose-400 uppercase text-[10px] font-extrabold mr-1.5">Obr:</span> <span class="font-black text-rose-300 text-sm">${act.damage_roll || "-"}</span></span>
+                    ${act.targets ? `<span class="bg-slate-950/90 px-2.5 py-1 rounded-md border border-slate-700/80 flex items-center shadow-sm"><span class="text-sky-400 uppercase text-[10px] font-extrabold mr-1.5">Cel:</span> <span class="font-black text-sky-200 text-sm">${act.targets}</span></span>` : ''}
+                    ${act.turn_execution ? `<span class="bg-slate-950/90 px-2.5 py-1 rounded-md border border-slate-700/80 flex items-center shadow-sm"><span class="text-teal-400 uppercase text-[10px] font-extrabold mr-1.5">Tura:</span> <span class="font-black text-teal-200 text-sm">${act.turn_execution}</span></span>` : ''}
                   </div>
-                  <div class="text-slate-100 italic text-sm leading-relaxed border-t border-slate-600/50 pt-3 mt-1 font-medium">${descHtml}</div>
+                  <div class="text-slate-200 italic text-sm leading-relaxed border-t border-slate-800/80 pt-3 mt-1 font-medium">${descHtml}</div>
                 </div>
                 `;
                 })

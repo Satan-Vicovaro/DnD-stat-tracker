@@ -43,7 +43,7 @@ export class InventoryComponent {
       domain = domain.trim().replace(/^https?:\/\//i, "").replace(/^wss?:\/\//i, "").split("/")[0];
       const protocol = (window.location.protocol === "https:" || domain.includes("https")) ? "https:" : "http:";
       const url = `${protocol}//${domain}/api/wagon`;
-      
+
       const res = await fetch(url);
       if (res.ok) {
         this.wagonItems = await res.json();
@@ -64,13 +64,13 @@ export class InventoryComponent {
         domain = domain.trim().replace(/^https?:\/\//i, "").replace(/^wss?:\/\//i, "").split("/")[0];
         const protocol = (window.location.protocol === "https:" || domain.includes("https")) ? "https:" : "http:";
         const url = `${protocol}//${domain}/api/wagon/add`;
-        
+
         const res = await fetch(url, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(item)
         });
-        
+
         if (res.ok) {
           // Remove from local inventory
           this.characterData = await eel.remove_inventory_item(index)();
@@ -308,6 +308,16 @@ export class InventoryComponent {
         return match;
       });
 
+    const inventory = this.characterData.inventory || [];
+    const sameLocIndices = inventory
+      .map((inv, i) => ({ inv, i }))
+      .filter((x) => x.inv.location === item.location)
+      .map((x) => x.i);
+
+    const currentPosInLoc = sameLocIndices.indexOf(index);
+    const prevIndex = currentPosInLoc > 0 ? sameLocIndices[currentPosInLoc - 1] : null;
+    const nextIndex = currentPosInLoc < sameLocIndices.length - 1 ? sameLocIndices[currentPosInLoc + 1] : null;
+
     return `
       <div class="bg-slate-900/90 rounded-lg p-3 border ${borderClass} transition-all hover:border-slate-700">
         <div class="flex justify-between items-start gap-4">
@@ -317,16 +327,15 @@ export class InventoryComponent {
             <div class="text-[10px] uppercase tracking-wider ${typeColor} mb-1 flex items-center flex-wrap gap-1 mt-1">
                 <span>${item.item_type}</span> <span class="text-slate-500">&bull;</span> ${spaceText} ${activeBadge} ${usesBadge}
             </div>
-            ${
-              item.description
-                ? item.description.includes("||")
-                  ? `<ul class="list-disc list-outside ml-4 mt-1.5 text-[11px] text-slate-300 italic leading-snug">${item.description
-                      .split("||")
-                      .map((p) => `<li>${p.trim()}</li>`)
-                      .join("")}</ul>`
-                  : `<p class="text-[11px] text-slate-300 italic mt-1.5 leading-snug">${item.description}</p>`
-                : ""
-            }
+            ${item.description
+        ? item.description.includes("||")
+          ? `<ul class="list-disc list-outside ml-4 mt-1.5 text-[11px] text-slate-300 italic leading-snug">${item.description
+            .split("||")
+            .map((p) => `<li>${p.trim()}</li>`)
+            .join("")}</ul>`
+          : `<p class="text-[11px] text-slate-300 italic mt-1.5 leading-snug">${item.description}</p>`
+        : ""
+      }
             ${modsHtml}
           </div>
           
@@ -347,16 +356,21 @@ export class InventoryComponent {
             ${providesSpace ? `<button data-action="toggle_equip" data-index="${index}" class="text-[10px] font-bold ${item.is_equipped ? "bg-amber-600 hover:bg-amber-500 border-amber-500/50" : "bg-slate-800 hover:bg-slate-700 border-slate-700"} text-white px-2 py-1.5 rounded w-full border transition-colors shadow-sm cursor-pointer">${item.is_equipped ? "Zdejmij" : "Załóż"}</button>` : ""}
             
             <div class="flex gap-1 w-full justify-between mt-0.5 pt-1.5 border-t border-slate-800">
-              <button data-action="edit" data-index="${index}" class="flex-1 text-[10px] font-bold bg-slate-800 hover:bg-slate-750 text-sky-300 hover:text-sky-100 px-1 py-1 rounded border border-slate-700 hover:border-sky-500/50 transition-colors cursor-pointer">Edytuj</button>
-              <button data-action="drop" data-index="${index}" class="flex-1 text-[10px] font-bold bg-slate-800 hover:bg-slate-750 text-rose-300 hover:text-rose-100 px-1 py-1 rounded border border-slate-700 hover:border-rose-500/50 transition-colors cursor-pointer">Wyrzuć</button>
+              <button data-action="edit" data-index="${index}" class="flex-1 text-[10px] font-bold bg-slate-800 hover:bg-slate-700 text-sky-300 hover:text-sky-100 px-1 py-1 rounded border border-slate-700 transition-colors cursor-pointer">Edytuj</button>
+              <button data-action="drop" data-index="${index}" class="flex-1 text-[10px] font-bold bg-slate-800 hover:bg-slate-700 text-rose-300 hover:text-rose-100 px-1 py-1 rounded border border-slate-700 transition-colors cursor-pointer">Wyrzuć</button>
+            </div>
+
+            <div class="flex gap-1 w-full justify-between mt-0.5 pt-1 border-t border-slate-800/60">
+              <button data-action="swap_up" data-index1="${index}" data-index2="${prevIndex !== null ? prevIndex : ""}" ${prevIndex === null ? "disabled" : ""} title="Przesuń wyżej" class="flex-1 text-[10px] font-bold bg-slate-800 hover:bg-slate-700 disabled:opacity-20 disabled:pointer-events-none text-amber-300 px-1 py-1 rounded border border-slate-700 transition-colors cursor-pointer flex items-center justify-center gap-0.5">▲ Góra</button>
+              <button data-action="swap_down" data-index1="${index}" data-index2="${nextIndex !== null ? nextIndex : ""}" ${nextIndex === null ? "disabled" : ""} title="Przesuń niżej" class="flex-1 text-[10px] font-bold bg-slate-800 hover:bg-slate-700 disabled:opacity-20 disabled:pointer-events-none text-amber-300 px-1 py-1 rounded border border-slate-700 transition-colors cursor-pointer flex items-center justify-center gap-0.5">▼ Dół</button>
             </div>
           </div>
         </div>
 
         <!-- Full width bottom section for actions (ability cards) -->
         ${(() => {
-          if (item.actions && item.actions.length > 0) {
-            return `
+        if (item.actions && item.actions.length > 0) {
+          return `
             <details class="mt-3 group/actions border-t border-slate-800 pt-3">
               <summary class="text-xs font-bold text-amber-400 hover:text-amber-300 uppercase tracking-wider cursor-pointer select-none flex items-center gap-2 outline-none">
                 <svg class="w-3 h-3 transition-transform group-open/actions:rotate-90" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M9 5l7 7-7 7"></path></svg>
@@ -364,42 +378,42 @@ export class InventoryComponent {
               </summary>
               <div class="flex flex-wrap gap-2 mt-2">
                 ${item.actions
-                  .map((act) => {
-                    let descHtml = "";
-                    if (act.description) {
-                      const parts = act.description
-                        .split("||")
-                        .map((s) => s.trim())
-                        .filter((s) => s.length > 0);
-                      if (parts.length === 1) descHtml = parts[0];
-                      else
-                        descHtml = `<ul class="list-disc list-outside space-y-0.5 ml-4">${parts.map((p) => `<li>${p}</li>`).join("")}</ul>`;
-                    }
-                    return `
-                   <div class="bg-slate-950/80 rounded-lg p-2.5 border border-slate-700/80 flex-1 min-w-[200px] max-w-xs shadow-md">
-                     <div class="flex justify-between items-center text-amber-200 mb-2 pb-1 border-b border-slate-800">
-                       <span class="text-sm font-bold tracking-wide">${act.action_name}</span>
-                       <span class="text-emerald-300 font-bold text-[10px] bg-emerald-950/80 px-1.5 py-0.5 rounded border border-emerald-500/40">AP: ${act.action_cost}</span>
+              .map((act) => {
+                let descHtml = "";
+                if (act.description) {
+                  const parts = act.description
+                    .split("||")
+                    .map((s) => s.trim())
+                    .filter((s) => s.length > 0);
+                  if (parts.length === 1) descHtml = parts[0];
+                  else
+                    descHtml = `<ul class="list-disc list-outside space-y-0.5 ml-4">${parts.map((p) => `<li>${p}</li>`).join("")}</ul>`;
+                }
+                return `
+                   <div class="bg-gradient-to-b from-slate-900 via-slate-950 to-black rounded-xl p-3 border border-amber-500/30 hover:border-amber-400/60 shadow-lg shadow-black/60 flex-1 min-w-[210px] max-w-xs transition-all duration-200">
+                     <div class="flex justify-between items-center mb-2 pb-1.5 border-b border-amber-500/20">
+                       <span class="text-sm font-extrabold text-amber-300 tracking-wide">${act.action_name}</span>
+                       <span class="text-emerald-300 font-extrabold text-[10px] bg-emerald-950/90 px-2 py-0.5 rounded-full border border-emerald-500/50 shadow-sm">PA: ${act.action_cost}</span>
                      </div>
                      <div class="flex flex-wrap gap-1.5 mb-2">
-                       <span class="bg-slate-900 px-1.5 py-0.5 rounded border border-slate-800 flex items-center shadow-inner"><span class="text-slate-400 uppercase text-[8px] font-bold mr-1">Odp:</span> <span class="font-bold text-slate-100 text-[10px]">${act.card_value !== undefined ? act.card_value : "&nbsp;"}</span></span>
-                       <span class="bg-slate-900 px-1.5 py-0.5 rounded border border-slate-800 flex items-center shadow-inner"><span class="text-slate-400 uppercase text-[8px] font-bold mr-1">Zas:</span> <span class="font-bold text-slate-100 text-[10px]">${act.range || act.range_str || "-"}</span></span>
-                       <span class="bg-slate-900 px-1.5 py-0.5 rounded border border-slate-800 flex items-center shadow-inner"><span class="text-slate-400 uppercase text-[8px] font-bold mr-1">Traf:</span> <span class="font-bold text-amber-300 text-[10px]">${act.hit_roll || "-"}</span></span>
-                       <span class="bg-slate-900 px-1.5 py-0.5 rounded border border-slate-800 flex items-center shadow-inner"><span class="text-slate-400 uppercase text-[8px] font-bold mr-1">Obr:</span> <span class="font-bold text-rose-300 text-[10px]">${act.damage_roll || "-"}</span></span>
-                       ${act.targets ? `<span class="bg-slate-900 px-1.5 py-0.5 rounded border border-slate-800 flex items-center shadow-inner"><span class="text-slate-400 uppercase text-[8px] font-bold mr-1">Cel:</span> <span class="font-bold text-sky-300 text-[10px]">${act.targets}</span></span>` : ""}
-                       ${act.turn_execution ? `<span class="bg-slate-900 px-1.5 py-0.5 rounded border border-slate-800 flex items-center shadow-inner"><span class="text-slate-400 uppercase text-[8px] font-bold mr-1">Tura:</span> <span class="font-bold text-teal-300 text-[10px]">${act.turn_execution}</span></span>` : ""}
+                       <span class="bg-slate-950/90 px-2 py-0.5 rounded-md border border-slate-700/80 flex items-center shadow-sm"><span class="text-indigo-400 uppercase text-[9px] font-extrabold mr-1">Odp:</span> <span class="font-black text-indigo-200 text-xs">${act.card_value !== undefined ? act.card_value : "&nbsp;"}</span></span>
+                       <span class="bg-slate-950/90 px-2 py-0.5 rounded-md border border-slate-700/80 flex items-center shadow-sm"><span class="text-purple-400 uppercase text-[9px] font-extrabold mr-1">Zas:</span> <span class="font-black text-purple-200 text-xs">${act.range || act.range_str || "-"}</span></span>
+                       <span class="bg-slate-950/90 px-2 py-0.5 rounded-md border border-slate-700/80 flex items-center shadow-sm"><span class="text-amber-400 uppercase text-[9px] font-extrabold mr-1">Traf:</span> <span class="font-black text-amber-300 text-xs">${act.hit_roll || "-"}</span></span>
+                       <span class="bg-slate-950/90 px-2 py-0.5 rounded-md border border-slate-700/80 flex items-center shadow-sm"><span class="text-rose-400 uppercase text-[9px] font-extrabold mr-1">Obr:</span> <span class="font-black text-rose-300 text-xs">${act.damage_roll || "-"}</span></span>
+                       ${act.targets ? `<span class="bg-slate-950/90 px-2 py-0.5 rounded-md border border-slate-700/80 flex items-center shadow-sm"><span class="text-sky-400 uppercase text-[9px] font-extrabold mr-1">Cel:</span> <span class="font-black text-sky-200 text-xs">${act.targets}</span></span>` : ""}
+                       ${act.turn_execution ? `<span class="bg-slate-950/90 px-2 py-0.5 rounded-md border border-slate-700/80 flex items-center shadow-sm"><span class="text-teal-400 uppercase text-[9px] font-extrabold mr-1">Tura:</span> <span class="font-black text-teal-200 text-xs">${act.turn_execution}</span></span>` : ""}
                      </div>
-                     <div class="text-slate-300 italic text-[11px] leading-relaxed border-t border-slate-800 pt-1.5 mt-1 font-medium">${descHtml}</div>
+                     <div class="text-slate-200 italic text-[11px] leading-relaxed border-t border-slate-800/80 pt-2 mt-1.5 font-medium">${descHtml}</div>
                    </div>
                    `;
-                  })
-                  .join("")}
+              })
+              .join("")}
               </div>
             </details>
             `;
-          }
-          return "";
-        })()}
+        }
+        return "";
+      })()}
       </div>
     `;
   }
@@ -420,16 +434,15 @@ export class InventoryComponent {
             <div class="text-[10px] uppercase tracking-wider ${typeColor} mb-1 flex items-center flex-wrap gap-1 mt-1">
                 <span>${item.item_type}</span> <span class="text-slate-500">&bull;</span> <span class="text-slate-400">Masa: ${item.space_taken}</span>
             </div>
-            ${
-              item.description
-                ? item.description.includes("||")
-                  ? `<ul class="list-disc list-outside ml-4 mt-1.5 text-[11px] text-slate-300 italic leading-snug">${item.description
-                      .split("||")
-                      .map((p) => `<li>${p.trim()}</li>`)
-                      .join("")}</ul>`
-                  : `<p class="text-[11px] text-slate-300 italic mt-1.5 leading-snug">${item.description}</p>`
-                : ""
-            }
+            ${item.description
+        ? item.description.includes("||")
+          ? `<ul class="list-disc list-outside ml-4 mt-1.5 text-[11px] text-slate-300 italic leading-snug">${item.description
+            .split("||")
+            .map((p) => `<li>${p.trim()}</li>`)
+            .join("")}</ul>`
+          : `<p class="text-[11px] text-slate-300 italic mt-1.5 leading-snug">${item.description}</p>`
+        : ""
+      }
           </div>
           <div class="flex flex-col items-stretch justify-start gap-2 shrink-0 w-[110px]">
             <button data-action="take_from_wagon" data-id="${item.item_id}" class="text-[10px] font-bold bg-amber-600 hover:bg-amber-500 text-white px-2 py-2 rounded-lg border border-amber-500/50 transition-colors shadow-sm cursor-pointer">Zabierz z wozu</button>
@@ -492,6 +505,21 @@ export class InventoryComponent {
       });
     });
 
+    container
+      .querySelectorAll('button[data-action="swap_up"], button[data-action="swap_down"]')
+      .forEach((btn) => {
+        btn.addEventListener("click", async (e) => {
+          const idx1 = parseInt(e.currentTarget.getAttribute("data-index1"));
+          const idx2 = parseInt(e.currentTarget.getAttribute("data-index2"));
+          if (isNaN(idx1) || isNaN(idx2)) return;
+
+          this.characterData = await eel.swap_inventory_items(idx1, idx2)();
+          document.dispatchEvent(
+            new CustomEvent("characterUpdated", { detail: this.characterData }),
+          );
+        });
+      });
+
     container.querySelectorAll('button[data-action="use"]').forEach((btn) => {
       btn.addEventListener("click", async (e) => {
         const index = parseInt(e.currentTarget.getAttribute("data-index"));
@@ -529,13 +557,13 @@ export class InventoryComponent {
           domain = domain.trim().replace(/^https?:\/\//i, "").replace(/^wss?:\/\//i, "").split("/")[0];
           const protocol = (window.location.protocol === "https:" || domain.includes("https")) ? "https:" : "http:";
           const url = `${protocol}//${domain}/api/wagon/remove`;
-          
+
           const res = await fetch(url, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ item_id: itemId })
           });
-          
+
           if (res.ok) {
             const data = await res.json();
             const item = data.item;

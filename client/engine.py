@@ -513,23 +513,26 @@ class GameEngine:
         return True
 
     def add_item_to_inventory(self, item_dict: dict, payment: dict, quantity: int = 1) -> bool:
-        """Validate payment, deduct it, and add the item to inventory."""
+        """Validate payment, deduct it (with auto currency breakdown), and add the item to inventory."""
         gold_cost = int(payment.get("gold", 0))
         silver_cost = int(payment.get("silver", 0))
         copper_cost = int(payment.get("copper", 0))
 
-        if (
-            self.hero.gold < gold_cost
-            or self.hero.silver < silver_cost
-            or self.hero.copper < copper_cost
-        ):
-            logger.warning("Insufficient funds for custom payment.")
+        total_hero_copper = (self.hero.gold * 10000) + (self.hero.silver * 100) + self.hero.copper
+        total_cost_copper = (gold_cost * 10000) + (silver_cost * 100) + copper_cost
+
+        if total_cost_copper > 0 and total_hero_copper < total_cost_copper:
+            logger.warning(f"Insufficient total funds for payment: hero has {total_hero_copper} copper, needs {total_cost_copper} copper.")
             return False
 
         self._snapshot()
-        self.hero.gold -= gold_cost
-        self.hero.silver -= silver_cost
-        self.hero.copper -= copper_cost
+        if total_cost_copper > 0:
+            remaining_copper = total_hero_copper - total_cost_copper
+            self.hero.gold = remaining_copper // 10000
+            remaining_copper %= 10000
+            self.hero.silver = remaining_copper // 100
+            remaining_copper %= 100
+            self.hero.copper = remaining_copper
 
         # Try to stack with an existing item of the same name
         # Do not stack weapons or shields (they can only be stacked via explicit edits)
@@ -749,6 +752,22 @@ class GameEngine:
         else:
             item.quantity += delta
             logger.info(f"Item {item.name} quantity changed by {delta} to {item.quantity}.")
+        return True
+
+    def swap_inventory_items(self, index1: int, index2: int) -> bool:
+        if index1 < 0 or index1 >= len(self.hero.inventory):
+            return False
+        if index2 < 0 or index2 >= len(self.hero.inventory):
+            return False
+        if index1 == index2:
+            return True
+
+        self._snapshot()
+        self.hero.inventory[index1], self.hero.inventory[index2] = (
+            self.hero.inventory[index2],
+            self.hero.inventory[index1],
+        )
+        logger.info(f"Swapped inventory items at indices {index1} and {index2}.")
         return True
 
     def modify_armor_quantity(self, armor_name: str, delta: int) -> bool:

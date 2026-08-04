@@ -100,6 +100,13 @@ def modify_item_quantity(index: int, delta: int):
     return game_engine.get_character_view_model()
 
 @eel.expose
+def swap_inventory_items(index1: int, index2: int):
+    """API endpoint to swap positions of two inventory items."""
+    if game_engine.swap_inventory_items(index1, index2):
+        game_engine.save()
+    return game_engine.get_character_view_model()
+
+@eel.expose
 def remove_inventory_item(index: int):
     """API endpoint to remove an item from inventory."""
     if game_engine.remove_inventory_item(index):

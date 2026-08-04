@@ -30,10 +30,30 @@ export class PaymentModal {
     document.getElementById('payment-btn-confirm').addEventListener('click', () => this.handleConfirm());
 
     // Validation listeners on inputs
-    ['gold', 'silver', 'copper'].forEach(coin => {
+    ['gold', 'silver', 'copper', 'quantity'].forEach(coin => {
       const input = document.getElementById(`payment-input-${coin}`);
-      input.addEventListener('input', () => this.validate());
+      if (input) {
+        input.addEventListener('input', () => {
+          if (coin === 'quantity') {
+            this.recalculateSuggestedPayment();
+          }
+          this.validate();
+        });
+      }
     });
+  }
+
+  recalculateSuggestedPayment() {
+    if (!this.itemData) return;
+    const qtyInput = document.getElementById('payment-input-quantity');
+    const qty = Math.max(1, parseInt(qtyInput ? qtyInput.value : 1) || 1);
+
+    if (this.itemData.cost_silver !== undefined && this.itemData.cost_silver !== null) {
+      const parsedCost = parseInt(this.itemData.cost_silver);
+      if (!isNaN(parsedCost) && parsedCost > 0) {
+        document.getElementById('payment-input-silver').value = parsedCost * qty;
+      }
+    }
   }
 
   async open(itemData, onConfirm) {
@@ -56,9 +76,16 @@ export class PaymentModal {
     }
     document.getElementById('payment-item-cost').innerText = costText;
 
-    // Reset inputs
+    // Reset inputs & pre-fill item cost
+    let initialSilver = 0;
+    if (itemData && itemData.cost_silver !== undefined && itemData.cost_silver !== null) {
+      const parsed = parseInt(itemData.cost_silver);
+      if (!isNaN(parsed) && parsed > 0) {
+        initialSilver = parsed;
+      }
+    }
     document.getElementById('payment-input-gold').value = 0;
-    document.getElementById('payment-input-silver').value = 0;
+    document.getElementById('payment-input-silver').value = initialSilver;
     document.getElementById('payment-input-copper').value = 0;
     const qtyInput = document.getElementById('payment-input-quantity');
     if (qtyInput) qtyInput.value = 1;
@@ -97,8 +124,11 @@ export class PaymentModal {
     const inputSilver = parseInt(document.getElementById('payment-input-silver').value) || 0;
     const inputCopper = parseInt(document.getElementById('payment-input-copper').value) || 0;
 
+    const totalHeroCopper = (gold || 0) * 10000 + (silver || 0) * 100 + (copper || 0);
+    const totalInputCopper = inputGold * 10000 + inputSilver * 100 + inputCopper;
+
     const isValid = inputGold >= 0 && inputSilver >= 0 && inputCopper >= 0 &&
-                    inputGold <= gold && inputSilver <= silver && inputCopper <= copper;
+                    totalInputCopper <= totalHeroCopper;
 
     const errorMsg = document.getElementById('payment-error-msg');
     const confirmBtn = document.getElementById('payment-btn-confirm');
