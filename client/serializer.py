@@ -128,6 +128,7 @@ def build_item(item_dict: dict, fallback: Item = None) -> Item:
     card_inputs = item_dict.get("card_inputs", fb_card_inputs)
     item_id = item_dict.get("item_id", fb_item_id)
     damage_taken = int(item_dict.get("damage_taken", getattr(fallback, "damage_taken", 0) if fallback else 0))
+    space_taken = parse_space_taken(item_dict.get("space_taken", fb_space))
 
     # Collect arbitrary properties from the shop JSON
     properties = dict(fb_properties)
@@ -172,6 +173,13 @@ def build_item(item_dict: dict, fallback: Item = None) -> Item:
                 properties["armor_type"] = get_item_armor_type(type("TmpItem", (), {"name": item_dict.get("name", ""), "properties": properties, "subtype": raw_sub})())
         if "max_hp" not in properties:
             properties["max_hp"] = 5
+        if current_uses <= 0:
+            current_uses = 1
+        from models import get_armor_config
+        atype = properties.get("armor_type")
+        cfg_types = get_armor_config().get("types", {})
+        if atype in cfg_types:
+            space_taken = float(cfg_types[atype].get("space_per_fragment", space_taken))
 
     actions = [
         ActionCard(
@@ -192,7 +200,7 @@ def build_item(item_dict: dict, fallback: Item = None) -> Item:
         return Weapon(
             name=item_dict.get("name", fb_name),
             description=item_dict.get("description", fb_desc),
-            space_taken=parse_space_taken(item_dict.get("space_taken", fb_space)),
+            space_taken=space_taken,
             location=location,
             modifiers=modifiers,
             subtype=subtype,
@@ -212,7 +220,7 @@ def build_item(item_dict: dict, fallback: Item = None) -> Item:
         return Armor(
             name=item_dict.get("name", fb_name),
             description=item_dict.get("description", fb_desc),
-            space_taken=parse_space_taken(item_dict.get("space_taken", fb_space)),
+            space_taken=space_taken,
             location=location,
             modifiers=modifiers,
             subtype=subtype,
@@ -232,7 +240,7 @@ def build_item(item_dict: dict, fallback: Item = None) -> Item:
     return Item(
         name=item_dict.get("name", fb_name),
         description=item_dict.get("description", fb_desc),
-        space_taken=parse_space_taken(item_dict.get("space_taken", fb_space)),
+        space_taken=space_taken,
         location=location,
         modifiers=modifiers,
         item_type=item_type,
@@ -442,13 +450,16 @@ def deserialize(data: dict) -> Character:
         from models import get_armor_config, get_item_armor_type
         armor_cfg = get_armor_config()
         types_cfg = armor_cfg.get("types", {})
+        max_armor_space = float(data.get("max_armor_space", armor_cfg.get("max_space", 24)))
 
-        # Count existing armor fragments in inventory by armor_type
+        # Count existing armor fragments currently equipped in CLOTHES
         existing_counts = {}
+        current_clothes_space = 0.0
         for item in hero.inventory:
-            if item.item_type == "Armor":
+            if item.item_type == "Armor" and item.location == ItemLocation.CLOTHES:
                 atype = get_item_armor_type(item)
                 existing_counts[atype] = existing_counts.get(atype, 0) + item.quantity
+                current_clothes_space += item.space_taken * item.quantity
 
         for atype, req_qty in armor_quantities.items():
             if not isinstance(req_qty, int) or req_qty <= 0:
@@ -457,13 +468,16 @@ def deserialize(data: dict) -> Character:
             needed = req_qty - current_qty
             if needed > 0:
                 type_info = types_cfg.get(atype, {})
-                space_per_frag = type_info.get("space_per_fragment", 4)
+                space_per_frag = float(type_info.get("space_per_fragment", 4))
                 for _ in range(needed):
+                    target_loc = ItemLocation.CLOTHES if (current_clothes_space + space_per_frag <= max_armor_space) else ItemLocation.BACKPACK
+                    if target_loc == ItemLocation.CLOTHES:
+                        current_clothes_space += space_per_frag
                     armor_item = Armor(
                         name=f"Zbroja {atype.lower()}",
                         description=f"Fragment zbroi ({atype}).",
-                        space_taken=float(space_per_frag),
-                        location=ItemLocation.CLOTHES,
+                        space_taken=space_per_frag,
+                        location=target_loc,
                         subtype="Armor",
                         properties={"armor_type": atype, "max_hp": 5},
                         quantity=1,
