@@ -5,6 +5,7 @@ export class FightComponent {
     this.usedSlots = new Set();
     this.openItemCards = new Set();
     this.openCheatsheets = new Set();
+    this.closedQuiverAmmo = new Set();
     this.unraveledSlots = new Set();
     this.selectedActionOverride = new Map();
     this.lastUsedCosts = new Map();
@@ -324,10 +325,22 @@ export class FightComponent {
         wCount++;
       }
 
-      const hasConsumable = item.consumable_effects
+      const hasConsumableEffects = item.consumable_effects
         ? Object.keys(item.consumable_effects).length > 0
         : false;
-      if (hasConsumable) {
+      const nameLower = (item.name || "").toLowerCase();
+      const isPotion = nameLower.includes("mikstura");
+      const isMagicStone =
+        nameLower.includes("kamień magiczny") ||
+        nameLower.includes("kamien magiczny") ||
+        nameLower.includes("kamień") ||
+        nameLower.includes("kamien");
+      const isConsumableSubtype = item.subtype === "Consumable";
+
+      const isConsumable =
+        hasConsumableEffects || isPotion || isMagicStone || isConsumableSubtype;
+
+      if (isConsumable) {
         cHtml += this.renderItemCard(item, originalIndex, true);
         cCount++;
       }
@@ -543,6 +556,21 @@ export class FightComponent {
         });
       });
 
+    // Bind quiver ammo toggle buttons
+    container
+      .querySelectorAll('button[data-action="fight-quiver-ammo-toggle"]')
+      .forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          const wIdx = parseInt(e.currentTarget.getAttribute("data-weapon-index"));
+          if (this.closedQuiverAmmo.has(wIdx)) {
+            this.closedQuiverAmmo.delete(wIdx);
+          } else {
+            this.closedQuiverAmmo.add(wIdx);
+          }
+          this.render();
+        });
+      });
+
     // Bind unravel toggle buttons
     container
       .querySelectorAll('button[data-action="fight-weapon-unravel"]')
@@ -624,15 +652,18 @@ export class FightComponent {
       });
 
     container
-      .querySelectorAll('button[data-action="fight-use"]')
+      .querySelectorAll('button[data-action="fight-use"], button[data-action="fight-use-consumable"]')
       .forEach((btn) => {
         btn.addEventListener("click", async (e) => {
           const index = parseInt(e.currentTarget.getAttribute("data-index"));
+          if (isNaN(index)) return;
           const item = this.characterData.inventory[index];
+          if (!item) return;
 
-          // AP cost mirrors engine logic (engine.py use_inventory_item)
-          const apCostMap = { BACKPACK: 2, BACK: 1 };
-          const apCost = apCostMap[item.location] ?? 0;
+          const paInput = container.querySelector(`input[data-pa-input="${index}"]`);
+          const userPaCost = paInput ? parseFloat(paInput.value) : 1;
+          const apCost = isNaN(userPaCost) || userPaCost < 0 ? 1 : userPaCost;
+
           const curAP = this.characterData.current_action_points ?? 0;
           const apErrEl = container.querySelector(`[data-ap-err="${index}"]`);
 
@@ -670,6 +701,7 @@ export class FightComponent {
           this.characterData = await eel.use_inventory_item(
             index,
             overrideValue,
+            apCost,
           )();
           document.dispatchEvent(
             new CustomEvent("characterUpdated", { detail: this.characterData }),
@@ -844,40 +876,59 @@ export class FightComponent {
       const isDynamic =
         item.consumable_effects && item.consumable_effects.dynamic_heal;
 
+      // Extract default PA cost from item.action_cost if available
+      let defaultPa = 1;
+      if (item.action_cost) {
+        const match = item.action_cost.match(/(\d+(?:\.\d+)?)/);
+        if (match) {
+          defaultPa = parseFloat(match[1]);
+        }
+      }
+
+      let dynamicInputHtml = "";
       if (isDynamic) {
-        consHtml = `
-          <div class="mt-3 flex flex-col gap-2 pt-3 border-t border-gray-600">
-            <div class="flex items-center gap-1.5">
-              <span class="text-[10px] text-amber-400 font-bold uppercase tracking-wide">🎲 Wynik rzutu leczenia:</span>
-            </div>
-            <div class="flex items-center gap-2">
-              <input
-                type="number"
-                min="0"
-                placeholder="np. 7"
-                data-dynamic-index="${index}"
-                class="w-20 bg-gray-900 border border-amber-500/60 text-white text-sm text-center rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-amber-400 placeholder-gray-600"
-              />
-              <button
-                data-action="fight-use"
-                data-index="${index}"
-                class="flex-1 text-xs font-bold bg-teal-600 hover:bg-teal-500 text-white px-3 py-1.5 rounded border border-teal-500 transition-colors shadow-[0_0_8px_rgba(20,184,166,0.3)]"
-              >Użyj</button>
-            </div>
-            <span data-dynamic-err="${index}" class="hidden text-[10px] text-rose-400 font-semibold"></span>
-            <span data-ap-err="${index}" class="hidden text-[10px] text-rose-400 font-semibold flex items-center gap-1"><span>⚡</span><span></span></span>
-          </div>
-        `;
-      } else {
-        consHtml = `
-          <div class="mt-3 flex flex-col gap-2 pt-3 border-t border-gray-600">
-            <div class="flex justify-end items-center gap-2">
-              <button data-action="fight-use" data-index="${index}" class="w-full text-xs font-bold bg-teal-600 hover:bg-teal-500 text-white px-3 py-1.5 rounded border border-teal-500 transition-colors shadow-[0_0_8px_rgba(20,184,166,0.3)]">Użyj przedmiotu</button>
-            </div>
-            <span data-ap-err="${index}" class="hidden text-[10px] text-rose-400 font-semibold flex items-center gap-1"><span>⚡</span><span></span></span>
+        dynamicInputHtml = `
+          <div class="flex items-center gap-1.5">
+            <span class="text-[10px] text-amber-400 font-bold uppercase tracking-wider">Leczenie:</span>
+            <input
+              type="number"
+              min="0"
+              placeholder="np. 7"
+              data-dynamic-index="${index}"
+              class="w-16 bg-slate-950 border border-amber-500/60 text-white text-xs font-bold text-center rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-amber-400"
+            />
           </div>
         `;
       }
+
+      consHtml = `
+        <div class="mt-3 flex flex-col gap-2 pt-3 border-t border-slate-700">
+          <div class="flex items-center gap-2 flex-wrap">
+            <div class="flex items-center gap-1.5">
+              <span class="text-[10px] text-amber-400 font-bold uppercase tracking-wider">Koszt PA:</span>
+              <input
+                type="number"
+                min="0"
+                step="0.5"
+                value="${defaultPa}"
+                data-pa-input="${index}"
+                class="w-16 bg-slate-950 border border-amber-500/60 text-amber-300 text-xs font-bold text-center rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-amber-400 font-mono"
+                title="Wpisz ilość Punktów Akcji do pobrania"
+              />
+            </div>
+            ${dynamicInputHtml}
+            <button
+              data-action="fight-use-consumable"
+              data-index="${index}"
+              class="flex-1 text-xs font-extrabold bg-teal-600 hover:bg-teal-500 text-white px-3 py-1.5 rounded-lg border border-teal-500/50 transition-all shadow-md active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              Aktywuj / Użyj
+            </button>
+          </div>
+          <span data-dynamic-err="${index}" class="hidden text-[10px] text-rose-400 font-semibold"></span>
+          <span data-ap-err="${index}" class="hidden text-[10px] text-rose-400 font-semibold flex items-center gap-1"><span>⚡</span><span></span></span>
+        </div>
+      `;
     }
 
     const isOpen = this.openItemCards.has(index) ? "open" : "";
@@ -1178,6 +1229,8 @@ export class FightComponent {
           );
 
         if (quiverItems.length > 0) {
+          const isQuiverOpen = !this.closedQuiverAmmo.has(index);
+
           const ammoCardsHtml = quiverItems
             .map((ammo) => {
               const realIndex = ammo._index;
@@ -1267,13 +1320,22 @@ export class FightComponent {
 
           quiverAmmoHtml = `
             <div class="mt-3 pt-3 border-t border-rose-800/40">
-              <div class="text-[10px] font-bold text-rose-400 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-                <svg class="w-3.5 h-3.5 text-rose-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/></svg>
-                Amunicja w kołczanie (${quiverItems.length})
+              <div class="flex items-center justify-between">
+                <button data-action="fight-quiver-ammo-toggle" data-weapon-index="${index}" class="text-[10px] font-bold bg-rose-950/80 hover:bg-rose-900 text-rose-300 px-2.5 py-1 rounded border border-rose-500/40 transition-colors flex items-center gap-1.5 cursor-pointer">
+                  <svg class="w-3.5 h-3.5 text-rose-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/></svg>
+                  <span>${isQuiverOpen ? "▲ Ukryj amunicję w kołczanie" : "▼ Amunicja w kołczanie"}</span>
+                  <span class="text-rose-400/80 font-mono text-[9px]">(${quiverItems.length})</span>
+                </button>
               </div>
-              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2">
-                ${ammoCardsHtml}
-              </div>
+              ${
+                isQuiverOpen
+                  ? `
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2 mt-2">
+                  ${ammoCardsHtml}
+                </div>
+              `
+                  : ""
+              }
             </div>
           `;
         }

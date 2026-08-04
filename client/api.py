@@ -113,9 +113,9 @@ def toggle_equip_inventory_item(index: int):
     return {"success": success, "message": msg, "character": game_engine.get_character_view_model()}
 
 @eel.expose
-def use_inventory_item(index: int, override_value: int = None):
+def use_inventory_item(index: int, override_value: int = None, pa_cost: float = None):
     """API endpoint to use an item from inventory."""
-    if game_engine.use_inventory_item(index, override_value):
+    if game_engine.use_inventory_item(index, override_value, pa_cost):
         game_engine.save()
     return game_engine.get_character_view_model()
 

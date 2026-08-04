@@ -677,20 +677,19 @@ class GameEngine:
         logger.info(f"Removed item {item.name} from inventory.")
         return True
 
-    def use_inventory_item(self, index: int, override_value: int = None) -> bool:
+    def use_inventory_item(self, index: int, override_value: int = None, pa_cost: float = None) -> bool:
         if index < 0 or index >= len(self.hero.inventory):
             return False
 
         item = self.hero.inventory[index]
-        if not item.consumable_effects:
-            logger.warning(f"Item {item.name} has no consumable effects.")
-            return False
 
-        from models import get_game_rules
-
-        costs = get_game_rules().get("inventory", {}).get("action_costs", {})
-        loc_str = item.location.value if hasattr(item.location, "value") else item.location
-        ap_cost = costs.get(f"use_from_{loc_str}", 0)
+        if pa_cost is None:
+            from models import get_game_rules
+            costs = get_game_rules().get("inventory", {}).get("action_costs", {})
+            loc_str = item.location.value if hasattr(item.location, "value") else item.location
+            ap_cost = costs.get(f"use_from_{loc_str}", 0)
+        else:
+            ap_cost = float(pa_cost)
 
         if self.hero.current_action_points < ap_cost:
             logger.warning(
@@ -699,13 +698,11 @@ class GameEngine:
             return False
 
         # Take exactly ONE snapshot for this entire action.
-        # Calling adjust_health / adjust_armor_health would each take an
-        # additional snapshot, creating multiple undo steps for a single use.
         self._snapshot()
 
-        self.hero.current_action_points -= ap_cost
+        self.hero.current_action_points = max(0.0, self.hero.current_action_points - ap_cost)
 
-        effects = item.consumable_effects
+        effects = item.consumable_effects or {}
 
         heal_val = effects.get("heal_health")
         if heal_val:
