@@ -38,7 +38,8 @@
       }
     ],
     "space_taken": "7.5",
-    "item_type": "Weapon"
+    "item_type": "Weapon",
+    "subtype": "Shield"
   },
   {
     "name": "Tarcza migdałowata (drewniana)",
@@ -79,7 +80,8 @@
       }
     ],
     "space_taken": "10",
-    "item_type": "Weapon"
+    "item_type": "Weapon",
+    "subtype": "Shield"
   },
   {
     "name": "Puklerz (drewniany)",
@@ -109,7 +111,8 @@
       }
     ],
     "space_taken": "5",
-    "item_type": "Weapon"
+    "item_type": "Weapon",
+    "subtype": "Shield"
   },
   {
     "name": "Tarcza rzymska (drewniana)",
@@ -150,7 +153,8 @@
       }
     ],
     "space_taken": "10",
-    "item_type": "Weapon"
+    "item_type": "Weapon",
+    "subtype": "Shield"
   },
   {
     "name": "Tarcza okrągła (żelazna)",
@@ -191,7 +195,8 @@
       }
     ],
     "space_taken": "7.5",
-    "item_type": "Weapon"
+    "item_type": "Weapon",
+    "subtype": "Shield"
   },
   {
     "name": "Tarcza migdałowata (żelazna)",
@@ -232,7 +237,8 @@
       }
     ],
     "space_taken": "10",
-    "item_type": "Weapon"
+    "item_type": "Weapon",
+    "subtype": "Shield"
   },
   {
     "name": "Puklerz (żelazny)",
@@ -262,7 +268,8 @@
       }
     ],
     "space_taken": "5",
-    "item_type": "Weapon"
+    "item_type": "Weapon",
+    "subtype": "Shield"
   },
   {
     "name": "Tarcza rzymska (żelazna)",
@@ -303,6 +310,7 @@
       }
     ],
     "space_taken": "10",
-    "item_type": "Weapon"
+    "item_type": "Weapon",
+    "subtype": "Shield"
   }
 ]

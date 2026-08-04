@@ -195,6 +195,22 @@ class ItemLocation(str, Enum):
     CLOTHES = "CLOTHES"
 
 
+class ItemType(str, Enum):
+    WEAPON = "Weapon"
+    ARMOR = "Armor"
+    MISC = "Misc"
+
+
+class ItemSubtype(str, Enum):
+    MELEE = "Melee"
+    RANGED = "Ranged"
+    SHIELD = "Shield"
+    AMMO = "Ammo"
+    ARMOR = "Armor"
+    CONTAINER = "Container"
+    MISC = "Misc"
+
+
 @dataclass
 class Item:
     name: str
@@ -203,6 +219,7 @@ class Item:
     location: ItemLocation = ItemLocation.BACKPACK
     modifiers: List[Modifier] = field(default_factory=list)
     item_type: str = "Misc"
+    subtype: str = ""
     consumable_effects: Dict[str, any] = field(default_factory=dict)
     max_uses: int = 1
     current_uses: int = 1
@@ -211,6 +228,7 @@ class Item:
     quantity: int = 1
     is_equipped: bool = False
     card_inputs: List[str] = field(default_factory=list)
+    actions: List[ActionCard] = field(default_factory=list)
     # Stable identifier that survives deep-copies and save/load cycles.
     # Must NOT be compared with Python's id() which is address-based.
     item_id: str = field(default_factory=lambda: str(uuid.uuid4()))
@@ -221,7 +239,6 @@ class Weapon(Item):
     # item_type is fixed and excluded from __init__ so it can never be
     # accidentally overridden by a caller passing item_type= to the constructor.
     item_type: str = field(default="Weapon", init=False)
-    actions: List[ActionCard] = field(default_factory=list)
 
 
 @dataclass

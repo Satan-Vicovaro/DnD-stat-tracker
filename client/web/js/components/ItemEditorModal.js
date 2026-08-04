@@ -18,11 +18,13 @@ export class ItemEditorModal {
     this.bindEvents();
   }
 
-  /** Shows/hides the Weapon-actions and Armor-details sections based on item type. */
-  _applyTypeVisibility(type) {
+  /** Shows/hides the Weapon-actions and Armor-details sections based on item type and subtype. */
+  _applyTypeVisibility(type, subtype) {
     const actionsSection = document.getElementById('item-editor-actions-section');
     const armorSection = document.getElementById('item-editor-armor-section');
-    actionsSection.classList.toggle('hidden', type !== 'Weapon');
+    const subEl = document.getElementById('item-editor-subtype');
+    const curSubtype = subtype !== undefined ? subtype : (subEl ? subEl.value : '');
+    actionsSection.classList.toggle('hidden', type !== 'Weapon' && curSubtype !== 'Shield');
     armorSection.classList.toggle('hidden', type !== 'Armor');
   }
 
@@ -43,9 +45,30 @@ export class ItemEditorModal {
       this.renderActions();
     });
 
-    document.getElementById('item-editor-type').addEventListener('change', (e) => {
-      this._applyTypeVisibility(e.target.value);
+    const typeSelect = document.getElementById('item-editor-type');
+    const subtypeSelect = document.getElementById('item-editor-subtype');
+
+    typeSelect.addEventListener('change', (e) => {
+      const type = e.target.value;
+      if (subtypeSelect) {
+        if (type === 'Weapon' && (!subtypeSelect.value || subtypeSelect.value === 'Armor' || subtypeSelect.value === 'Misc')) {
+          subtypeSelect.value = 'Melee';
+        } else if (type === 'Armor' && (!subtypeSelect.value || subtypeSelect.value === 'Melee' || subtypeSelect.value === 'Ranged' || subtypeSelect.value === 'Shield')) {
+          subtypeSelect.value = 'Armor';
+        }
+      }
+      this._applyTypeVisibility(type);
     });
+
+    if (subtypeSelect) {
+      subtypeSelect.addEventListener('change', (e) => {
+        const sub = e.target.value;
+        if (sub === 'Shield' && typeSelect.value !== 'Weapon') {
+          typeSelect.value = 'Weapon';
+        }
+        this._applyTypeVisibility(typeSelect.value, sub);
+      });
+    }
 
     document.getElementById('btn-item-buy').addEventListener('click', (e) => {
       this.willPay = !this.willPay;
@@ -92,6 +115,9 @@ export class ItemEditorModal {
     // Reset inputs
     document.getElementById('item-editor-name').value = "";
     document.getElementById('item-editor-type').value = "Misc";
+    if (document.getElementById('item-editor-subtype')) {
+      document.getElementById('item-editor-subtype').value = "";
+    }
     document.getElementById('item-editor-desc').value = "";
     document.getElementById('item-editor-space').value = "0";
     if(document.getElementById('item-editor-quantity')) {
@@ -136,6 +162,9 @@ export class ItemEditorModal {
 
     document.getElementById('item-editor-name').value = itemData.name || "";
     document.getElementById('item-editor-type').value = itemData.item_type || "Misc";
+    if (document.getElementById('item-editor-subtype')) {
+      document.getElementById('item-editor-subtype').value = itemData.subtype || "";
+    }
     document.getElementById('item-editor-desc').value = itemData.description || "";
     document.getElementById('item-editor-space').value = itemData.space_taken || "0";
     if(document.getElementById('item-editor-quantity')) {
@@ -146,7 +175,7 @@ export class ItemEditorModal {
     document.getElementById('item-editor-armor-uses').value = itemData.uses_durability || "";
     document.getElementById('item-editor-armor-cost-type').value = itemData.cost_type || "";
 
-    this._applyTypeVisibility(itemData.item_type || 'Misc');
+    this._applyTypeVisibility(itemData.item_type || 'Misc', itemData.subtype || '');
 
     this.renderModifiers();
     this.renderActions();
@@ -330,6 +359,7 @@ export class ItemEditorModal {
     const itemData = {
       name: inputName,
       item_type: document.getElementById('item-editor-type').value,
+      subtype: document.getElementById('item-editor-subtype') ? document.getElementById('item-editor-subtype').value : "",
       description: document.getElementById('item-editor-desc').value,
       space_taken: parseFloat(document.getElementById('item-editor-space').value) || 0.0,
       quantity: document.getElementById('item-editor-quantity') ? (parseInt(document.getElementById('item-editor-quantity').value) || 1) : 1,

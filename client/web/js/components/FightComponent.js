@@ -316,7 +316,10 @@ export class FightComponent {
     let cCount = 0;
 
     inventory.forEach((item, originalIndex) => {
-      if (item.item_type === "Weapon" && item.location === "EQUIPPED") {
+      if (
+        (item.item_type === "Weapon" || item.subtype === "Shield") &&
+        item.location === "EQUIPPED"
+      ) {
         wHtml += this.renderWeaponRow(item, originalIndex, stamina);
         wCount++;
       }
@@ -387,6 +390,35 @@ export class FightComponent {
             this.plannedBuffs[stat] -= 1;
             this.render();
           }
+        });
+      });
+
+    // Bind Ammo +/- buttons
+    container
+      .querySelectorAll('button[data-action="fight-ammo-inc"]')
+      .forEach((btn) => {
+        btn.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          const idx = parseInt(e.currentTarget.getAttribute("data-inventory-index"));
+          if (isNaN(idx)) return;
+          this.characterData = await eel.modify_item_quantity(idx, 1)();
+          document.dispatchEvent(
+            new CustomEvent("characterUpdated", { detail: this.characterData }),
+          );
+        });
+      });
+
+    container
+      .querySelectorAll('button[data-action="fight-ammo-dec"]')
+      .forEach((btn) => {
+        btn.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          const idx = parseInt(e.currentTarget.getAttribute("data-inventory-index"));
+          if (isNaN(idx)) return;
+          this.characterData = await eel.modify_item_quantity(idx, -1)();
+          document.dispatchEvent(
+            new CustomEvent("characterUpdated", { detail: this.characterData }),
+          );
         });
       });
 
@@ -720,11 +752,11 @@ export class FightComponent {
       `;
     }
 
-    // Actions if weapon
+    // Actions if weapon or shield
     let actionsHtml = "";
     if (
       !isConsumable &&
-      item.item_type === "Weapon" &&
+      (item.item_type === "Weapon" || item.subtype === "Shield") &&
       item.actions &&
       item.actions.length > 0
     ) {
@@ -1132,120 +1164,119 @@ export class FightComponent {
       );
       const isCheatsheetOpen = this.openCheatsheets.has(index);
 
-      // Gather quiver ammunition from inventory (exclude the quiver container itself)
-      const quiverItems = (this.characterData.inventory || []).filter(
-        (inv) => inv.location === "QUIVER" && !inv.is_active_container,
-      );
-
-      // Ammo with any meaningful detail gets a full card; bare items get compact badges
-      const hasDetail = (inv) => {
-        const hasActions = inv.actions && inv.actions.length > 0;
-        const hasDesc = inv.description && inv.description.trim().length > 0;
-        const hasProps = inv.properties && Object.keys(inv.properties).length > 0;
-        const hasMods = inv.modifiers && inv.modifiers.length > 0;
-        return hasActions || hasDesc || hasProps || hasMods;
-      };
-      const detailedAmmo = quiverItems.filter(hasDetail);
-      const bareAmmo = quiverItems.filter((inv) => !hasDetail(inv));
-      const hasQuiverAmmo = quiverItems.length > 0;
+      // Gather ammunition from inventory ONLY if item is a Ranged weapon and items are in location QUIVER
+      const isRangedWeapon =
+        item.subtype === "Ranged" ||
+        (item.actions && item.actions.some((a) => a.range_str && !a.range_str.toLowerCase().includes("mele")));
 
       let quiverAmmoHtml = "";
-      if (isCheatsheetOpen && hasQuiverAmmo) {
-        // Full detail ammo cards — match weapon cheatsheet card layout
-        const detailedCardsHtml = detailedAmmo
-          .map((ammo) => {
-            // If ammo has actions, render one card per action (like weapon cards)
-            if (ammo.actions && ammo.actions.length > 0) {
-              return ammo.actions
-                .map((act) => {
-                  return `
-                    <div class="bg-rose-950/40 p-2.5 rounded-lg border border-rose-500/40 flex flex-col justify-between">
-                      <div>
-                        <div class="flex items-center justify-between gap-1 mb-1">
-                          <span class="bg-rose-950/80 text-rose-300 text-[10px] px-1.5 py-0.5 rounded font-mono font-bold border border-rose-500/30">Odp: ${act.card_value ?? 0}+</span>
-                          <span class="bg-rose-950/80 text-rose-300 text-[10px] px-1.5 py-0.5 rounded font-mono font-bold border border-rose-500/30">x${ammo.quantity || 1}</span>
+      if (isRangedWeapon) {
+        const quiverItems = (this.characterData.inventory || [])
+          .map((inv, idx) => ({ ...inv, _index: idx }))
+          .filter(
+            (inv) => inv.location === "QUIVER" && !inv.is_active_container,
+          );
+
+        if (quiverItems.length > 0) {
+          const ammoCardsHtml = quiverItems
+            .map((ammo) => {
+              const realIndex = ammo._index;
+              const qty = ammo.quantity || 1;
+              const spaceStr =
+                ammo.space_taken !== undefined && ammo.space_taken !== null && ammo.space_taken > 0
+                  ? `Masa: ${ammo.space_taken}`
+                  : "";
+
+              let actionsHtml = "";
+              if (ammo.actions && ammo.actions.length > 0) {
+                actionsHtml = ammo.actions
+                  .map((act) => {
+                    const actName = act.action_name || "Efekt amunicji";
+                    const hitHtml = this.formatRollDisplay("Traf", act.hit_roll);
+                    const dmgHtml = this.formatRollDisplay("Obr", act.damage_roll);
+                    const rangeHtml = this.formatRangeDisplay(act.range || act.range_str);
+                    const targetsHtml = this.formatTargetsDisplay(act.targets);
+                    const turnHtml = this.formatTurnExecutionDisplay(act.turn_execution);
+                    const descHtml = act.description ? `<div class="text-[10px] text-rose-200/80 italic mt-0.5">${act.description}</div>` : "";
+
+                    return `
+                      <div class="mt-1.5 p-2 bg-rose-950/80 rounded border border-rose-800/60 flex flex-col gap-1 text-[10px]">
+                        <div class="font-bold text-amber-300 text-xs">${actName}</div>
+                        ${descHtml}
+                        <div class="flex flex-col gap-0.5">
+                          ${hitHtml}
+                          ${dmgHtml}
+                          ${rangeHtml}
+                          ${targetsHtml}
+                          ${turnHtml}
                         </div>
-                        <div class="font-bold text-rose-200 text-xs truncate mb-1" title="${ammo.name} — ${act.action_name || ''}">${ammo.name}</div>
-                        ${act.action_name ? `<div class="text-[10px] text-rose-300/80 font-semibold mb-1">${act.action_name}</div>` : ""}
                       </div>
-                      ${ammo.description ? `<div class="text-[10px] text-rose-300/60 italic leading-tight mb-1">${ammo.description}</div>` : ""}
-                      <div class="text-[10px] text-gray-400 flex flex-col gap-1 pt-1 border-t border-rose-800/50">
-                        ${this.formatRollDisplay("Traf", act.hit_roll)}
-                        ${this.formatRollDisplay("Obr", act.damage_roll)}
-                        ${this.formatRangeDisplay(act.range || act.range_str)}
-                        ${this.formatTargetsDisplay(act.targets)}
-                        ${this.formatTurnExecutionDisplay(act.turn_execution)}
+                    `;
+                  })
+                  .join("");
+              }
+
+              let modsHtml = "";
+              if (ammo.modifiers && ammo.modifiers.length > 0) {
+                modsHtml = ammo.modifiers
+                  .map(
+                    (m) =>
+                      `<span class="bg-rose-950/80 text-rose-300 text-[10px] px-1.5 py-0.5 rounded border border-rose-500/30">${m.stat_name}: ${m.value > 0 ? "+" + m.value : m.value}</span>`,
+                  )
+                  .join("");
+              }
+
+              let propsHtml = "";
+              if (ammo.properties && Object.keys(ammo.properties).length > 0) {
+                propsHtml = Object.entries(ammo.properties)
+                  .map(([k, v]) => {
+                    const formattedKey = k.replace(/_/g, " ").replace(/\b\w/g, (l) => l.toUpperCase());
+                    return `
+                      <div class="bg-rose-950/60 px-1.5 py-0.5 rounded border border-rose-800/50 flex items-center gap-1 text-[10px]">
+                        <span class="text-rose-400/80 font-bold uppercase text-[9px]">${formattedKey}:</span>
+                        <span class="font-bold text-rose-200 text-[10px]">${v}</span>
+                      </div>
+                    `;
+                  })
+                  .join("");
+              }
+
+              return `
+                <div class="bg-rose-950/40 p-2.5 rounded-lg border border-rose-500/40 flex flex-col justify-between shadow-sm">
+                  <div>
+                    <div class="flex items-center justify-between gap-1 mb-1.5">
+                      <span class="font-bold text-rose-200 text-xs truncate" title="${ammo.name}">${ammo.name}</span>
+                      
+                      <!-- Quantity +/- Controls -->
+                      <div class="flex items-center gap-1 bg-slate-900 border border-rose-500/40 rounded px-1.5 py-0.5">
+                        <button data-action="fight-ammo-dec" data-inventory-index="${realIndex}" title="Zużyj 1 amunicję" class="w-5 h-5 flex items-center justify-center bg-rose-900/80 hover:bg-rose-700 text-rose-200 font-bold rounded text-xs transition-colors cursor-pointer">-</button>
+                        <span class="font-mono font-extrabold text-amber-300 text-xs px-1">${qty}</span>
+                        <button data-action="fight-ammo-inc" data-inventory-index="${realIndex}" title="Dodaj 1 amunicję" class="w-5 h-5 flex items-center justify-center bg-emerald-900/80 hover:bg-emerald-700 text-emerald-200 font-bold rounded text-xs transition-colors cursor-pointer">+</button>
                       </div>
                     </div>
-                  `;
-                })
-                .join("");
-            }
-
-            // Ammo with description/properties/modifiers but no actions
-            let modsHtml = "";
-            if (ammo.modifiers && ammo.modifiers.length > 0) {
-              modsHtml = ammo.modifiers
-                .map(
-                  (m) =>
-                    `<span class="bg-rose-950/60 text-rose-300 text-[10px] px-1.5 py-0.5 rounded border border-rose-500/30">${m.stat_name}: ${m.value > 0 ? "+" + m.value : m.value}</span>`,
-                )
-                .join("");
-            }
-
-            let propsHtml = "";
-            if (ammo.properties && Object.keys(ammo.properties).length > 0) {
-              propsHtml = Object.entries(ammo.properties)
-                .map(([k, v]) => {
-                  const formattedKey = k.replace(/_/g, " ").replace(/\b\w/g, (l) => l.toUpperCase());
-                  return `
-                    <div class="bg-rose-950/60 px-2 py-0.5 rounded border border-rose-800/50 flex items-center gap-1 text-[10px]">
-                      <span class="text-rose-400/80 font-bold uppercase text-[9px]">${formattedKey}:</span>
-                      <span class="font-bold text-rose-200 text-[10px]">${v}</span>
-                    </div>
-                  `;
-                })
-                .join("");
-            }
-
-            return `
-              <div class="bg-rose-950/40 p-2.5 rounded-lg border border-rose-500/40 flex flex-col gap-1.5">
-                <div class="flex items-center justify-between gap-1">
-                  <span class="font-bold text-rose-200 text-xs truncate" title="${ammo.name}">${ammo.name}</span>
-                  <span class="bg-rose-950/80 text-rose-300 text-[10px] px-1.5 py-0.5 rounded font-mono font-bold border border-rose-500/30 shrink-0">x${ammo.quantity || 1}</span>
+                    ${spaceStr ? `<div class="text-[9px] text-rose-400/80 font-mono mb-1">${spaceStr}</div>` : ""}
+                    ${ammo.description ? `<div class="text-[10px] text-rose-300/70 italic leading-tight mb-1">${ammo.description}</div>` : ""}
+                  </div>
+                  
+                  ${modsHtml || propsHtml ? `<div class="flex flex-wrap gap-1 mt-1">${modsHtml}${propsHtml}</div>` : ""}
+                  ${actionsHtml}
                 </div>
-                ${ammo.description ? `<div class="text-[10px] text-rose-300/70 italic leading-tight">${ammo.description}</div>` : ""}
-                ${modsHtml || propsHtml ? `<div class="flex flex-wrap gap-1">${modsHtml}${propsHtml}</div>` : ""}
+              `;
+            })
+            .join("");
+
+          quiverAmmoHtml = `
+            <div class="mt-3 pt-3 border-t border-rose-800/40">
+              <div class="text-[10px] font-bold text-rose-400 uppercase tracking-wider mb-2 flex items-center gap-1.5">
+                <svg class="w-3.5 h-3.5 text-rose-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/></svg>
+                Amunicja w kołczanie (${quiverItems.length})
               </div>
-            `;
-          })
-          .join("");
-
-        // Bare ammo compact badges (no attributes at all)
-        const bareBadgesHtml = bareAmmo
-          .map(
-            (ammo) =>
-              `<span class="bg-gray-800 text-gray-300 text-[10px] px-2 py-1 rounded border border-gray-700 font-semibold">${ammo.name} <span class="text-gray-400 font-mono">x${ammo.quantity || 1}</span></span>`,
-          )
-          .join("");
-
-        quiverAmmoHtml = `
-          <div class="mt-3 pt-3 border-t border-rose-800/40">
-            <div class="text-[10px] font-bold text-rose-400 uppercase tracking-wider mb-2">
-              Amunicja w kołczanie
-            </div>
-            ${detailedAmmo.length > 0 ? `
               <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2">
-                ${detailedCardsHtml}
+                ${ammoCardsHtml}
               </div>
-            ` : ""}
-            ${bareAmmo.length > 0 ? `
-              <div class="flex flex-wrap gap-1.5 ${detailedAmmo.length > 0 ? "mt-2" : ""}">
-                ${bareBadgesHtml}
-              </div>
-            ` : ""}
-          </div>
-        `;
+            </div>
+          `;
+        }
       }
 
       cheatsheetHtml = `
@@ -1259,43 +1290,81 @@ export class FightComponent {
           ${
             isCheatsheetOpen
               ? `
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2 mt-1">
-              ${sortedAll
-                .map((act) => {
-                  const isUlt = parseInt(act.card_value || 0) >= 10;
-                  return `
-                <div class="bg-gray-900/90 p-2.5 rounded-lg border ${
-                  isUlt ? "border-amber-500/60 shadow-[0_0_10px_rgba(245,158,11,0.15)]" : "border-gray-700/70"
-                } flex flex-col justify-between">
-                  <div>
-                    <div class="flex items-center justify-between gap-1 mb-1">
-                      <span class="bg-amber-950/80 text-amber-300 text-[10px] px-1.5 py-0.5 rounded font-mono font-bold border border-amber-500/30">Karta ${
-                        act.card_value ?? 0
-                      }+</span>
-                      <span class="text-gray-300 text-[10px] font-bold bg-gray-800 px-1.5 py-0.5 rounded border border-gray-700">PA: ${
-                        act.action_cost
-                      }</span>
-                    </div>
-                    <div class="font-bold text-white text-xs truncate mb-1" title="${act.action_name}">${
-                    act.action_name
-                  }</div>
-                  </div>
-                  <div class="text-[10px] text-gray-400 flex flex-col gap-1 pt-1 border-t border-gray-800">
-                    ${this.formatRollDisplay("Traf", act.hit_roll)}
-                    ${this.formatRollDisplay("Obr", act.damage_roll)}
-                    ${this.formatRangeDisplay(act.range || act.range_str)}
-                    ${this.formatTargetsDisplay(act.targets)}
-                    ${this.formatTurnExecutionDisplay(act.turn_execution)}
-                  </div>
-                </div>
-              `;
-                })
-                .join("")}
+            <div class="overflow-x-auto mt-2 rounded-lg border border-gray-700/80 shadow-inner bg-gray-950/80">
+              <table class="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr class="bg-gray-900/90 text-gray-400 font-semibold border-b border-gray-800 text-[11px] uppercase tracking-wider">
+                    <th class="py-2 px-2.5 w-16 text-center">Karta</th>
+                    <th class="py-2 px-2.5">Nazwa akcji</th>
+                    <th class="py-2 px-2.5 w-12 text-center">PA</th>
+                    <th class="py-2 px-2.5">Trafienie</th>
+                    <th class="py-2 px-2.5">Obrażenia</th>
+                    <th class="py-2 px-2.5">Zasięg</th>
+                    <th class="py-2 px-2.5">Opis / Efekt</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-gray-800/60 font-mono text-[11px]">
+                  ${sortedAll
+                    .map((act) => {
+                      const isUlt = parseInt(act.card_value || 0) >= 10;
+                      const rowBg = isUlt
+                        ? "bg-amber-950/20 hover:bg-amber-950/30 text-amber-100"
+                        : "hover:bg-gray-900/60 text-gray-200";
+
+                      const cardBadge = isUlt
+                        ? `<span class="bg-amber-950 text-amber-300 text-[10px] px-1.5 py-0.5 rounded font-bold border border-amber-500/40">Karta ${act.card_value ?? 0}+</span>`
+                        : `<span class="bg-gray-800 text-gray-300 text-[10px] px-1.5 py-0.5 rounded font-bold border border-gray-700">Karta ${act.card_value ?? 0}+</span>`;
+
+                      const paBadge = `<span class="bg-gray-800 text-amber-300 text-[10px] px-1.5 py-0.5 rounded font-bold border border-gray-700">${act.action_cost || 1}</span>`;
+
+                      let descText = act.description || "";
+                      if (descText.includes("||")) {
+                        descText = descText
+                          .split("||")
+                          .map((s) => s.trim())
+                          .filter(Boolean)
+                          .join(" • ");
+                      }
+
+                      let extraDetails = [];
+                      if (act.targets && act.targets !== "-" && act.targets.toString().trim() !== "1" && act.targets.toString().trim() !== "") {
+                        extraDetails.push(`Cel: ${act.targets}`);
+                      }
+                      if (act.turn_execution && !["gracza", "gracz", "-"].includes(act.turn_execution.toString().trim().toLowerCase())) {
+                        extraDetails.push(`Tura: ${act.turn_execution}`);
+                      }
+                      const extraStr =
+                        extraDetails.length > 0
+                          ? `<div class="text-[9px] text-teal-400 font-semibold font-mono not-italic mt-0.5">${extraDetails.join(" • ")}</div>`
+                          : "";
+
+                      const hitStr = act.hit_roll ? act.hit_roll : "-";
+                      const dmgStr = act.damage_roll ? act.damage_roll : "-";
+                      const rangeStr = act.range || act.range_str || "-";
+
+                      return `
+                        <tr class="${rowBg} transition-colors">
+                          <td class="py-2 px-2.5 text-center font-sans whitespace-nowrap">${cardBadge}</td>
+                          <td class="py-2 px-2.5 font-sans font-bold ${isUlt ? "text-amber-300" : "text-white"}">${act.action_name}</td>
+                          <td class="py-2 px-2.5 text-center font-sans whitespace-nowrap">${paBadge}</td>
+                          <td class="py-2 px-2.5 text-cyan-300 whitespace-nowrap">${hitStr}</td>
+                          <td class="py-2 px-2.5 text-rose-300 whitespace-nowrap">${dmgStr}</td>
+                          <td class="py-2 px-2.5 text-slate-300 whitespace-nowrap">${rangeStr}</td>
+                          <td class="py-2 px-2.5 font-sans text-gray-300 text-[10px] italic leading-tight max-w-[320px]">
+                            ${descText || "-"}
+                            ${extraStr}
+                          </td>
+                        </tr>
+                      `;
+                    })
+                    .join("")}
+                </tbody>
+              </table>
             </div>
-            ${quiverAmmoHtml}
           `
               : ""
           }
+          ${quiverAmmoHtml}
         </div>
       `;
     }

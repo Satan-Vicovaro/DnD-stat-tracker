@@ -9,7 +9,9 @@
       "dynamic_heal": true
     },
     "max_uses": 1,
-    "current_uses": 1
+    "current_uses": 1,
+    "item_type": "Misc",
+    "subtype": "Misc"
   },
   {
     "name": "Leki",
@@ -21,56 +23,72 @@
       "heal_health": 5
     },
     "max_uses": 1,
-    "current_uses": 1
+    "current_uses": 1,
+    "item_type": "Misc",
+    "subtype": "Misc"
   },
   {
     "name": "Zaopatrzenie",
     "cost_silver": "1",
     "action_cost": "",
     "description": "woda, jedzenie. Liny, pochodnie, (w razie potrzeby dopisać) (zużywasz 1 dziennie + na różne akcje)",
-    "space_taken": "1/10"
+    "space_taken": "1/10",
+    "item_type": "Misc",
+    "subtype": "Misc"
   },
   {
     "name": "Mała mikstura",
     "cost_silver": "~30",
     "action_cost": "5 akcji",
     "description": "różnie",
-    "space_taken": "2/10"
+    "space_taken": "2/10",
+    "item_type": "Misc",
+    "subtype": "Misc"
   },
   {
     "name": "Średnia mikstura",
     "cost_silver": "~100",
     "action_cost": "5 akcji",
     "description": "różnie",
-    "space_taken": "2.5/10"
+    "space_taken": "2.5/10",
+    "item_type": "Misc",
+    "subtype": "Misc"
   },
   {
     "name": "Duża mikstura",
     "cost_silver": "~400",
     "action_cost": "5 akcji",
     "description": "różnie",
-    "space_taken": "3/10"
+    "space_taken": "3/10",
+    "item_type": "Misc",
+    "subtype": "Misc"
   },
   {
     "name": "Ubrania chłopskie",
     "cost_silver": "~5",
     "action_cost": "",
     "description": "wyglądasz jak chłop || możesz nosić jeden zestaw bez kary do miejsca w eq",
-    "space_taken": "5/10"
+    "space_taken": "5/10",
+    "item_type": "Misc",
+    "subtype": "Misc"
   },
   {
     "name": "Ubrania mieszczańskie",
     "cost_silver": "~50",
     "action_cost": "",
     "description": "wyglądasz jak mieszczanin || możesz nosić jeden zestaw bez kary do miejsca w eq",
-    "space_taken": "5/10"
+    "space_taken": "5/10",
+    "item_type": "Misc",
+    "subtype": "Misc"
   },
   {
     "name": "Ubrania szlacheckie",
     "cost_silver": "~500",
     "action_cost": "",
     "description": "wyglądasz jak szlachcic || możesz nosić jeden zestaw bez kary do miejsca w eq",
-    "space_taken": "5/10"
+    "space_taken": "5/10",
+    "item_type": "Misc",
+    "subtype": "Misc"
   },
   {
     "name": "Kołczan",
@@ -84,7 +102,9 @@
         "value": 10.0,
         "mod_type": "ADD"
       }
-    ]
+    ],
+    "item_type": "Misc",
+    "subtype": "Container"
   },
   {
     "name": "Plecak",
@@ -98,7 +118,9 @@
         "value": 10.0,
         "mod_type": "ADD"
       }
-    ]
+    ],
+    "item_type": "Misc",
+    "subtype": "Container"
   },
   {
     "name": "Plecak podróżnika",
@@ -112,7 +134,9 @@
         "value": 20.0,
         "mod_type": "ADD"
       }
-    ]
+    ],
+    "item_type": "Misc",
+    "subtype": "Container"
   },
   {
     "name": "Ubranie z kieszeniami",
@@ -126,7 +150,9 @@
         "value": 5.0,
         "mod_type": "ADD"
       }
-    ]
+    ],
+    "item_type": "Misc",
+    "subtype": "Misc"
   },
   {
     "name": "Pasek z mocowaniem",
@@ -140,7 +166,9 @@
         "value": 5.0,
         "mod_type": "ADD"
       }
-    ]
+    ],
+    "item_type": "Misc",
+    "subtype": "Misc"
   },
   {
     "name": "Narzędzia lekkie zbroje",
@@ -152,7 +180,9 @@
       "repair_armor": 10
     },
     "max_uses": 4,
-    "current_uses": 4
+    "current_uses": 4,
+    "item_type": "Misc",
+    "subtype": "Misc"
   },
   {
     "name": "Narzędzia ciężkie zbroje",
@@ -164,27 +194,35 @@
       "repair_armor": 15
     },
     "max_uses": 6,
-    "current_uses": 6
+    "current_uses": 6,
+    "item_type": "Misc",
+    "subtype": "Misc"
   },
   {
     "name": "Mały kamień magiczny",
     "cost_silver": "~10",
     "action_cost": "",
     "description": "posiada 8 miejsca",
-    "space_taken": "1/10"
+    "space_taken": "1/10",
+    "item_type": "Misc",
+    "subtype": "Misc"
   },
   {
     "name": "Średni kamień magiczny",
     "cost_silver": "~100",
     "action_cost": "",
     "description": "posiada 32 miejsc",
-    "space_taken": "2/10"
+    "space_taken": "2/10",
+    "item_type": "Misc",
+    "subtype": "Misc"
   },
   {
     "name": "Duży kamień magiczny",
     "cost_silver": "~1000",
     "action_cost": "",
     "description": "posiada 128 miejsc",
-    "space_taken": "3/10"
+    "space_taken": "3/10",
+    "item_type": "Misc",
+    "subtype": "Misc"
   }
 ]

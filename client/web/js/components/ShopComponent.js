@@ -423,11 +423,19 @@ export class ShopComponent {
           cost_silver: itemData.cost_silver,
           item_type:
             itemData.item_type || (
-              cat === "Broń biała" || cat === "Broń zasięgowa"
+              cat === "Broń biała" || cat === "Broń zasięgowa" || cat === "Tarcze"
                 ? "Weapon"
                 : cat === "Zbroje"
                   ? "Armor"
                   : "Misc"
+            ),
+          subtype:
+            itemData.subtype || (
+              cat === "Broń biała" ? "Melee" :
+              cat === "Broń zasięgowa" ? "Ranged" :
+              cat === "Tarcze" ? "Shield" :
+              cat === "Zbroje" ? "Armor" :
+              cat === "Amunicja" ? "Ammo" : "Misc"
             ),
           actions: itemData.actions || [],
           consumable_effects: itemData.consumable_effects || {},

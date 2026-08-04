@@ -48,7 +48,9 @@
       }
     ],
     "space_taken": "0",
-    "name": "Ręce"
+    "name": "Ręce",
+    "item_type": "Weapon",
+    "subtype": "Melee"
   },
   {
     "cost_silver": "6",
@@ -88,7 +90,9 @@
       }
     ],
     "space_taken": "10",
-    "name": "Topór"
+    "name": "Topór",
+    "item_type": "Weapon",
+    "subtype": "Melee"
   },
   {
     "cost_silver": "15",
@@ -150,7 +154,9 @@
       }
     ],
     "space_taken": "7.5",
-    "name": "Miecz"
+    "name": "Miecz",
+    "item_type": "Weapon",
+    "subtype": "Melee"
   },
   {
     "cost_silver": "5",
@@ -190,7 +196,9 @@
       }
     ],
     "space_taken": "7.5",
-    "name": "Buzdygan"
+    "name": "Buzdygan",
+    "item_type": "Weapon",
+    "subtype": "Melee"
   },
   {
     "cost_silver": "5",
@@ -230,7 +238,9 @@
       }
     ],
     "space_taken": "10",
-    "name": "Włócznia"
+    "name": "Włócznia",
+    "item_type": "Weapon",
+    "subtype": "Melee"
   },
   {
     "cost_silver": "25",
@@ -270,7 +280,9 @@
       }
     ],
     "space_taken": "10",
-    "name": "Miecz długi"
+    "name": "Miecz długi",
+    "item_type": "Weapon",
+    "subtype": "Melee"
   },
   {
     "cost_silver": "45",
@@ -310,7 +322,9 @@
       }
     ],
     "space_taken": "20",
-    "name": "Topór dwuręczny"
+    "name": "Topór dwuręczny",
+    "item_type": "Weapon",
+    "subtype": "Melee"
   },
   {
     "cost_silver": "60",
@@ -361,7 +375,9 @@
       }
     ],
     "space_taken": "20",
-    "name": "Miecz dwuręczny"
+    "name": "Miecz dwuręczny",
+    "item_type": "Weapon",
+    "subtype": "Melee"
   },
   {
     "cost_silver": "30",
@@ -401,7 +417,9 @@
       }
     ],
     "space_taken": "20",
-    "name": "Młot dwuręczny"
+    "name": "Młot dwuręczny",
+    "item_type": "Weapon",
+    "subtype": "Melee"
   },
   {
     "cost_silver": "20",
@@ -441,7 +459,9 @@
       }
     ],
     "space_taken": "20",
-    "name": "Włócznia długa"
+    "name": "Włócznia długa",
+    "item_type": "Weapon",
+    "subtype": "Melee"
   },
   {
     "cost_silver": "25",
@@ -492,7 +512,9 @@
       }
     ],
     "space_taken": "20",
-    "name": "Morning star dwuręczny"
+    "name": "Morning star dwuręczny",
+    "item_type": "Weapon",
+    "subtype": "Melee"
   },
   {
     "cost_silver": "75",
@@ -543,6 +565,8 @@
       }
     ],
     "space_taken": "20",
-    "name": "Halabarda"
+    "name": "Halabarda",
+    "item_type": "Weapon",
+    "subtype": "Melee"
   }
 ]

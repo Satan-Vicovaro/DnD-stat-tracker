@@ -29,12 +29,26 @@
               class="w-full bg-gray-800 border border-gray-600 text-white rounded px-3 py-2 focus:outline-none focus:border-amber-500">
           </div>
           <div class="col-span-2 md:col-span-1">
-            <label class="block text-gray-300 text-xs font-bold mb-1">Typ Przedmiotu</label>
+            <label class="block text-gray-300 text-xs font-bold mb-1">Typ Główny</label>
             <select id="item-editor-type"
               class="w-full bg-gray-800 border border-gray-600 text-white rounded px-3 py-2 focus:outline-none focus:border-amber-500">
               <option value="Misc">Różne</option>
               <option value="Weapon">Broń</option>
               <option value="Armor">Zbroja</option>
+            </select>
+          </div>
+          <div class="col-span-2 md:col-span-1">
+            <label class="block text-gray-300 text-xs font-bold mb-1">Podtyp / Kategoria</label>
+            <select id="item-editor-subtype"
+              class="w-full bg-gray-800 border border-gray-600 text-white rounded px-3 py-2 focus:outline-none focus:border-amber-500">
+              <option value="">(Brak)</option>
+              <option value="Melee">Broń biała (Melee)</option>
+              <option value="Ranged">Broń zasięgowa (Ranged)</option>
+              <option value="Shield">Tarcza (Shield)</option>
+              <option value="Ammo">Amunicja (Ammo)</option>
+              <option value="Armor">Zbroja (Armor)</option>
+              <option value="Container">Pojemnik (Container)</option>
+              <option value="Misc">Inne (Misc)</option>
             </select>
           </div>
           <div class="col-span-2">

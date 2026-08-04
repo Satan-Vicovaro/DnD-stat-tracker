@@ -37,7 +37,9 @@
         "description": "Wykonaj atak gdy przeciwnik wejdzie w zasięg twojego rzutu || Zmniejsza ruch wroga o 15ft, w tej turze"
       }
     ],
-    "space_taken": "5"
+    "space_taken": "5",
+    "item_type": "Weapon",
+    "subtype": "Ranged"
   },
   {
     "name": "Toporek do rzucania",
@@ -77,7 +79,9 @@
         "description": "Wykonujesz ataki w wroga, do momentu w którym któryś z nich nie trafi lub gdy wykonasz ich 6"
       }
     ],
-    "space_taken": "3.3"
+    "space_taken": "3.3",
+    "item_type": "Weapon",
+    "subtype": "Ranged"
   },
   {
     "name": "Noże do rzucania",
@@ -117,7 +121,9 @@
         "description": "Możesz wykonać rzuty wszystkimi wyjętymi przez ciebie nożami"
       }
     ],
-    "space_taken": "2.5"
+    "space_taken": "2.5",
+    "item_type": "Weapon",
+    "subtype": "Ranged"
   },
   {
     "name": "Kusza ręczna",
@@ -168,7 +174,9 @@
         "description": "Z tego się nie pozbiera (1 bełt)"
       }
     ],
-    "space_taken": "7.5"
+    "space_taken": "7.5",
+    "item_type": "Weapon",
+    "subtype": "Ranged"
   },
   {
     "name": "Kusza ciężka",
@@ -219,13 +227,17 @@
         "description": "Twój dex wlicza się do wyrzuconej kostki na trafienie (np. 17+3dex = kryt)"
       }
     ],
-    "space_taken": "20"
+    "space_taken": "20",
+    "item_type": "Weapon",
+    "subtype": "Ranged"
   },
   {
     "name": "bełt",
     "cost_silver": "1",
     "actions": [],
-    "space_taken": "0.5"
+    "space_taken": "0.5",
+    "item_type": "Misc",
+    "subtype": "Ammo"
   },
   {
     "name": "bełt ciężki",
@@ -238,7 +250,9 @@
         "action_name": "Efekt amunicji"
       }
     ],
-    "space_taken": "0.5"
+    "space_taken": "0.5",
+    "item_type": "Misc",
+    "subtype": "Ammo"
   },
   {
     "name": "płonący bełt",
@@ -252,7 +266,9 @@
         "action_name": "Efekt amunicji"
       }
     ],
-    "space_taken": "0.5"
+    "space_taken": "0.5",
+    "item_type": "Misc",
+    "subtype": "Ammo"
   },
   {
     "name": "Łuk krótki",
@@ -292,7 +308,9 @@
         "description": "Istoty na wybranych pięciu sąsiadujących polach jeżeli nie uda im się save throw, otrzymują obrażenia krytyczne (save: d20+dex>14+dex) (8 strzał)"
       }
     ],
-    "space_taken": "7.5"
+    "space_taken": "7.5",
+    "item_type": "Weapon",
+    "subtype": "Ranged"
   },
   {
     "name": "Łuk długi",
@@ -332,13 +350,17 @@
         "description": "Twój dex wlicza się do wyrzuconej kostki na trafienie (np. 17+3dex = kryt) || Jeżeli twój wynik na trafienie będzie większy niż 40, zadaj 4x obrażenia (1 strzała)"
       }
     ],
-    "space_taken": "20"
+    "space_taken": "20",
+    "item_type": "Weapon",
+    "subtype": "Ranged"
   },
   {
     "name": "strzała",
     "cost_silver": "1",
     "actions": [],
-    "space_taken": "0.5"
+    "space_taken": "0.5",
+    "item_type": "Misc",
+    "subtype": "Ammo"
   },
   {
     "name": "strzała giętka",
@@ -352,7 +374,9 @@
         "action_name": "Efekt amunicji"
       }
     ],
-    "space_taken": "0.5"
+    "space_taken": "0.5",
+    "item_type": "Misc",
+    "subtype": "Ammo"
   },
   {
     "name": "płonąca strzała",
@@ -366,7 +390,9 @@
         "action_name": "Efekt amunicji"
       }
     ],
-    "space_taken": "0.5"
+    "space_taken": "0.5",
+    "item_type": "Misc",
+    "subtype": "Ammo"
   },
   {
     "name": "Samopał",
@@ -406,7 +432,9 @@
         "description": "Jeżeli trafisz, obrażenia są podwajane (1 kula)"
       }
     ],
-    "space_taken": "10"
+    "space_taken": "10",
+    "item_type": "Weapon",
+    "subtype": "Ranged"
   },
   {
     "name": "Muszkiet",
@@ -435,13 +463,17 @@
         "description": "Zwykły strzał, ale celniejszy (1 kula)"
       }
     ],
-    "space_taken": "20"
+    "space_taken": "20",
+    "item_type": "Weapon",
+    "subtype": "Ranged"
   },
   {
     "name": "kula",
     "cost_silver": "5",
     "actions": [],
-    "space_taken": "1"
+    "space_taken": "1",
+    "item_type": "Misc",
+    "subtype": "Ammo"
   },
   {
     "name": "amunicja rozbijająca",
@@ -454,7 +486,9 @@
         "action_name": "Efekt amunicji"
       }
     ],
-    "space_taken": "1"
+    "space_taken": "1",
+    "item_type": "Misc",
+    "subtype": "Ammo"
   },
   {
     "name": "amunicja przeciwpancerna",
@@ -467,6 +501,8 @@
         "action_name": "Efekt amunicji"
       }
     ],
-    "space_taken": "1"
+    "space_taken": "1",
+    "item_type": "Misc",
+    "subtype": "Ammo"
   }
 ]

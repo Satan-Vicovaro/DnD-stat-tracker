@@ -83,6 +83,7 @@ def build_item(item_dict: dict, fallback: Item = None) -> Item:
     fb_name = fallback.name if fallback else "Unknown Item"
     fb_desc = fallback.description if fallback else ""
     fb_space = fallback.space_taken if fallback else 0.0
+    fb_subtype = fallback.subtype if fallback else ""
     fb_effects = fallback.consumable_effects if fallback else {}
     fb_max_uses = fallback.max_uses if fallback else 1
     fb_current_uses = fallback.current_uses if fallback else 1
@@ -92,6 +93,31 @@ def build_item(item_dict: dict, fallback: Item = None) -> Item:
     fb_card_inputs = fallback.card_inputs if fallback else []
     # Preserve the item's stable UUID; generate a new one only for brand-new items.
     fb_item_id = fallback.item_id if fallback else str(uuid.uuid4())
+
+    subtype = item_dict.get("subtype", fb_subtype)
+
+    # Auto-infer subtype for legacy save items missing explicit subtype
+    if not subtype:
+        name_lower = (item_dict.get("name") or fb_name or "").lower()
+        if "tarcza" in name_lower:
+            subtype = "Shield"
+        elif any(kw in name_lower for kw in ("kula", "amunicja", "strzał", "strzal", "bełt", "belt")):
+            subtype = "Ammo"
+        elif any(kw in name_lower for kw in ("kołczan", "kolczan", "plecak")):
+            subtype = "Container"
+        elif item_type == "Armor":
+            subtype = "Armor"
+        elif item_type == "Weapon":
+            actions = item_dict.get("actions", [])
+            is_ranged = False
+            for act in actions:
+                r = str(act.get("range") or act.get("range_str") or "").lower()
+                if r and "mele" not in r and r != "0":
+                    is_ranged = True
+                    break
+            subtype = "Ranged" if is_ranged else "Melee"
+        else:
+            subtype = "Misc"
 
     consumable_effects = item_dict.get("consumable_effects", fb_effects)
     max_uses = item_dict.get("max_uses", fb_max_uses)
@@ -114,6 +140,7 @@ def build_item(item_dict: dict, fallback: Item = None) -> Item:
             "location",
             "modifiers",
             "item_type",
+            "subtype",
             "consumable_effects",
             "max_uses",
             "current_uses",
@@ -137,27 +164,29 @@ def build_item(item_dict: dict, fallback: Item = None) -> Item:
             if k not in exclude_keys and v:
                 properties[k] = v
 
+    actions = [
+        ActionCard(
+            card_value=a.get("card_value", 0),
+            action_name=a.get("action_name", ""),
+            action_cost=a.get("action_cost", 0),
+            range_str=a.get("range_str", a.get("range", "")),
+            hit_roll=a.get("hit_roll", ""),
+            damage_roll=a.get("damage_roll", ""),
+            targets=a.get("targets", ""),
+            turn_execution=a.get("turn_execution", ""),
+            description=a.get("description", ""),
+        )
+        for a in item_dict.get("actions", [])
+    ]
+
     if item_type == "Weapon":
-        actions = [
-            ActionCard(
-                card_value=a.get("card_value", 0),
-                action_name=a.get("action_name", ""),
-                action_cost=a.get("action_cost", 0),
-                range_str=a.get("range_str", ""),
-                hit_roll=a.get("hit_roll", ""),
-                damage_roll=a.get("damage_roll", ""),
-                targets=a.get("targets", ""),
-                turn_execution=a.get("turn_execution", ""),
-                description=a.get("description", ""),
-            )
-            for a in item_dict.get("actions", [])
-        ]
         return Weapon(
             name=item_dict.get("name", fb_name),
             description=item_dict.get("description", fb_desc),
             space_taken=parse_space_taken(item_dict.get("space_taken", fb_space)),
             location=location,
             modifiers=modifiers,
+            subtype=subtype,
             consumable_effects=consumable_effects,
             max_uses=max_uses,
             current_uses=current_uses,
@@ -177,6 +206,7 @@ def build_item(item_dict: dict, fallback: Item = None) -> Item:
             space_taken=parse_space_taken(item_dict.get("space_taken", fb_space)),
             location=location,
             modifiers=modifiers,
+            subtype=subtype,
             consumable_effects=consumable_effects,
             max_uses=max_uses,
             current_uses=current_uses,
@@ -185,6 +215,7 @@ def build_item(item_dict: dict, fallback: Item = None) -> Item:
             quantity=quantity,
             is_equipped=is_equipped,
             card_inputs=card_inputs,
+            actions=actions,
             item_id=item_id,
             effect_value=item_dict.get("effect_value", getattr(fallback, "effect_value", "")),
             uses_durability=item_dict.get(
@@ -200,6 +231,7 @@ def build_item(item_dict: dict, fallback: Item = None) -> Item:
         location=location,
         modifiers=modifiers,
         item_type=item_type,
+        subtype=subtype,
         consumable_effects=consumable_effects,
         max_uses=max_uses,
         current_uses=current_uses,
@@ -208,6 +240,7 @@ def build_item(item_dict: dict, fallback: Item = None) -> Item:
         quantity=quantity,
         is_equipped=is_equipped,
         card_inputs=card_inputs,
+        actions=actions,
         item_id=item_id,
     )
 
@@ -223,6 +256,7 @@ def serialize(hero: Character) -> dict:
     for item in hero.inventory:
         entry: dict = {
             "item_type": item.item_type,
+            "subtype": item.subtype,
             "item_id": item.item_id,
             "name": item.name,
             "description": item.description,
@@ -246,7 +280,7 @@ def serialize(hero: Character) -> dict:
             "quantity": item.quantity,
             "properties": item.properties,
         }
-        if isinstance(item, Weapon):
+        if hasattr(item, "actions") and item.actions:
             entry["actions"] = [
                 {
                     "card_value": a.card_value,
@@ -261,7 +295,7 @@ def serialize(hero: Character) -> dict:
                 }
                 for a in item.actions
             ]
-        elif isinstance(item, Armor):
+        if isinstance(item, Armor):
             entry["effect_value"] = item.effect_value
             entry["uses_durability"] = item.uses_durability
             entry["cost_type"] = item.cost_type

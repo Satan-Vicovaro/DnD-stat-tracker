@@ -1082,6 +1082,27 @@ class GameEngine:
                                 or item.get("zbroja")
                                 or "Nieznany Przedmiot"
                             )
+                        # Set default item_type and subtype per category if not explicitly set
+                        if category == "Broń biała":
+                            item.setdefault("item_type", "Weapon")
+                            item.setdefault("subtype", "Melee")
+                        elif category == "Broń zasięgowa":
+                            item.setdefault("item_type", "Weapon")
+                            item.setdefault("subtype", "Ranged")
+                        elif category == "Tarcze":
+                            item.setdefault("item_type", "Weapon")
+                            item.setdefault("subtype", "Shield")
+                        elif category == "Zbroje":
+                            item.setdefault("item_type", "Armor")
+                            item.setdefault("subtype", "Armor")
+                        elif category == "Różne":
+                            item.setdefault("item_type", "Misc")
+                            name_l = item["name"].lower()
+                            if any(k in name_l for k in ("kołczan", "kolczan", "plecak")):
+                                item.setdefault("subtype", "Container")
+                            else:
+                                item.setdefault("subtype", "Misc")
+
                     shop_data[category] = items
                 except Exception as e:
                     logger.error(f"Error loading {filename}: {e}")
@@ -1098,6 +1119,10 @@ class GameEngine:
                 return actions and any(a.get("action_cost") for a in actions)
             bronie_wlasciwe = [item for item in bron if is_weapon(item)]
             amunicja = [item for item in bron if not is_weapon(item)]
+            for ammo_item in amunicja:
+                ammo_item["item_type"] = "Misc"
+                ammo_item["subtype"] = "Ammo"
+
             shop_data["Broń zasięgowa"] = bronie_wlasciwe
             if amunicja:
                 shop_data["Amunicja"] = amunicja
