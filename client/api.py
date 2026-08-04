@@ -42,6 +42,20 @@ def modify_stat(stat_name: str, delta: int):
     return game_engine.get_character_view_model()
 
 @eel.expose
+def modify_max_armor_space(delta: int):
+    """API endpoint to modify max armor space capacity."""
+    if game_engine.modify_max_armor_space(delta):
+        game_engine.save()
+    return game_engine.get_character_view_model()
+
+@eel.expose
+def set_max_armor_space(value: int):
+    """API endpoint to set max armor space capacity."""
+    if game_engine.set_max_armor_space(value):
+        game_engine.save()
+    return game_engine.get_character_view_model()
+
+@eel.expose
 def modify_armor_quantity(armor_name: str, delta: int):
     """API endpoint to modify armor fragments."""
     if game_engine.modify_armor_quantity(armor_name, delta):

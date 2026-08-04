@@ -270,7 +270,8 @@ class GameEngine:
         from dataclasses import asdict
 
         armor_cfg = get_armor_config()
-        max_armor_space = armor_cfg.get("max_space", 24)
+        default_max_space = float(armor_cfg.get("max_space", 24))
+        max_armor_space = float(self.hero.stat_manager.get_stat_breakdown("max_armor_space", base_value=default_max_space)["total"])
 
         # Single-pass armor fragment computation
         fragments = self._get_active_armor_fragments()
@@ -624,7 +625,8 @@ class GameEngine:
                     item_being_moved = self.hero.inventory[index]
                     if item_being_moved.item_type == "Armor":
                         armor_cfg = get_armor_config()
-                        max_space = float(armor_cfg.get("max_space", 24))
+                        default_max_space = float(armor_cfg.get("max_space", 24))
+                        max_space = float(self.hero.stat_manager.get_stat_breakdown("max_armor_space", base_value=default_max_space)["total"])
                         current_clothes_space = sum(
                             float(getattr(inv_item, "space_taken", 0) or 0) * getattr(inv_item, "quantity", 1)
                             for i, inv_item in enumerate(self.hero.inventory)
@@ -755,13 +757,12 @@ class GameEngine:
         if repair_val:
             # Repair armor fragments in reverse priority (worst first)
             remaining_repair = int(repair_val)
-            for item, frag_effects in reversed(self._get_active_armor_fragments()):
+            for armor_frag, armor_type, frag_effects in reversed(self._get_active_armor_fragments()):
                 if remaining_repair <= 0:
                     break
-                hp_per_frag = frag_effects.get("hp_per_fragment", 0.0)
-                healable = min(item.damage_taken, remaining_repair)
+                healable = min(armor_frag.damage_taken, remaining_repair)
                 if healable > 0:
-                    item.damage_taken -= healable
+                    armor_frag.damage_taken -= healable
                     remaining_repair -= healable
             logger.info(f"Repaired armor by {repair_val - remaining_repair}")
 
@@ -862,6 +863,24 @@ class GameEngine:
         self._snapshot()
         setattr(self.hero.stats, stat_attr, current + delta)
         logger.info(f"Hero stat {stat_name} modified by {delta}")
+        return True
+
+    def modify_max_armor_space(self, delta: int) -> bool:
+        from models import get_armor_config
+        default_max = get_armor_config().get("max_space", 24)
+        current = getattr(self.hero, "max_armor_space", default_max)
+        if current + delta < 1:
+            return False
+        self._snapshot()
+        self.hero.max_armor_space = current + delta
+        logger.info(f"Hero max_armor_space modified by {delta}. New total: {self.hero.max_armor_space}")
+        return True
+
+    def set_max_armor_space(self, value: int) -> bool:
+        value = max(1, value)
+        self._snapshot()
+        self.hero.max_armor_space = value
+        logger.info(f"Hero max_armor_space set to {value}")
         return True
 
     # ------------------------------------------------------------------

@@ -425,7 +425,8 @@ class Character:
         self.mana_provider = ManaBoostProvider()
         self.stat_manager.add_provider(self.mana_provider)
 
-        # Combat State
+        # Combat & Armor State
+        self.max_armor_space: int = 24
         self.damage_taken_physical: int = 0
         self.damage_taken_magical: int = 0
         self.current_action_points: float = 0.0

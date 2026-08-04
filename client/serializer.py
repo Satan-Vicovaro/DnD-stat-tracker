@@ -321,6 +321,7 @@ def serialize(hero: Character) -> dict:
         "mod_wis": hero.stats.mod_wis,
         "mod_cha": hero.stats.mod_cha,
         # Combat state
+        "max_armor_space": getattr(hero, "max_armor_space", 24),
         "damage_taken_physical": hero.damage_taken_physical,
         "damage_taken_magical": hero.damage_taken_magical,
         "current_action_points": hero.current_action_points,
@@ -380,6 +381,7 @@ def deserialize(data: dict) -> Character:
     hero.stats.mod_cha = data.get("mod_cha", 0)
 
     # Combat state
+    hero.max_armor_space = data.get("max_armor_space", 24)
     hero.damage_taken_physical = data.get("damage_taken_physical", 0)
     hero.damage_taken_magical = data.get("damage_taken_magical", 0)
     hero.current_action_points = data.get("current_action_points", 0.0)

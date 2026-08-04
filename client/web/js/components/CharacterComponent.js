@@ -124,6 +124,11 @@ export class CharacterComponent {
     document.getElementById("stat-wis").innerText = char.stats.wis.total;
     document.getElementById("stat-cha").innerText = char.stats.cha.total;
 
+    const maxArmorEl = document.getElementById("stat-max-armor-space");
+    if (maxArmorEl && char.armor) {
+      maxArmorEl.innerText = char.armor.max_space;
+    }
+
     renderBreakdown("breakdown-str", char.stats.str.breakdown);
     renderBreakdown("breakdown-dex", char.stats.dex.breakdown);
     renderBreakdown("breakdown-wis", char.stats.wis.breakdown);
