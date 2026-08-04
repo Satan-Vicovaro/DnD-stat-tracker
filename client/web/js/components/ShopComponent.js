@@ -2,7 +2,8 @@ export class ShopComponent {
   constructor(containerId) {
     this.containerId = containerId;
     this.shopData = {};
-    this.activeTab = "";
+    this.activeTab = "Wszystkie";
+    this.searchQuery = "";
   }
 
   async init() {
@@ -13,36 +14,156 @@ export class ShopComponent {
     // Fetch shop data
     this.shopData = await eel.get_shop_items()();
 
-    // Set active tab to the first category
-    const categories = Object.keys(this.shopData);
-    if (categories.length > 0) {
-      this.activeTab = categories[0];
-    }
+    // Bind search input handlers
+    this.bindSearchInput();
+
+    // Default to 'Wszystkie' or first category
+    this.activeTab = "Wszystkie";
 
     this.render();
   }
 
+  bindSearchInput() {
+    const searchInput = document.getElementById("shop-search-input");
+    const clearBtn = document.getElementById("shop-search-clear");
+    if (!searchInput) return;
+
+    searchInput.addEventListener("input", (e) => {
+      this.searchQuery = e.target.value;
+      clearBtn.classList.toggle("hidden", !this.searchQuery);
+      this.render();
+    });
+
+    clearBtn.addEventListener("click", () => {
+      this.searchQuery = "";
+      searchInput.value = "";
+      clearBtn.classList.add("hidden");
+      this.render();
+    });
+  }
+
+  getItemsForCategory(cat) {
+    if (cat === "Wszystkie") {
+      let allItems = [];
+      for (const [categoryName, items] of Object.entries(this.shopData)) {
+        if (Array.isArray(items)) {
+          items.forEach((item) => {
+            allItems.push({ ...item, _category: categoryName });
+          });
+        }
+      }
+      return allItems;
+    }
+    const categoryItems = this.shopData[cat] || [];
+    return categoryItems.map((item) => ({ ...item, _category: cat }));
+  }
+
+  normalizeText(str) {
+    if (str === null || str === undefined) return "";
+    return String(str)
+      .toLowerCase()
+      .replace(/ł/g, "l")
+      .replace(/Ł/g, "l")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "");
+  }
+
+  matchesSearch(item, query) {
+    if (!query) return true;
+    const cleanQuery = this.normalizeText(query);
+
+    const checkText = (val) => {
+      if (val === null || val === undefined) return false;
+      return this.normalizeText(val).includes(cleanQuery);
+    };
+
+    if (checkText(item.name)) return true;
+    if (checkText(item.weapon_name)) return true;
+    if (checkText(item.item_name)) return true;
+    if (checkText(item.description)) return true;
+    if (checkText(item.zbroja)) return true;
+    if (checkText(item.tarcza)) return true;
+    if (checkText(item._category)) return true;
+
+    if (item.actions && Array.isArray(item.actions)) {
+      for (const act of item.actions) {
+        if (checkText(act.action_name)) return true;
+        if (checkText(act.description)) return true;
+      }
+    }
+
+    for (const [key, value] of Object.entries(item)) {
+      if (key.startsWith("_")) continue;
+      if (checkText(key)) return true;
+      if (typeof value === "string" || typeof value === "number") {
+        if (checkText(value)) return true;
+      } else if (Array.isArray(value)) {
+        for (const elem of value) {
+          if (typeof elem === "string" || typeof elem === "number") {
+            if (checkText(elem)) return true;
+          } else if (typeof elem === "object" && elem !== null) {
+            for (const subVal of Object.values(elem)) {
+              if (checkText(subVal)) return true;
+            }
+          }
+        }
+      } else if (typeof value === "object" && value !== null) {
+        for (const subVal of Object.values(value)) {
+          if (checkText(subVal)) return true;
+        }
+      }
+    }
+
+    return false;
+  }
+
+  escapeHtml(str) {
+    if (!str) return "";
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
   render() {
-    if (!this.activeTab) return;
     this.renderTabs();
     this.renderItems();
   }
 
   renderTabs() {
     const tabsContainer = document.getElementById("shop-tabs");
-    const categories = Object.keys(this.shopData);
+    if (!tabsContainer) return;
+
+    const rawCategories = Object.keys(this.shopData);
+    const categories = ["Wszystkie", ...rawCategories];
 
     tabsContainer.innerHTML = categories
       .map((cat) => {
         const isActive = cat === this.activeTab;
+        const items = this.getItemsForCategory(cat);
+        const matchCount = this.searchQuery
+          ? items.filter((item) => this.matchesSearch(item, this.searchQuery)).length
+          : items.length;
+
         const baseClasses =
-          "px-4 py-2 rounded-md font-semibold transition-colors duration-200 cursor-pointer whitespace-nowrap border";
+          "px-4 py-2 rounded-md font-semibold transition-colors duration-200 cursor-pointer whitespace-nowrap border flex items-center gap-2";
         const activeClasses = isActive
           ? "bg-indigo-600 border-indigo-500 text-white"
           : "bg-gray-700 border-gray-600 text-gray-300 hover:bg-gray-600 hover:text-white";
 
+        let badgeHtml = "";
+        if (this.searchQuery) {
+          const badgeColor = isActive
+            ? "bg-indigo-900 text-indigo-200 border-indigo-400"
+            : matchCount > 0
+            ? "bg-slate-900 text-amber-400 border-slate-600"
+            : "bg-slate-900 text-slate-500 border-slate-700 opacity-60";
+          badgeHtml = `<span class="px-2 py-0.5 text-xs font-bold rounded-full border ${badgeColor}">${matchCount}</span>`;
+        }
+
         return `<button class="${baseClasses} ${activeClasses}" data-tab="${cat}">
-                ${cat}
+                <span>${cat}</span>${badgeHtml}
               </button>`;
       })
       .join("");
@@ -58,9 +179,43 @@ export class ShopComponent {
 
   renderItems() {
     const grid = document.getElementById("shop-items-grid");
-    const items = this.shopData[this.activeTab] || [];
+    if (!grid) return;
 
-    grid.innerHTML = items
+    const items = this.getItemsForCategory(this.activeTab);
+    const filteredItems = items.filter((item) =>
+      this.matchesSearch(item, this.searchQuery)
+    );
+
+    if (filteredItems.length === 0) {
+      grid.innerHTML = `
+        <div class="text-center py-12 bg-slate-950/60 rounded-xl border border-slate-800 p-6 flex flex-col items-center">
+          <svg class="w-12 h-12 text-slate-500 mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
+          </svg>
+          <p class="text-slate-300 font-bold text-lg mb-1">Brak przedmiotów spełniających kryteria</p>
+          <p class="text-slate-400 text-sm mb-4">Nie znaleziono wyników dla "${this.escapeHtml(this.searchQuery)}" w kategorii "${this.escapeHtml(this.activeTab)}".</p>
+          <button id="clear-search-empty-btn" class="px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white font-bold rounded-lg text-sm transition-colors shadow-md flex items-center gap-2 cursor-pointer">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+            Wyczyść wyszukiwanie
+          </button>
+        </div>
+      `;
+
+      const clearBtn = document.getElementById("clear-search-empty-btn");
+      if (clearBtn) {
+        clearBtn.addEventListener("click", () => {
+          this.searchQuery = "";
+          const searchInput = document.getElementById("shop-search-input");
+          if (searchInput) searchInput.value = "";
+          const clearIconBtn = document.getElementById("shop-search-clear");
+          if (clearIconBtn) clearIconBtn.classList.add("hidden");
+          this.render();
+        });
+      }
+      return;
+    }
+
+    grid.innerHTML = filteredItems
       .map((item, index) => {
         // 'name' is guaranteed by backend normalisation in get_shop_data()
         const name = item.name || "Nieznany Przedmiot";
@@ -131,22 +286,27 @@ export class ShopComponent {
           "cost_silver",
           "quantity_or_cost",
           "actions",
+          "_category",
         ];
 
         for (const [key, value] of Object.entries(item)) {
           if (!excludeKeys.includes(key) && value) {
             if (Array.isArray(value)) {
               if (value.length > 0) {
-                const formattedArray = value.map(v => {
-                  if (typeof v === 'object' && v !== null) {
-                    if (v.stat_name !== undefined && v.value !== undefined) {
-                      return `${v.stat_name}: ${v.value > 0 ? '+' + v.value : v.value}`;
+                const formattedArray = value
+                  .map((v) => {
+                    if (typeof v === "object" && v !== null) {
+                      if (v.stat_name !== undefined && v.value !== undefined) {
+                        return `${v.stat_name}: ${v.value > 0 ? "+" + v.value : v.value}`;
+                      }
+                      return Object.entries(v)
+                        .map(([k, val]) => `${k}: ${val}`)
+                        .join(", ");
                     }
-                    return Object.entries(v).map(([k, val]) => `${k}: ${val}`).join(', ');
-                  }
-                  return v;
-                }).join(' || ');
-                
+                    return v;
+                  })
+                  .join(" || ");
+
                 const formattedKey = key
                   .replace(/_/g, " ")
                   .replace(/\b\w/g, (l) => l.toUpperCase());
@@ -156,7 +316,7 @@ export class ShopComponent {
               // Nested object like effects
               for (const [subKey, subValue] of Object.entries(value)) {
                 let finalVal = subValue;
-                if (typeof subValue === 'object' && subValue !== null) {
+                if (typeof subValue === "object" && subValue !== null) {
                   finalVal = JSON.stringify(subValue);
                 }
                 const formattedSubKey = subKey
@@ -231,7 +391,7 @@ export class ShopComponent {
               
               <!-- Right Button -->
               <div class="w-full md:w-auto flex-shrink-0 flex items-stretch md:self-end mt-4 md:mt-0">
-                <button data-buy-index="${index}" class="w-full md:w-32 bg-emerald-700 hover:bg-emerald-600 text-white font-extrabold text-lg py-3 px-6 rounded-lg shadow-md transition-colors border border-emerald-500/50 whitespace-nowrap flex items-center justify-center">
+                <button data-buy-index="${index}" class="w-full md:w-32 bg-emerald-700 hover:bg-emerald-600 text-white font-extrabold text-lg py-3 px-6 rounded-lg shadow-md transition-colors border border-emerald-500/50 whitespace-nowrap flex items-center justify-center cursor-pointer">
                   Kup
                 </button>
               </div>
@@ -249,7 +409,10 @@ export class ShopComponent {
         const itemIndex = parseInt(
           e.currentTarget.getAttribute("data-buy-index"),
         );
-        const itemData = items[itemIndex];
+        const itemData = filteredItems[itemIndex];
+        if (!itemData) return;
+
+        const cat = itemData._category || this.activeTab;
 
         // Prepare data for backend format
         const purchaseData = {
@@ -260,17 +423,13 @@ export class ShopComponent {
           cost_silver: itemData.cost_silver,
           item_type:
             itemData.item_type || (
-              this.activeTab === "Broń biała" ||
-              this.activeTab === "Broń zasięgowa"
+              cat === "Broń biała" || cat === "Broń zasięgowa"
                 ? "Weapon"
-                : this.activeTab === "Zbroje"
+                : cat === "Zbroje"
                   ? "Armor"
                   : "Misc"
             ),
           actions: itemData.actions || [],
-          // Consumable fields — must be forwarded so the Fight tab renders them
-          // immediately without waiting for the _patch_item_consumables migration
-          // that only runs on app restart.
           consumable_effects: itemData.consumable_effects || {},
           max_uses: itemData.max_uses ?? 1,
           current_uses: itemData.current_uses ?? 1,
