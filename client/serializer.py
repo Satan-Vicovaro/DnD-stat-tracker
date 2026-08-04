@@ -127,6 +127,7 @@ def build_item(item_dict: dict, fallback: Item = None) -> Item:
     is_equipped = item_dict.get("is_equipped", fb_is_equipped)
     card_inputs = item_dict.get("card_inputs", fb_card_inputs)
     item_id = item_dict.get("item_id", fb_item_id)
+    damage_taken = int(item_dict.get("damage_taken", getattr(fallback, "damage_taken", 0) if fallback else 0))
 
     # Collect arbitrary properties from the shop JSON
     properties = dict(fb_properties)
@@ -160,9 +161,17 @@ def build_item(item_dict: dict, fallback: Item = None) -> Item:
             "cost_silver",
             "quantity_or_cost",
         }
-        for k, v in item_dict.items():
-            if k not in exclude_keys and v:
-                properties[k] = v
+    if item_type == "Armor":
+        subtype = "Armor"
+        if not properties.get("armor_type"):
+            raw_sub = item_dict.get("subtype") or (fallback.subtype if fallback else "")
+            if raw_sub in ["Stalowa", "Płytowa", "Półpłytowa", "Skórzana"]:
+                properties["armor_type"] = raw_sub
+            else:
+                from models import get_item_armor_type
+                properties["armor_type"] = get_item_armor_type(type("TmpItem", (), {"name": item_dict.get("name", ""), "properties": properties, "subtype": raw_sub})())
+        if "max_hp" not in properties:
+            properties["max_hp"] = 5
 
     actions = [
         ActionCard(
@@ -217,11 +226,7 @@ def build_item(item_dict: dict, fallback: Item = None) -> Item:
             card_inputs=card_inputs,
             actions=actions,
             item_id=item_id,
-            effect_value=item_dict.get("effect_value", getattr(fallback, "effect_value", "")),
-            uses_durability=item_dict.get(
-                "uses_durability", getattr(fallback, "uses_durability", "")
-            ),
-            cost_type=item_dict.get("cost_type", getattr(fallback, "cost_type", "")),
+            damage_taken=damage_taken,
         )
 
     return Item(
@@ -242,6 +247,7 @@ def build_item(item_dict: dict, fallback: Item = None) -> Item:
         card_inputs=card_inputs,
         actions=actions,
         item_id=item_id,
+        damage_taken=damage_taken,
     )
 
 
@@ -279,6 +285,7 @@ def serialize(hero: Character) -> dict:
             "action_cost": item.action_cost,
             "quantity": item.quantity,
             "properties": item.properties,
+            "damage_taken": item.damage_taken,
         }
         if hasattr(item, "actions") and item.actions:
             entry["actions"] = [
@@ -295,10 +302,6 @@ def serialize(hero: Character) -> dict:
                 }
                 for a in item.actions
             ]
-        if isinstance(item, Armor):
-            entry["effect_value"] = item.effect_value
-            entry["uses_durability"] = item.uses_durability
-            entry["cost_type"] = item.cost_type
         inventory.append(entry)
 
     return {
@@ -330,10 +333,6 @@ def serialize(hero: Character) -> dict:
         "current_mana": hero.current_mana,
         "mana_spent_this_turn": hero.mana_spent_this_turn,
         "mana_buffs": hero.mana_buffs,
-        # Armor fragment quantities (armor types defined in armor_config.json)
-        "armor_quantities": {
-            name: atype.quantity for name, atype in hero.armor_state.types.items()
-        },
         # Status effects
         "status_effects": [
             {
@@ -408,11 +407,6 @@ def deserialize(data: dict) -> Character:
         },
     )
 
-    # Armor quantities — types come from armor_config, only quantities saved
-    for name, qty in data.get("armor_quantities", {}).items():
-        if name in hero.armor_state.types:
-            hero.armor_state.types[name].quantity = qty
-
     # Status effects
     for se_dict in data.get("status_effects", []):
         mods = [
@@ -437,5 +431,57 @@ def deserialize(data: dict) -> Character:
     # Inventory
     for item_dict in data.get("inventory", []):
         hero.inventory.append(build_item(item_dict))
+
+    # Backward compatibility migration for legacy saves using armor_quantities:
+    # If an old save file contains armor_quantities, migrate those quantities into
+    # real inventory Armor items in CLOTHES so no character stats/items are lost.
+    armor_quantities = data.get("armor_quantities", {})
+    if armor_quantities and isinstance(armor_quantities, dict):
+        from models import get_armor_config, get_item_armor_type
+        armor_cfg = get_armor_config()
+        types_cfg = armor_cfg.get("types", {})
+
+        # Count existing armor fragments in inventory by armor_type
+        existing_counts = {}
+        for item in hero.inventory:
+            if item.item_type == "Armor":
+                atype = get_item_armor_type(item)
+                existing_counts[atype] = existing_counts.get(atype, 0) + item.quantity
+
+        for atype, req_qty in armor_quantities.items():
+            if not isinstance(req_qty, int) or req_qty <= 0:
+                continue
+            current_qty = existing_counts.get(atype, 0)
+            needed = req_qty - current_qty
+            if needed > 0:
+                type_info = types_cfg.get(atype, {})
+                space_per_frag = type_info.get("space_per_fragment", 4)
+                for _ in range(needed):
+                    armor_item = Armor(
+                        name=f"Zbroja {atype.lower()}",
+                        description=f"Fragment zbroi ({atype}).",
+                        space_taken=float(space_per_frag),
+                        location=ItemLocation.CLOTHES,
+                        subtype="Armor",
+                        properties={"armor_type": atype, "max_hp": 5},
+                        quantity=1,
+                        damage_taken=0,
+                    )
+                    hero.inventory.append(armor_item)
+
+    # Unstack any Armor items with quantity > 1 into individual separate items
+    import copy
+    unstacked_inventory = []
+    for item in hero.inventory:
+        if item.item_type == "Armor" and item.quantity > 1:
+            qty = item.quantity
+            for _ in range(qty):
+                new_item = copy.deepcopy(item)
+                new_item.quantity = 1
+                new_item.item_id = str(uuid.uuid4())
+                unstacked_inventory.append(new_item)
+        else:
+            unstacked_inventory.append(item)
+    hero.inventory = unstacked_inventory
 
     return hero

@@ -1,42 +1,50 @@
 [
   {
-    "name": "zbroja skórzana",
-    "space_taken": "5",
-    "effect_value": "5",
-    "cost_type": "",
-    "uses_durability": "4",
-    "cost_silver": "",
+    "name": "Zbroja skórzana",
     "item_type": "Armor",
-    "subtype": "Armor"
-  },
-  {
-    "name": "zbroja półpłytowa",
-    "space_taken": "5",
-    "effect_value": "5",
-    "cost_type": "Życie",
-    "uses_durability": "6",
+    "subtype": "Armor",
+    "space_taken": "8",
+    "description": "Lekki fragment zbroi skórzanej. Nie daje mitygacji.",
     "cost_silver": "2",
-    "item_type": "Armor",
-    "subtype": "Armor"
+    "properties": {
+      "armor_type": "Skórzana",
+      "max_hp": 5
+    }
   },
   {
-    "name": "zbroja płytowa",
-    "space_taken": "5",
-    "effect_value": "5",
-    "cost_type": "Maksymalna ilość zakupień",
-    "uses_durability": "8",
-    "cost_silver": "4",
+    "name": "Zbroja półpłytowa",
     "item_type": "Armor",
-    "subtype": "Armor"
+    "subtype": "Armor",
+    "space_taken": "6",
+    "description": "Fragment zbroi półpłytowej Lekka kara do obrony i ruchu.",
+    "cost_silver": "8",
+    "properties": {
+      "armor_type": "Półpłytowa",
+      "max_hp": 5
+    }
   },
   {
-    "name": "zbroja płytowa (stalowa)",
-    "space_taken": "5",
-    "effect_value": "5",
-    "cost_type": "Ilość redukowanych obrażeń",
-    "uses_durability": "8",
-    "cost_silver": "6",
+    "name": "Zbroja płytowa",
     "item_type": "Armor",
-    "subtype": "Armor"
+    "subtype": "Armor",
+    "space_taken": "4",
+    "description": "Fragment zbroi płytowej. Średnio ciężka.",
+    "cost_silver": "15",
+    "properties": {
+      "armor_type": "Płytowa",
+      "max_hp": 5
+    }
+  },
+  {
+    "name": "Zbroja stalowa",
+    "item_type": "Armor",
+    "subtype": "Armor",
+    "space_taken": "4",
+    "description": "Fragment stalowej zbroji. Duże kary do statystyk, ale dobry def.",
+    "cost_silver": "25",
+    "properties": {
+      "armor_type": "Stalowa",
+      "max_hp": 5
+    }
   }
 ]

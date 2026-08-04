@@ -80,58 +80,8 @@ class StatManager:
         return {"total": int(math.floor(total + 0.5)), "breakdown": breakdown}
 
 
-@dataclass
-class ArmorType:
-    name: str
-    space_per_fragment: int
-    effects: Dict[str, float] = field(default_factory=dict)
-    quantity: int = 0
-
-    @property
-    def used_space(self) -> int:
-        return self.quantity * self.space_per_fragment
-
-
-@dataclass
-class ArmorState(ModifierProvider):
-    max_space: int = 24
-    types: Dict[str, ArmorType] = field(default_factory=dict)
-
-    @property
-    def total_used_space(self) -> int:
-        return sum(t.used_space for t in self.types.values())
-
-    @property
-    def remaining_space(self) -> int:
-        return self.max_space - self.total_used_space
-
-    def get_modifiers(self, character=None, stat_name: Optional[str] = None) -> List[Modifier]:
-        mods = []
-
-        for name, armor in self.types.items():
-            if armor.quantity > 0:
-                source_name = f"Zbroja: {name}"
-
-                def_pen = armor.effects.get("defense_penalty", 0.0) * armor.quantity
-                if def_pen != 0:
-                    mods.append(Modifier(source_name, "defense", -def_pen))
-
-                ap_pen = armor.effects.get("ap_penalty", 0.0) * armor.quantity
-                if ap_pen != 0:
-                    mods.append(Modifier(source_name, "ap", -ap_pen))
-
-                stam_pen = armor.effects.get("stamina_penalty", 0.0) * armor.quantity
-                if stam_pen != 0:
-                    mods.append(Modifier(source_name, "stamina", -stam_pen))
-
-                move_pen = armor.effects.get("movement_penalty", 0.0) * armor.quantity
-                if move_pen != 0:
-                    mods.append(Modifier(source_name, "movement", -move_pen))
-        return mods
-
-
-
 _GAME_RULES_CACHE = None
+_ARMOR_CONFIG_CACHE = None
 
 def get_resource_path(relative_path: str) -> str:
     """Return the path for external static resources (config), which lives next to the executable."""
@@ -153,23 +103,79 @@ def get_game_rules(file_path: str = "config/game_rules.json") -> dict:
             _GAME_RULES_CACHE = {}
     return _GAME_RULES_CACHE
 
-def load_armor_config(file_path: str = "config/armor_config.json") -> ArmorState:
-    state = ArmorState()
-    full_path = get_resource_path(file_path)
-    if not os.path.exists(full_path):
-        return state
+def get_armor_config(file_path: str = "config/armor_config.json") -> dict:
+    """Return the armor config dict (max_space + types). Cached after first load."""
+    global _ARMOR_CONFIG_CACHE
+    if _ARMOR_CONFIG_CACHE is None:
+        full_path = get_resource_path(file_path)
+        if os.path.exists(full_path):
+            with open(full_path, "r", encoding="utf-8") as f:
+                _ARMOR_CONFIG_CACHE = json.load(f)
+        else:
+            _ARMOR_CONFIG_CACHE = {"max_space": 24, "types": {}}
+    return _ARMOR_CONFIG_CACHE
 
-    with open(full_path, "r", encoding="utf-8") as f:
-        data = json.load(f)
 
-    state.max_space = data.get("max_space", 24)
-    for name, info in data.get("types", {}).items():
-        state.types[name] = ArmorType(
-            name=name,
-            space_per_fragment=info.get("space_per_fragment", 0),
-            effects=info.get("effects", {}),
-        )
-    return state
+def get_item_armor_type(item) -> str:
+    """Extract armor category ('Stalowa', 'Płytowa', 'Półpłytowa', 'Skórzana') from item."""
+    if hasattr(item, "properties") and isinstance(item.properties, dict):
+        if item.properties.get("armor_type"):
+            return item.properties["armor_type"]
+    if getattr(item, "subtype", "") in ["Stalowa", "Płytowa", "Półpłytowa", "Skórzana"]:
+        return item.subtype
+    name_l = (getattr(item, "name", "") or "").lower()
+    if "stalow" in name_l:
+        return "Stalowa"
+    if "półpłyt" in name_l or "polplyt" in name_l:
+        return "Półpłytowa"
+    if "płyt" in name_l or "plyt" in name_l:
+        return "Płytowa"
+    if "skór" in name_l or "skor" in name_l:
+        return "Skórzana"
+    return "Skórzana"
+
+
+class ArmorModifierProvider(ModifierProvider):
+    """Reads active armor fragments from the character inventory (CLOTHES slot)
+    and emits stat penalty modifiers."""
+
+    def get_modifiers(self, character=None, stat_name: Optional[str] = None) -> List[Modifier]:
+        if character is None:
+            return []
+        mods = []
+        armor_cfg = get_armor_config()
+        types_cfg = armor_cfg.get("types", {})
+
+        for item in character.inventory:
+            if item.item_type != "Armor":
+                continue
+            loc = item.location
+            loc_val = loc.value if hasattr(loc, "value") else loc
+            if loc_val != "CLOTHES":
+                continue
+
+            armor_type = get_item_armor_type(item)
+            type_cfg = types_cfg.get(armor_type, {})
+            effects = type_cfg.get("effects", {})
+            source_name = f"Zbroja: {item.name}"
+
+            def_pen = effects.get("defense_penalty", 0.0)
+            if def_pen != 0:
+                mods.append(Modifier(source_name, "defense", -def_pen))
+
+            ap_pen = effects.get("ap_penalty", 0.0)
+            if ap_pen != 0:
+                mods.append(Modifier(source_name, "ap", -ap_pen))
+
+            stam_pen = effects.get("stamina_penalty", 0.0)
+            if stam_pen != 0:
+                mods.append(Modifier(source_name, "stamina", -stam_pen))
+
+            move_pen = effects.get("movement_penalty", 0.0)
+            if move_pen != 0:
+                mods.append(Modifier(source_name, "movement", -move_pen))
+
+        return mods
 
 
 @dataclass
@@ -232,6 +238,8 @@ class Item:
     # Stable identifier that survives deep-copies and save/load cycles.
     # Must NOT be compared with Python's id() which is address-based.
     item_id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    # Per-item damage absorbed (used by Armor items in CLOTHES slot)
+    damage_taken: int = 0
 
 
 @dataclass
@@ -246,9 +254,6 @@ class Armor(Item):
     # item_type is fixed and excluded from __init__ so it can never be
     # accidentally overridden by a caller passing item_type= to the constructor.
     item_type: str = field(default="Armor", init=False)
-    effect_value: str = ""
-    uses_durability: str = ""
-    cost_type: str = ""
 
 
 @dataclass
@@ -388,12 +393,13 @@ class Character:
         self.name = name
         self.level = level
         self.stats = CharacterStats()
-        self.armor_state = load_armor_config()
 
         self.stat_manager = StatManager(self)
         self.base_provider = CharacterBaseProvider()
         self.stat_manager.add_provider(self.base_provider)
-        self.stat_manager.add_provider(self.armor_state)
+
+        self.armor_provider = ArmorModifierProvider()
+        self.stat_manager.add_provider(self.armor_provider)
 
         self.item_provider = ItemModifierProvider()
         self.stat_manager.add_provider(self.item_provider)
@@ -556,6 +562,7 @@ class Character:
             exempt_ids.add(best_backpack_item.item_id)
 
         # Pass 2: Calculate used space, skipping the items that provide the bonuses
+        # Items in CLOTHES slot (armor) do NOT count toward normal inventory weight.
         used_quick = 0.0
         used_backpack = 0.0
         used_back = 0.0
@@ -567,8 +574,14 @@ class Character:
                 # One instance of this item acts as the container and its weight is exempt.
                 # The rest of the stack still contributes to the used space.
                 quantity_to_weigh -= 1
-            
+
             if quantity_to_weigh <= 0:
+                continue
+
+            # Armor in CLOTHES uses armor space, not normal inventory space
+            loc = item.location
+            loc_val = loc.value if hasattr(loc, "value") else loc
+            if loc_val == "CLOTHES":
                 continue
 
             item_total_space = item.space_taken * quantity_to_weigh

@@ -7,18 +7,20 @@
       <h3 class="text-base font-black text-sky-400 tracking-wider flex items-center gap-2">
         <i data-lucide="shield" class="w-4 h-4 text-sky-400"></i> ZBROJA
       </h3>
-      <span class="text-xs font-bold text-slate-300 bg-slate-950 px-2.5 py-0.5 rounded border border-slate-800 font-mono armor-total-fragments">0 frag</span>
+      <span class="text-xs font-bold text-slate-300 bg-slate-950 px-2.5 py-0.5 rounded border border-slate-800 font-mono">
+        <span class="armor-used-space">0</span>/<span class="armor-max-space">24</span>
+      </span>
     </div>
-    
-    <!-- Broken Fragments Warning Banner (Stack below title so it never overflows or clips) -->
+
+    <!-- Broken Fragments Warning Banner -->
     <div class="armor-broken-fragments hidden bg-rose-950/90 text-rose-300 border border-rose-500/50 px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5">
       <i data-lucide="alert-triangle" class="w-3.5 h-3.5 text-rose-400 shrink-0"></i>
       <span class="armor-broken-text">0 zniszczonych! (Redukują mniej obrażeń)</span>
     </div>
   </div>
 
-  <!-- Armor Types Table -->
-  <div class="space-y-2.5 mb-4 armor-list-container">
+  <!-- Armor Fragment List (one entry per inventory item in CLOTHES) -->
+  <div class="space-y-2 mb-4 armor-list-container">
     <!-- Populated by JS -->
   </div>
 
@@ -28,7 +30,7 @@
       <span>Zużywane: <span class="text-sky-300 armor-used-space">0</span></span>
       <span>Maks.: <span class="text-slate-200 armor-max-space">24</span></span>
     </div>
-    
+
     <div class="w-full bg-slate-950 rounded-full h-3 shadow-inner overflow-hidden flex border border-slate-800">
       <div class="h-3 transition-all duration-300 bg-emerald-500 armor-capacity-bar-intact" style="width: 0%"></div>
       <div class="h-3 transition-all duration-300 bg-rose-500 armor-capacity-bar-damaged" style="width: 0%"></div>

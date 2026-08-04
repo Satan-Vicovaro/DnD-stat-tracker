@@ -90,7 +90,11 @@ export class InventoryComponent {
     }
 
     item.location = newLocation;
-    this.characterData = await eel.edit_inventory_item(index, item)();
+    const response = await eel.edit_inventory_item(index, item)();
+    if (response && response._action_result && !response._action_result.success) {
+      alert(response._action_result.message);
+    }
+    this.characterData = response;
     document.dispatchEvent(
       new CustomEvent("characterUpdated", { detail: this.characterData }),
     );
@@ -179,7 +183,8 @@ export class InventoryComponent {
     const inventory = this.characterData.inventory || [];
 
     inventory.forEach((item, index) => {
-      if (item.is_clothes) {
+      // Show CLOTHES section if there's a clothes item or any Armor item
+      if (item.is_clothes || item.item_type === "Armor") {
         hasClothesInInventory = true;
       }
       const itemHtml = this.renderItemCard(item, index);
@@ -240,6 +245,25 @@ export class InventoryComponent {
       ?.classList.toggle("hidden", wgCount > 0);
 
     const clothesSection = document.getElementById("section-clothes");
+    // Armor space bar in CLOTHES section header
+    const armorData = this.characterData.armor;
+    const clothesHeader = document.getElementById("clothes-armor-space-bar");
+    if (clothesHeader && armorData) {
+      const maxSpace = armorData.max_space || 24;
+      const usedSpace = armorData.total_used_space || 0;
+      const pct = Math.min(100, (usedSpace / maxSpace) * 100);
+      const remaining = armorData.remaining_space ?? maxSpace;
+      clothesHeader.innerHTML = `
+        <div class="flex justify-between text-[10px] font-mono text-slate-400 mb-1">
+          <span>Zbroja: <span class="text-sky-300">${usedSpace}</span>/<span class="text-slate-300">${maxSpace}</span></span>
+          <span class="text-sky-300">Wolne: ${remaining}</span>
+        </div>
+        <div class="w-full bg-slate-950 rounded-full h-1.5 overflow-hidden border border-slate-800">
+          <div class="h-1.5 rounded-full transition-all duration-300 ${pct >= 100 ? 'bg-rose-500' : pct > 70 ? 'bg-amber-500' : 'bg-sky-500'}" style="width: ${pct}%"></div>
+        </div>
+      `;
+    }
+
     if (clothesSection) {
       if (hasClothesInInventory) {
         clothesSection.classList.remove("hidden");
@@ -276,14 +300,50 @@ export class InventoryComponent {
 
     // Active Container logic
     const isActive = item.is_active_container;
-    const borderClass = isActive
+
+    // Armor-specific state (when item is in CLOTHES slot)
+    const isEquippedArmor = item.item_type === "Armor" && item.location === "CLOTHES";
+    const armorData = this.characterData.armor;
+    let armorFragmentHtml = "";
+    if (isEquippedArmor && armorData) {
+      // Find this item's fragment data from the armor view
+      const fragData = (armorData.types || []).find(f => f.item_id === item.item_id);
+      if (fragData) {
+        const hpPct = fragData.max_hp > 0 ? (fragData.current_hp / fragData.max_hp) * 100 : 100;
+        const hpColor = fragData.is_broken ? "text-rose-300" : hpPct < 50 ? "text-amber-300" : "text-emerald-300";
+        const hpBarColor = fragData.is_broken ? "bg-rose-600" : hpPct < 50 ? "bg-amber-500" : "bg-emerald-500";
+        const brokenBadge = fragData.is_broken
+          ? `<span class="text-[8px] font-extrabold bg-rose-950/80 text-rose-400 border border-rose-500/50 px-1 py-0.5 rounded uppercase">ZNISZCZONY</span>`
+          : "";
+        armorFragmentHtml = `
+          <div class="mt-1.5 flex flex-col gap-1">
+            <div class="flex items-center gap-1.5">
+              <div class="flex-1 h-1.5 bg-slate-950 rounded-full overflow-hidden border border-slate-800">
+                <div class="h-1.5 rounded-full transition-all duration-300 ${hpBarColor}" style="width: ${Math.max(0, hpPct)}%"></div>
+              </div>
+              <span class="text-[10px] font-mono font-black ${hpColor} shrink-0">${fragData.current_hp}/${fragData.max_hp} HP</span>
+              ${brokenBadge}
+            </div>
+          </div>`;
+      }
+    }
+
+    const borderClass = isEquippedArmor
+      ? ((armorData?.types || []).find(f => f.item_id === item.item_id)?.is_broken
+          ? "border-rose-600/70 shadow-sm"
+          : "border-sky-600/60 shadow-[0_0_8px_rgba(14,165,233,0.15)]")
+      : isActive
       ? "border-amber-500/80 shadow-[0_0_10px_rgba(245,158,11,0.25)]"
       : "border-slate-800 shadow-sm";
     const spaceText = isActive
       ? `<span class="text-amber-400 font-bold">Daje miejsce: ${item.granted_space}</span>`
+      : isEquippedArmor
+      ? `<span class="text-sky-400 font-bold">Miejsce zbroi: ${item.space_taken}</span>`
       : `<span class="text-slate-400">Masa: ${item.space_taken}</span>`;
     const activeBadge = isActive
       ? `<span class="bg-amber-900/80 text-amber-300 text-[9px] px-1.5 py-0.5 rounded border border-amber-500/50">AKTYWNE POJEMNOŚĆ</span>`
+      : isEquippedArmor
+      ? `<span class="bg-sky-900/80 text-sky-300 text-[9px] px-1.5 py-0.5 rounded border border-sky-500/50">ZAŁOŻONA ZBROJA</span>`
       : "";
 
     const hasConsumable = item.consumable_effects
@@ -337,6 +397,7 @@ export class InventoryComponent {
         : ""
       }
             ${modsHtml}
+            ${armorFragmentHtml}
           </div>
           
           <!-- Right side: actions -->
@@ -346,7 +407,7 @@ export class InventoryComponent {
               <option value="BACKPACK" ${item.location === "BACKPACK" ? "selected" : ""}>Plecak</option>
               <option value="BACK" ${item.location === "BACK" ? "selected" : ""}>Plecy</option>
               ${showQuiverOption ? `<option value="QUIVER" ${item.location === "QUIVER" ? "selected" : ""}>Kołczan</option>` : ""}
-              ${item.is_clothes ? `<option value="CLOTHES" ${item.location === "CLOTHES" ? "selected" : ""}>Założone (Ubranie)</option>` : ""}
+              ${item.is_clothes || item.item_type === "Armor" ? `<option value="CLOTHES" ${item.location === "CLOTHES" ? "selected" : ""}>Założone (Ubranie)</option>` : ""}
               <option value="STASH" ${item.location === "STASH" ? "selected" : ""}>Schowek</option>
               <option value="WAGON" class="text-amber-400 font-bold">Do Wozu (Wspólny)</option>
             </select>

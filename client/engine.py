@@ -7,7 +7,7 @@ import threading
 import urllib.request
 from pathlib import Path
 
-from models import Character, ItemLocation
+from models import Character, ItemLocation, get_armor_config
 from serializer import build_item, serialize, deserialize
 
 logger = logging.getLogger(__name__)
@@ -233,103 +233,99 @@ class GameEngine:
         temp_engine._patch_item_consumables()
         return temp_engine.get_character_view_model()
 
+    def _get_active_armor_fragments(self):
+        """Return list of (item, armor_type, type_effects_dict) for Armor items in CLOTHES slot,
+        ordered by priority: best armor first (Stalowa > Płytowa > Półpłytowa > Skórzana > rest).
+        """
+        from models import get_item_armor_type, get_armor_config
+
+        armor_cfg = get_armor_config()
+        types_cfg = armor_cfg.get("types", {})
+        priority = ["Stalowa", "Płytowa", "Półpłytowa", "Skórzana"]
+
+        fragments = []
+        for item in self.hero.inventory:
+            if item.item_type != "Armor":
+                continue
+            loc = item.location
+            loc_val = loc.value if hasattr(loc, "value") else loc
+            if loc_val != "CLOTHES":
+                continue
+            armor_type = get_item_armor_type(item)
+            effects = types_cfg.get(armor_type, {}).get("effects", {})
+            fragments.append((item, armor_type, effects))
+
+        def sort_key(pair):
+            _, armor_type, _ = pair
+            try:
+                return priority.index(armor_type)
+            except ValueError:
+                return len(priority)
+
+        fragments.sort(key=sort_key)
+        return fragments
+
     def get_character_view_model(self) -> dict:
         """Returns the character data formatted for the frontend."""
         from dataclasses import asdict
 
+        armor_cfg = get_armor_config()
+        max_armor_space = armor_cfg.get("max_space", 24)
+
+        # Single-pass armor fragment computation
+        fragments = self._get_active_armor_fragments()
         armor_max_hp = 0
-        for name, armor in self.hero.armor_state.types.items():
-            if armor.quantity > 0:
-                hp = armor.effects.get("hp_per_fragment", 0.0) * armor.quantity
-                armor_max_hp += hp
-
-        # hero.max_hp is computed by the stat manager, which has NO armor HP
-        # contributor — it is already the pure base (non-armor) max HP.
-        # The old code subtracted armor_max_hp from it a second time, giving
-        # base_max_hp = 18 - 20 = -2 when armor HP > stat HP.
-        base_max_hp = self.hero.max_hp  # already base-only
-
-        current_armor_hp = max(0, armor_max_hp - self.hero.damage_taken_physical)
-        current_base_hp = max(0, base_max_hp - self.hero.damage_taken_magical)
-
-        # Compute broken fragments dynamically
+        armor_current_hp = 0
         broken_fragments = 0
-        damage_left_for_broken = self.hero.damage_taken_physical
+        damaged_space = 0
+        intact_space = 0
+        armor_types_view = []
 
-        order = ["Stalowa", "Płytowa", "Półpłytowa", "Skórzana"]
-        all_types = self.hero.armor_state.types
-        for name in order + [n for n in all_types.keys() if n not in order]:
-            t = all_types.get(name)
-            if not t or t.quantity == 0:
-                continue
-            hp_pf = t.effects.get("hp_per_fragment", 0.0)
-            if hp_pf > 0:
-                max_hp_type = t.quantity * hp_pf
-                if damage_left_for_broken >= max_hp_type:
-                    broken_fragments += t.quantity
-                    damage_left_for_broken -= max_hp_type
-                else:
-                    broken_fragments += int(damage_left_for_broken // hp_pf)
-                    damage_left_for_broken = 0
-                    break
+        for item, armor_type, effects in fragments:
+            cfg_hp = effects.get("hp_per_fragment", 5.0)
+            frag_max_hp = float(item.properties.get("max_hp", cfg_hp)) if hasattr(item, "properties") and isinstance(item.properties, dict) and "max_hp" in item.properties else cfg_hp
+            frag_current_hp = max(0.0, frag_max_hp - item.damage_taken)
+            is_broken = frag_current_hp <= 0 and frag_max_hp > 0
+            item_space = float(item.space_taken or 0) * item.quantity
 
+            armor_max_hp += frag_max_hp
+            armor_current_hp += frag_current_hp
+            if is_broken:
+                broken_fragments += 1
+                damaged_space += item_space
+            else:
+                intact_space += item_space
+
+            armor_types_view.append({
+                "item_id": item.item_id,
+                "name": item.name,
+                "subtype": "Armor",
+                "armor_type": armor_type,
+                "space_taken": item_space,
+                "max_hp": int(frag_max_hp),
+                "current_hp": int(frag_current_hp),
+                "damage_taken": item.damage_taken,
+                "is_broken": is_broken,
+            })
+
+        # Compute total used armor space
+        total_armor_space_used = sum(float(item.space_taken or 0) * item.quantity for item, _, _ in fragments)
+
+        base_max_hp = self.hero.max_hp
+        current_armor_hp = int(armor_current_hp)
+        current_base_hp = max(0, base_max_hp - self.hero.damage_taken_magical)
         current_mitigation = self.get_current_mitigation()
 
         health_split = {
-            "armor_max_hp": armor_max_hp,
+            "armor_max_hp": int(armor_max_hp),
             "armor_current_hp": current_armor_hp,
             "base_max_hp": base_max_hp,
             "base_current_hp": current_base_hp,
-            "total_max_hp": base_max_hp + armor_max_hp,
+            "total_max_hp": base_max_hp + int(armor_max_hp),
             "total_current_hp": current_base_hp + current_armor_hp,
             "current_mitigation": current_mitigation,
             "broken_fragments": broken_fragments,
         }
-
-        damage_left = self.hero.damage_taken_physical
-        damaged_space = 0
-        intact_space = 0
-
-        armor_types_view = []
-
-        order = ["Stalowa", "Płytowa", "Półpłytowa", "Skórzana"]
-        all_types = self.hero.armor_state.types
-
-        for name in order + [n for n in all_types.keys() if n not in order]:
-            t = all_types.get(name)
-            if not t:
-                continue
-
-            hp_per_fragment = t.effects.get("hp_per_fragment", 0.0)
-            max_hp = t.quantity * hp_per_fragment
-            current_hp = 0
-
-            if t.quantity > 0:
-                if damage_left >= max_hp:
-                    current_hp = 0
-                    damage_left -= max_hp
-                    damaged_space += t.used_space
-                else:
-                    current_hp = max_hp - damage_left
-                    if hp_per_fragment > 0:
-                        broken_frags = int(damage_left // hp_per_fragment)
-                        t_damaged_space = broken_frags * t.space_per_fragment
-                        damaged_space += t_damaged_space
-                        intact_space += t.used_space - t_damaged_space
-                    else:
-                        intact_space += t.used_space
-                    damage_left = 0
-
-            armor_types_view.append(
-                {
-                    "name": t.name,
-                    "quantity": t.quantity,
-                    "space_per_fragment": t.space_per_fragment,
-                    "used_space": t.used_space,
-                    "max_hp": int(max_hp),
-                    "current_hp": int(current_hp),
-                }
-            )
 
         view_model = {
             "name": self.hero.name,
@@ -359,11 +355,11 @@ class GameEngine:
                 ),
             },
             "armor": {
-                "max_space": self.hero.armor_state.max_space,
-                "total_used_space": self.hero.armor_state.total_used_space,
-                "remaining_space": self.hero.armor_state.remaining_space,
-                "damaged_space": damaged_space,
-                "intact_space": intact_space,
+                "max_space": max_armor_space,
+                "total_used_space": int(total_armor_space_used),
+                "remaining_space": int(max_armor_space - total_armor_space_used),
+                "damaged_space": int(damaged_space),
+                "intact_space": int(intact_space),
                 "types": armor_types_view,
             },
             "economy": {
@@ -535,12 +531,12 @@ class GameEngine:
             self.hero.copper = remaining_copper
 
         # Try to stack with an existing item of the same name
-        # Do not stack weapons or shields (they can only be stacked via explicit edits)
+        # Do not stack weapons, armor, or shields
         item_type = item_dict.get("item_type", "Misc")
         item_name = item_dict.get("name", "").lower()
-        
+
         can_stack = True
-        if item_type == "Weapon" or "tarcza" in item_name:
+        if item_type in ("Weapon", "Armor") or "tarcza" in item_name:
             can_stack = False
 
         if can_stack:
@@ -550,10 +546,17 @@ class GameEngine:
                     logger.info(f"Stacked {quantity} of {item.name} to existing stack.")
                     return True
 
-        item = build_item(item_dict)
-        item.quantity = quantity
-        self.hero.inventory.append(item)
-        logger.info(f"Added item {item.name} (x{quantity}) to inventory at {item.location}.")
+        if not can_stack and quantity > 1:
+            for _ in range(quantity):
+                single_item = build_item(item_dict)
+                single_item.quantity = 1
+                self.hero.inventory.append(single_item)
+            logger.info(f"Added {quantity} separate unstacked {item_dict.get('name')} items.")
+        else:
+            item = build_item(item_dict)
+            item.quantity = quantity
+            self.hero.inventory.append(item)
+            logger.info(f"Added item {item.name} (x{quantity}) to inventory at {item.location}.")
         return True
 
     def add_item_to_inventory_raw(self, item_dict: dict) -> bool:
@@ -561,9 +564,9 @@ class GameEngine:
         self._snapshot()
         item_type = item_dict.get("item_type", "Misc")
         item_name = item_dict.get("name", "").lower()
-        
+
         can_stack = True
-        if item_type == "Weapon" or "tarcza" in item_name:
+        if item_type in ("Weapon", "Armor") or "tarcza" in item_name:
             can_stack = False
 
         quantity = item_dict.get("quantity", 1)
@@ -574,18 +577,25 @@ class GameEngine:
                     logger.info(f"Stacked {quantity} of {item.name} from Wagon to existing stack.")
                     return True
 
-        item = build_item(item_dict)
-        # Ensure it goes to stash by default when taken from wagon
-        item.location = ItemLocation.STASH
-        item.is_equipped = False
-        item.quantity = quantity
-        self.hero.inventory.append(item)
+        if not can_stack and quantity > 1:
+            for _ in range(quantity):
+                single_item = build_item(item_dict)
+                single_item.location = ItemLocation.STASH
+                single_item.is_equipped = False
+                single_item.quantity = 1
+                self.hero.inventory.append(single_item)
+        else:
+            item = build_item(item_dict)
+            item.location = ItemLocation.STASH
+            item.is_equipped = False
+            item.quantity = quantity
+            self.hero.inventory.append(item)
         logger.info(f"Added item {item.name} from Wagon to inventory.")
         return True
 
-    def edit_inventory_item(self, index: int, item_dict: dict) -> bool:
+    def edit_inventory_item(self, index: int, item_dict: dict) -> tuple[bool, str]:
         if index < 0 or index >= len(self.hero.inventory):
-            return False
+            return False, "Nieprawidłowy indeks przedmiotu."
 
         old_item = self.hero.inventory[index]
         old_loc = old_item.location
@@ -607,15 +617,38 @@ class GameEngine:
                     )
 
                 if new_loc == "CLOTHES":
-                    from models import ItemLocation
+                    from models import ItemLocation, get_armor_config
 
-                    for i, inv_item in enumerate(self.hero.inventory):
-                        if i != index and (
-                            inv_item.location == "CLOTHES"
-                            or getattr(inv_item.location, "value", inv_item.location) == "CLOTHES"
-                        ):
-                            inv_item.location = ItemLocation.BACKPACK
-                            logger.info(f"Auto-unequipped {inv_item.name} to backpack.")
+                    # Allow multiple armor items in CLOTHES up to max_space
+                    # Only restrict if the item being moved is armor
+                    item_being_moved = self.hero.inventory[index]
+                    if item_being_moved.item_type == "Armor":
+                        armor_cfg = get_armor_config()
+                        max_space = float(armor_cfg.get("max_space", 24))
+                        current_clothes_space = sum(
+                            float(getattr(inv_item, "space_taken", 0) or 0) * getattr(inv_item, "quantity", 1)
+                            for i, inv_item in enumerate(self.hero.inventory)
+                            if i != index and inv_item.item_type == "Armor" and (
+                                inv_item.location == ItemLocation.CLOTHES
+                                or getattr(inv_item.location, "value", inv_item.location) == "CLOTHES"
+                            )
+                        )
+                        raw_needed = item_dict.get("space_taken") if "space_taken" in item_dict else item_being_moved.space_taken
+                        space_needed = float(raw_needed or 0) * getattr(item_being_moved, "quantity", 1)
+                        if current_clothes_space + space_needed > max_space:
+                            free_space = max(0.0, max_space - current_clothes_space)
+                            msg = f"Nie można założyć '{item_being_moved.name}': Brak miejsca na pancerz w Ubraniu! (Wymagane: {space_needed:.1f}, Wolne: {free_space:.1f}/{int(max_space)})"
+                            logger.warning(msg)
+                            return False, msg
+                    else:
+                        # Non-armor items: keep old single-item CLOTHES restriction
+                        for i, inv_item in enumerate(self.hero.inventory):
+                            if i != index and (
+                                inv_item.location == ItemLocation.CLOTHES
+                                or getattr(inv_item.location, "value", inv_item.location) == "CLOTHES"
+                            ) and inv_item.item_type != "Armor":
+                                inv_item.location = ItemLocation.BACKPACK
+                                logger.info(f"Auto-unequipped {inv_item.name} to backpack.")
 
                 # Automatically unequip when moving to a new location
                 item_dict["is_equipped"] = False
@@ -625,7 +658,7 @@ class GameEngine:
         item = build_item(item_dict, fallback=old_item)
         self.hero.inventory.insert(index, item)
         logger.info(f"Edited item at index {index}.")
-        return True
+        return True, "OK"
 
     def update_item_card_input(self, index: int, slot_index: int, value: str) -> bool:
         if index < 0 or index >= len(self.hero.inventory):
@@ -720,9 +753,17 @@ class GameEngine:
 
         repair_val = effects.get("repair_armor")
         if repair_val:
-            repair = min(repair_val, self.hero.damage_taken_physical)
-            self.hero.damage_taken_physical -= repair
-            logger.info(f"Repaired armor by {repair}")
+            # Repair armor fragments in reverse priority (worst first)
+            remaining_repair = int(repair_val)
+            for item, frag_effects in reversed(self._get_active_armor_fragments()):
+                if remaining_repair <= 0:
+                    break
+                hp_per_frag = frag_effects.get("hp_per_fragment", 0.0)
+                healable = min(item.damage_taken, remaining_repair)
+                if healable > 0:
+                    item.damage_taken -= healable
+                    remaining_repair -= healable
+            logger.info(f"Repaired armor by {repair_val - remaining_repair}")
 
         item.current_uses -= 1
         if item.current_uses <= 0:
@@ -768,33 +809,6 @@ class GameEngine:
             self.hero.inventory[index1],
         )
         logger.info(f"Swapped inventory items at indices {index1} and {index2}.")
-        return True
-
-    def modify_armor_quantity(self, armor_name: str, delta: int) -> bool:
-        if armor_name not in self.hero.armor_state.types:
-            return False
-        armor_type = self.hero.armor_state.types[armor_name]
-        if delta < 0 and armor_type.quantity + delta < 0:
-            return False
-        if delta > 0:
-            space_required = delta * armor_type.space_per_fragment
-            if self.hero.armor_state.remaining_space - space_required < 0:
-                logger.warning(f"Cannot equip {delta} {armor_name}: Not enough space.")
-                return False
-        self._snapshot()
-        armor_type.quantity += delta
-
-        # Clamp physical damage so unequipping broken armor doesn't leave lingering ghost damage
-        armor_max_hp = sum(
-            t.quantity * t.effects.get("hp_per_fragment", 0.0)
-            for t in self.hero.armor_state.types.values()
-        )
-        if self.hero.damage_taken_physical > armor_max_hp:
-            self.hero.damage_taken_physical = int(armor_max_hp)
-
-        logger.info(
-            f"Armor {armor_name} qty changed by {delta}. " f"New total: {armor_type.quantity}"
-        )
         return True
 
     def modify_money(self, currency_type: str, delta: int) -> bool:
@@ -927,46 +941,28 @@ class GameEngine:
         return False
 
     def get_current_mitigation(self) -> int:
-        """Compute total damage mitigation from intact armor fragments.
+        """Compute total damage mitigation from active armor fragments in CLOTHES slot.
 
-        Uses each armor type's ``hp_per_fragment`` from the config to determine
-        which fragments are broken, rather than the former hardcoded constant of
-        5 HP per fragment that silently gave wrong results when the config was
-        changed.
+        Uses each armor item's own damage_taken to determine if the fragment is
+        broken (damage_taken >= max_hp). Best armor absorbs damage first.
+        Magic DR bonus from mana buffs is also included.
         """
         from models import get_game_rules
 
         rules = get_game_rules().get("combat", {})
         broken_mult = rules.get("broken_fragment_mitigation_multiplier", 0.5)
 
-        order = ["Stalowa", "Płytowa", "Półpłytowa", "Skórzana"]
-        all_types = self.hero.armor_state.types
-
-        damage_left = self.hero.damage_taken_physical
         mitigation = 0
+        for item, armor_type, effects in self._get_active_armor_fragments():
+            cfg_hp = effects.get("hp_per_fragment", 5.0)
+            frag_max_hp = float(item.properties.get("max_hp", cfg_hp)) if hasattr(item, "properties") and isinstance(item.properties, dict) and "max_hp" in item.properties else cfg_hp
+            mit_per_frag = effects.get("mitigation_per_fragment", 0)
 
-        for name in order + [n for n in all_types.keys() if n not in order]:
-            t = all_types.get(name)
-            if not t or t.quantity == 0:
-                continue
-
-            hp_per_frag = t.effects.get("hp_per_fragment", 0.0)
-            mit_per_frag = t.effects.get("mitigation_per_fragment", 0)
-            max_hp = t.quantity * hp_per_frag
-
-            if damage_left >= max_hp:
-                broken = t.quantity
-                damage_left -= max_hp
+            if frag_max_hp > 0 and item.damage_taken >= frag_max_hp:
+                # Fragment is broken -> provides broken_mult of mitigation
+                mitigation += int(mit_per_frag * broken_mult)
             else:
-                if hp_per_frag > 0:
-                    broken = int(damage_left // hp_per_frag)
-                else:
-                    broken = 0
-                damage_left = 0
-
-            intact = t.quantity - broken
-            mitigation += intact * mit_per_frag
-            mitigation += int(broken * (mit_per_frag * broken_mult))
+                mitigation += mit_per_frag
 
         # Add magic damage reduction
         magic_dr = self.hero.mana_buffs.get("Redukcja obrażeń", 0)
@@ -1003,22 +999,25 @@ class GameEngine:
             mitigation = self.get_current_mitigation()
             effective_damage = max(0, amount - mitigation)
 
-            armor_max_hp = sum(
-                t.quantity * t.effects.get("hp_per_fragment", 0.0)
-                for t in self.hero.armor_state.types.values()
-            )
-            current_armor_hp = max(0, armor_max_hp - self.hero.damage_taken_physical)
+            # Apply effective damage to armor fragments in priority order
+            remaining = effective_damage
+            for item, armor_type, effects in self._get_active_armor_fragments():
+                if remaining <= 0:
+                    break
+                cfg_hp = effects.get("hp_per_fragment", 5.0)
+                frag_max_hp = float(item.properties.get("max_hp", cfg_hp)) if hasattr(item, "properties") and isinstance(item.properties, dict) and "max_hp" in item.properties else cfg_hp
+                frag_capacity = max(0.0, frag_max_hp - item.damage_taken)
+                absorbed = min(remaining, frag_capacity)
+                item.damage_taken += int(absorbed)
+                remaining -= absorbed
 
-            damage_to_armor = min(effective_damage, current_armor_hp)
-
-            self.hero.damage_taken_physical += damage_to_armor
-            damage_to_health = effective_damage - damage_to_armor
-
-            if damage_to_health > 0:
-                self.hero.damage_taken_magical += damage_to_health
+            # Any remaining damage hits base HP
+            if remaining > 0:
+                self.hero.damage_taken_magical += int(remaining)
 
             logger.info(
-                f"Physical damage: {amount}, Mitigation: {mitigation}, Armor hit: {damage_to_armor}, Health hit: {damage_to_health}"
+                f"Physical damage: {amount}, Mitigation: {mitigation}, Effective: {effective_damage}, "
+                f"HP overflow: {max(0, int(remaining))}"
             )
         elif damage_type == "magical":
             self.hero.damage_taken_magical += amount
@@ -1043,23 +1042,37 @@ class GameEngine:
         return True
 
     def adjust_armor_health(self, amount: int) -> bool:
-        """Manually adjust armor health. Positive amount = repair, Negative = damage."""
+        """Manually adjust armor health across active fragments.
+        Positive = repair (worst fragments first), Negative = damage (best fragments first)."""
         if amount == 0:
             return False
         self._snapshot()
         if amount > 0:
-            repair = min(amount, self.hero.damage_taken_physical)
-            self.hero.damage_taken_physical -= repair
-            logger.info(f"Repaired armor by {repair}")
+            # Repair: heal worst (most damaged) fragments first
+            remaining = amount
+            for item, armor_type, effects in reversed(self._get_active_armor_fragments()):
+                if remaining <= 0:
+                    break
+                healable = min(item.damage_taken, remaining)
+                if healable > 0:
+                    item.damage_taken -= int(healable)
+                    remaining -= healable
+            repaired = amount - remaining
+            logger.info(f"Repaired armor by {repaired}")
         else:
-            armor_max_hp = sum(
-                t.quantity * t.effects.get("hp_per_fragment", 0.0)
-                for t in self.hero.armor_state.types.values()
-            )
-            current_armor_hp = max(0, armor_max_hp - self.hero.damage_taken_physical)
-            damage = min(abs(amount), current_armor_hp)
-            self.hero.damage_taken_physical += damage
-            logger.info(f"Damaged armor by {damage}")
+            # Damage: hit best fragments first
+            remaining = abs(amount)
+            for item, armor_type, effects in self._get_active_armor_fragments():
+                if remaining <= 0:
+                    break
+                cfg_hp = effects.get("hp_per_fragment", 5.0)
+                frag_max_hp = float(item.properties.get("max_hp", cfg_hp)) if hasattr(item, "properties") and isinstance(item.properties, dict) and "max_hp" in item.properties else cfg_hp
+                frag_capacity = max(0.0, frag_max_hp - item.damage_taken)
+                absorbed = min(remaining, frag_capacity)
+                item.damage_taken += int(absorbed)
+                remaining -= absorbed
+            damaged = abs(amount) - remaining
+            logger.info(f"Damaged armor by {damaged}")
         return True
 
     def get_shop_data(self) -> dict:
@@ -1110,7 +1123,7 @@ class GameEngine:
                             item.setdefault("subtype", "Shield")
                         elif category == "Zbroje":
                             item.setdefault("item_type", "Armor")
-                            item.setdefault("subtype", "Armor")
+                            # Do NOT override subtype — the shop JSON sets the armor type key
                         elif category == "Różne":
                             item.setdefault("item_type", "Misc")
                             name_l = item["name"].lower()

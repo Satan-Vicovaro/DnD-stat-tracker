@@ -125,9 +125,11 @@ export class ItemEditorModal {
     }
     document.getElementById('item-editor-actions-section').classList.add('hidden');
     document.getElementById('item-editor-armor-section').classList.add('hidden');
-    document.getElementById('item-editor-armor-effect').value = "";
-    document.getElementById('item-editor-armor-uses').value = "";
-    document.getElementById('item-editor-armor-cost-type').value = "";
+    if (document.getElementById('item-editor-armor-type')) {
+      document.getElementById('item-editor-armor-type').value = "Skórzana";
+      document.getElementById('item-editor-armor-max-hp').value = "5";
+      document.getElementById('item-editor-armor-current-hp').value = "5";
+    }
 
     // Reset payment fields
     document.getElementById('item-editor-gold').value = "0";
@@ -171,9 +173,17 @@ export class ItemEditorModal {
       document.getElementById('item-editor-quantity').value = itemData.quantity || 1;
     }
     
-    document.getElementById('item-editor-armor-effect').value = itemData.effect_value || "";
-    document.getElementById('item-editor-armor-uses').value = itemData.uses_durability || "";
-    document.getElementById('item-editor-armor-cost-type').value = itemData.cost_type || "";
+    if (document.getElementById('item-editor-armor-type')) {
+      const props = itemData.properties || {};
+      const armorType = props.armor_type || itemData.armor_type || "Skórzana";
+      const maxHp = props.max_hp !== undefined ? props.max_hp : (itemData.max_hp !== undefined ? itemData.max_hp : 5);
+      const dmgTaken = itemData.damage_taken || 0;
+      const currHp = Math.max(0, maxHp - dmgTaken);
+
+      document.getElementById('item-editor-armor-type').value = armorType;
+      document.getElementById('item-editor-armor-max-hp').value = maxHp;
+      document.getElementById('item-editor-armor-current-hp').value = currHp;
+    }
 
     this._applyTypeVisibility(itemData.item_type || 'Misc', itemData.subtype || '');
 
@@ -356,20 +366,39 @@ export class ItemEditorModal {
       inputName = this.mode === 'edit' ? this.originalName : "Nowy Przedmiot";
     }
 
+    const itemType = document.getElementById('item-editor-type').value;
+    let subtype = document.getElementById('item-editor-subtype') ? document.getElementById('item-editor-subtype').value : "";
+    const properties = {};
+
+    if (itemType === "Armor") {
+      subtype = "Armor";
+      const armorType = document.getElementById('item-editor-armor-type') ? document.getElementById('item-editor-armor-type').value : "Skórzana";
+      const maxHp = document.getElementById('item-editor-armor-max-hp') ? (parseFloat(document.getElementById('item-editor-armor-max-hp').value) || 5) : 5;
+      const currHp = document.getElementById('item-editor-armor-current-hp') ? (parseFloat(document.getElementById('item-editor-armor-current-hp').value) || 0) : 5;
+      const dmgTaken = Math.max(0, maxHp - currHp);
+
+      properties.armor_type = armorType;
+      properties.max_hp = maxHp;
+    }
+
     const itemData = {
       name: inputName,
-      item_type: document.getElementById('item-editor-type').value,
-      subtype: document.getElementById('item-editor-subtype') ? document.getElementById('item-editor-subtype').value : "",
+      item_type: itemType,
+      subtype: subtype,
       description: document.getElementById('item-editor-desc').value,
       space_taken: parseFloat(document.getElementById('item-editor-space').value) || 0.0,
       quantity: document.getElementById('item-editor-quantity') ? (parseInt(document.getElementById('item-editor-quantity').value) || 1) : 1,
       location: "BACKPACK", // Default to backpack for new items
       modifiers: this.modifiers,
       actions: this.actions,
-      effect_value: document.getElementById('item-editor-armor-effect').value,
-      uses_durability: document.getElementById('item-editor-armor-uses').value,
-      cost_type: document.getElementById('item-editor-armor-cost-type').value
+      properties: properties
     };
+
+    if (itemType === "Armor") {
+      const maxHp = properties.max_hp || 5;
+      const currHp = document.getElementById('item-editor-armor-current-hp') ? (parseFloat(document.getElementById('item-editor-armor-current-hp').value) || 0) : 5;
+      itemData.damage_taken = Math.max(0, maxHp - currHp);
+    }
 
     if (this.mode === 'edit') {
       // Keep old location if editing
@@ -377,8 +406,12 @@ export class ItemEditorModal {
       itemData.location = oldItem.location;
 
       const charData = await eel.edit_inventory_item(this.editIndex, itemData)();
-      document.dispatchEvent(new CustomEvent('characterUpdated', { detail: charData }));
-      this.close();
+      if (charData && charData._action_result && !charData._action_result.success) {
+        alert(charData._action_result.message);
+      } else {
+        document.dispatchEvent(new CustomEvent('characterUpdated', { detail: charData }));
+        this.close();
+      }
 
     } else {
       let payment = { gold: 0, silver: 0, copper: 0 };

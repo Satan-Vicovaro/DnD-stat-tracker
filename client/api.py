@@ -79,9 +79,16 @@ def add_item_to_inventory_raw(item_data: dict):
 @eel.expose
 def edit_inventory_item(index: int, item_data: dict):
     """API endpoint to edit an existing inventory item."""
-    if game_engine.edit_inventory_item(index, item_data):
+    res = game_engine.edit_inventory_item(index, item_data)
+    if isinstance(res, tuple):
+        success, msg = res
+    else:
+        success, msg = res, ("OK" if res else "Nieudana edycja przedmiotu.")
+    if success:
         game_engine.save()
-    return game_engine.get_character_view_model()
+    vm = game_engine.get_character_view_model()
+    vm["_action_result"] = {"success": success, "message": msg}
+    return vm
 
 @eel.expose
 def update_item_card_input(index: int, slot_index: int, value: str):
