@@ -5,7 +5,7 @@
     "subtype": "Armor",
     "space_taken": "8",
     "description": "Lekki fragment zbroi skórzanej. Nie daje mitygacji.",
-    "cost_silver": "2",
+    "cost_silver": "15",
     "properties": {
       "armor_type": "Skórzana",
       "max_hp": 5
@@ -17,7 +17,7 @@
     "subtype": "Armor",
     "space_taken": "6",
     "description": "Fragment zbroi półpłytowej Lekka kara do obrony i ruchu.",
-    "cost_silver": "8",
+    "cost_silver": "30",
     "properties": {
       "armor_type": "Półpłytowa",
       "max_hp": 5
@@ -29,7 +29,7 @@
     "subtype": "Armor",
     "space_taken": "4",
     "description": "Fragment zbroi płytowej. Średnio ciężka.",
-    "cost_silver": "15",
+    "cost_silver": "50",
     "properties": {
       "armor_type": "Płytowa",
       "max_hp": 5
@@ -41,7 +41,7 @@
     "subtype": "Armor",
     "space_taken": "4",
     "description": "Fragment stalowej zbroji. Duże kary do statystyk, ale dobry def.",
-    "cost_silver": "25",
+    "cost_silver": "X",
     "properties": {
       "armor_type": "Stalowa",
       "max_hp": 5
