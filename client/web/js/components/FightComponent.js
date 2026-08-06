@@ -875,11 +875,13 @@ export class FightComponent {
     if (isConsumable) {
       const isDynamic =
         item.consumable_effects && item.consumable_effects.dynamic_heal;
+      const isHealing =
+        isDynamic || (item.consumable_effects && item.consumable_effects.heal_health);
 
-      // Extract default PA cost from item.action_cost if available
-      let defaultPa = 1;
+      // Default PA cost is 0 for healing items, 1 for other consumables
+      let defaultPa = isHealing ? 0 : 1;
       if (item.action_cost) {
-        const match = item.action_cost.match(/(\d+(?:\.\d+)?)/);
+        const match = item.action_cost.match(/(\d+(?:\.\d+)?)\s*(?:pa|ap|pkt|punkt)/i);
         if (match) {
           defaultPa = parseFloat(match[1]);
         }

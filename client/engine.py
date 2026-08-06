@@ -718,11 +718,17 @@ class GameEngine:
 
         item = self.hero.inventory[index]
 
+        effects = item.consumable_effects or {}
+        is_healing_item = bool(effects.get("dynamic_heal") or effects.get("heal_health"))
+
         if pa_cost is None:
-            from models import get_game_rules
-            costs = get_game_rules().get("inventory", {}).get("action_costs", {})
-            loc_str = item.location.value if hasattr(item.location, "value") else item.location
-            ap_cost = costs.get(f"use_from_{loc_str}", 0)
+            if is_healing_item:
+                ap_cost = 0.0
+            else:
+                from models import get_game_rules
+                costs = get_game_rules().get("inventory", {}).get("action_costs", {})
+                loc_str = item.location.value if hasattr(item.location, "value") else item.location
+                ap_cost = costs.get(f"use_from_{loc_str}", 0)
         else:
             ap_cost = float(pa_cost)
 
