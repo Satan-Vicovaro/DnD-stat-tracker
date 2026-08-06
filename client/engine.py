@@ -513,21 +513,20 @@ class GameEngine:
         silver_cost = int(payment.get("silver", 0))
         copper_cost = int(payment.get("copper", 0))
 
-        total_hero_copper = (self.hero.gold * 10000) + (self.hero.silver * 100) + self.hero.copper
-        total_cost_copper = (gold_cost * 10000) + (silver_cost * 100) + copper_cost
-
-        if total_cost_copper > 0 and total_hero_copper < total_cost_copper:
-            logger.warning(f"Insufficient total funds for payment: hero has {total_hero_copper} copper, needs {total_cost_copper} copper.")
+        if (
+            self.hero.gold < gold_cost
+            or self.hero.silver < silver_cost
+            or self.hero.copper < copper_cost
+        ):
+            logger.warning(
+                f"Insufficient funds for payment: hero has ({self.hero.gold}g, {self.hero.silver}s, {self.hero.copper}c), needs ({gold_cost}g, {silver_cost}s, {copper_cost}c)."
+            )
             return False
 
         self._snapshot()
-        if total_cost_copper > 0:
-            remaining_copper = total_hero_copper - total_cost_copper
-            self.hero.gold = remaining_copper // 10000
-            remaining_copper %= 10000
-            self.hero.silver = remaining_copper // 100
-            remaining_copper %= 100
-            self.hero.copper = remaining_copper
+        self.hero.gold -= gold_cost
+        self.hero.silver -= silver_cost
+        self.hero.copper -= copper_cost
 
         # Try to stack with an existing item of the same name
         # Do not stack weapons, armor, or shields

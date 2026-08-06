@@ -352,6 +352,8 @@ export class InventoryComponent {
     const hasConsumable = item.consumable_effects
       ? Object.keys(item.consumable_effects).length > 0
       : false;
+    const isDynamicHeal =
+      item.consumable_effects && item.consumable_effects.dynamic_heal;
     const usesBadge =
       hasConsumable && item.max_uses > 0
         ? `<span class="bg-teal-900/80 text-teal-300 text-[9px] px-1.5 py-0.5 rounded border border-teal-500/50">Użycia: ${item.current_uses}/${item.max_uses}</span>`
@@ -440,7 +442,23 @@ export class InventoryComponent {
                   <option value="WAGON" class="text-amber-400 font-bold">Do Wozu (Wspólny)</option>
                 </select>
                 
-                ${hasConsumable ? `<button data-action="use" data-index="${index}" class="text-[10px] font-bold bg-emerald-700 hover:bg-emerald-600 text-white px-2 py-1.5 rounded w-full border border-emerald-500/50 transition-colors shadow-sm cursor-pointer">Użyj przedmiotu</button>` : ""}
+                ${hasConsumable ? `
+                  ${isDynamicHeal ? `
+                    <div class="flex flex-col gap-1 w-full my-0.5">
+                      <span class="text-[9px] text-amber-400 font-bold uppercase tracking-wider">🎲 Kość / Leczenie:</span>
+                      <input
+                        type="number"
+                        min="0"
+                        placeholder="np. 7"
+                        data-dynamic-index="${index}"
+                        class="w-full bg-slate-900 border border-amber-500/60 text-white text-xs font-bold text-center rounded px-1.5 py-1 focus:outline-none focus:border-amber-400 shadow-inner"
+                        title="Wpisz wynik rzutu kością lub ilość leczenia"
+                      />
+                      <span data-dynamic-err="${index}" class="hidden text-[9px] text-rose-400 font-semibold text-center leading-tight"></span>
+                    </div>
+                  ` : ""}
+                  <button data-action="use" data-index="${index}" class="text-[10px] font-bold bg-emerald-700 hover:bg-emerald-600 text-white px-2 py-1.5 rounded w-full border border-emerald-500/50 transition-colors shadow-sm cursor-pointer">Użyj przedmiotu</button>
+                ` : ""}
                 
                 ${providesSpace ? `<button data-action="toggle_equip" data-index="${index}" class="text-[10px] font-bold ${item.is_equipped ? "bg-amber-600 hover:bg-amber-500 border-amber-500/50" : "bg-slate-800 hover:bg-slate-700 border-slate-700"} text-white px-2 py-1.5 rounded w-full border transition-colors shadow-sm cursor-pointer">${item.is_equipped ? "Zdejmij" : "Załóż"}</button>` : ""}
                 
@@ -660,18 +678,39 @@ export class InventoryComponent {
       btn.addEventListener("click", async (e) => {
         const index = parseInt(e.currentTarget.getAttribute("data-index"));
         const item = this.characterData.inventory[index];
+        if (!item) return;
 
         let overrideValue = null;
         if (item.consumable_effects && item.consumable_effects.dynamic_heal) {
-          const val = prompt(
-            `Rzuć kośćmi (lub wpisz wartość leczenia) dla: ${item.name}`,
+          const inputEl = container.querySelector(
+            `input[data-dynamic-index="${index}"]`,
           );
-          if (val === null) return; // cancelled
-          const parsed = parseInt(val);
+          const errEl = container.querySelector(
+            `[data-dynamic-err="${index}"]`,
+          );
+
+          let parsed = inputEl && inputEl.value !== "" ? parseInt(inputEl.value) : NaN;
+
+          if (isNaN(parsed)) {
+            // Fallback to prompt if input field was left empty
+            const val = prompt(
+              `Rzuć kośćmi (lub wpisz wartość leczenia) dla: ${item.name}`,
+            );
+            if (val === null) return; // cancelled
+            parsed = parseInt(val);
+          }
+
           if (isNaN(parsed) || parsed < 0) {
-            alert("Wprowadzono niepoprawną wartość.");
+            if (errEl) {
+              errEl.textContent = "Wpisz poprawną wartość (≥ 0)";
+              errEl.classList.remove("hidden");
+            } else {
+              alert("Wprowadzono niepoprawną wartość.");
+            }
             return;
           }
+
+          if (errEl) errEl.classList.add("hidden");
           overrideValue = parsed;
         }
 

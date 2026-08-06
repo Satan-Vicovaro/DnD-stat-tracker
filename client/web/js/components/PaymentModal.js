@@ -124,11 +124,10 @@ export class PaymentModal {
     const inputSilver = parseInt(document.getElementById('payment-input-silver').value) || 0;
     const inputCopper = parseInt(document.getElementById('payment-input-copper').value) || 0;
 
-    const totalHeroCopper = (gold || 0) * 10000 + (silver || 0) * 100 + (copper || 0);
-    const totalInputCopper = inputGold * 10000 + inputSilver * 100 + inputCopper;
-
     const isValid = inputGold >= 0 && inputSilver >= 0 && inputCopper >= 0 &&
-                    totalInputCopper <= totalHeroCopper;
+                    inputGold <= (gold || 0) &&
+                    inputSilver <= (silver || 0) &&
+                    inputCopper <= (copper || 0);
 
     const errorMsg = document.getElementById('payment-error-msg');
     const confirmBtn = document.getElementById('payment-btn-confirm');
