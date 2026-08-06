@@ -144,6 +144,9 @@ export class FightComponent {
           });
         }
         this.usedSlots.clear();
+        this.selectedActionOverride.clear();
+        this.unraveledSlots.clear();
+        this.lastUsedCosts.clear();
         dispatchAP(await eel.reset_action_points()());
       });
 
@@ -518,6 +521,7 @@ export class FightComponent {
         const itemIndex = parseInt(itemIndexStr);
         const slotIndex = parseInt(slotIndexStr);
         const val = e.currentTarget.value;
+        this.selectedActionOverride.delete(slotKey);
         if (!this.characterData.inventory[itemIndex].card_inputs) {
             this.characterData.inventory[itemIndex].card_inputs = [];
         }
@@ -1464,8 +1468,11 @@ export class FightComponent {
           // Check if user manually selected an override for this slot
           if (this.selectedActionOverride.has(slotKey)) {
             const overrideIdx = this.selectedActionOverride.get(slotKey);
-            if (item.actions[overrideIdx]) {
-              primaryAction = item.actions[overrideIdx];
+            const overrideAct = item.actions[overrideIdx];
+            if (overrideAct && unlockedActions.includes(overrideAct)) {
+              primaryAction = overrideAct;
+            } else {
+              this.selectedActionOverride.delete(slotKey);
             }
           }
 
