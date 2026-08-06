@@ -440,8 +440,21 @@ class GameEngine:
             self.hero.mana_buffs[k] = 0
         return True
 
+    def _heal_base_health(self, amount: int) -> int:
+        """Restores base health (damage_taken_magical) only.
+        Clears legacy damage_taken_physical on hero.
+        Returns the amount of HP restored.
+        """
+        if amount <= 0:
+            return 0
+        self.hero.damage_taken_physical = 0
+        heal = min(int(amount), self.hero.damage_taken_magical)
+        self.hero.damage_taken_magical -= heal
+        logger.info(f"Healed base health by {heal}")
+        return heal
+
     def heal_remaining_mana(self) -> bool:
-        """Spends all current_mana and heals based on config"""
+        """Spends all current_mana and heals base health based on config"""
         char = self.hero
         if char.current_mana > 0:
             self._snapshot()
@@ -454,15 +467,7 @@ class GameEngine:
             heal_per_point = rules.get("magia", {}).get("healing_per_mana_day", 1)
             total_heal = heal_per_point * mana_to_spend
 
-            # Heal physical then magical
-            while total_heal > 0 and (
-                char.damage_taken_physical > 0 or char.damage_taken_magical > 0
-            ):
-                if char.damage_taken_physical > 0:
-                    char.damage_taken_physical -= 1
-                elif char.damage_taken_magical > 0:
-                    char.damage_taken_magical -= 1
-                total_heal -= 1
+            self._heal_base_health(total_heal)
             return True
         return False
 
@@ -489,14 +494,7 @@ class GameEngine:
                         rules = get_game_rules()
                         heal_per_point = rules.get("magia", {}).get("healing_per_mana_day", 1)
                         total_heal = heal_per_point * val
-                        while total_heal > 0 and (
-                            char.damage_taken_physical > 0 or char.damage_taken_magical > 0
-                        ):
-                            if char.damage_taken_physical > 0:
-                                char.damage_taken_physical -= 1
-                            elif char.damage_taken_magical > 0:
-                                char.damage_taken_magical -= 1
-                            total_heal -= 1
+                        self._heal_base_health(total_heal)
                     elif stat in char.mana_buffs:
                         char.mana_buffs[stat] += val
             return True
@@ -744,14 +742,10 @@ class GameEngine:
 
         heal_val = effects.get("heal_health")
         if heal_val:
-            heal = min(heal_val, self.hero.damage_taken_magical)
-            self.hero.damage_taken_magical -= heal
-            logger.info(f"Healed base health by {heal}")
+            self._heal_base_health(heal_val)
 
         if effects.get("dynamic_heal") and override_value is not None:
-            heal = min(override_value, self.hero.damage_taken_magical)
-            self.hero.damage_taken_magical -= heal
-            logger.info(f"Healed base health by {heal} (dynamic)")
+            self._heal_base_health(override_value)
 
         repair_val = effects.get("repair_armor")
         if repair_val:
@@ -1052,9 +1046,7 @@ class GameEngine:
             return False
         self._snapshot()
         if amount > 0:
-            heal = min(amount, self.hero.damage_taken_magical)
-            self.hero.damage_taken_magical -= heal
-            logger.info(f"Healed base health by {heal}")
+            self._heal_base_health(amount)
         else:
             self.hero.damage_taken_magical += abs(amount)
             logger.info(f"Damaged base health by {abs(amount)}")

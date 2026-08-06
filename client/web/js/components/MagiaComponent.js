@@ -105,7 +105,12 @@ export class MagiaComponent {
     if (curBar) curBar.style.width = `${maxMana > 0 ? (currentMana / maxMana) * 100 : 0}%`;
 
     if (this.btnHeal) {
-      const canHeal = currentMana > 0 && this.characterData.hp < this.characterData.max_hp.total;
+      const hs = this.characterData.health_split;
+      const canHeal =
+        currentMana > 0 &&
+        (hs
+          ? hs.base_current_hp < hs.base_max_hp
+          : this.characterData.hp < (this.characterData.max_hp?.total || 0));
       if (canHeal) {
         this.btnHeal.classList.remove("opacity-50", "cursor-not-allowed");
         this.btnHeal.disabled = false;
