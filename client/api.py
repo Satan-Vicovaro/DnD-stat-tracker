@@ -327,6 +327,14 @@ def test_sync_connection(url: str):
 def _get_auth_header():
     return b"Basic " + base64.b64encode(b"gm:password123")
 
+def _get_auth_headers():
+    return {
+        'Authorization': _get_auth_header(),
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+    }
+
+from sync import _opener
+
 @eel.expose
 def get_remote_players_list():
     """Fetches summary of all players from the GM server including full view models."""
@@ -336,8 +344,8 @@ def get_remote_players_list():
     # Derive the players endpoint from the sync url
     url = game_engine.sync_service.url.replace("/api/sync", "/api/players")
     try:
-        req = urllib.request.Request(url, headers={'Authorization': _get_auth_header()})
-        with urllib.request.urlopen(req, timeout=3) as response:
+        req = urllib.request.Request(url, headers=_get_auth_headers())
+        with _opener.open(req, timeout=5) as response:
             players_data = json.loads(response.read().decode('utf-8'))
             now = time.time()
             summary = []
@@ -373,8 +381,8 @@ def get_remote_player_view(player_name: str):
     
     url = game_engine.sync_service.url.replace("/api/sync", "/api/players")
     try:
-        req = urllib.request.Request(url, headers={'Authorization': _get_auth_header()})
-        with urllib.request.urlopen(req, timeout=3) as response:
+        req = urllib.request.Request(url, headers=_get_auth_headers())
+        with _opener.open(req, timeout=5) as response:
             players_data = json.loads(response.read().decode('utf-8'))
             if player_name in players_data:
                 return game_engine.get_view_model_for_data(players_data[player_name])

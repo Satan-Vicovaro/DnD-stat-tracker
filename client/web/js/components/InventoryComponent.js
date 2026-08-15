@@ -40,10 +40,9 @@ export class InventoryComponent {
 
   async fetchWagon() {
     try {
-      let domain = localStorage.getItem("syncDomain") || "localhost:8000";
-      domain = domain.trim().replace(/^https?:\/\//i, "").replace(/^wss?:\/\//i, "").split("/")[0];
-      const protocol = (window.location.protocol === "https:" || domain.includes("https")) ? "https:" : "http:";
-      const url = `${protocol}//${domain}/api/wagon`;
+      let domain = localStorage.getItem("syncDomain") || localStorage.getItem("syncServerUrl") || "localhost:2137";
+      const server = window.parseServerAddress ? window.parseServerAddress(domain) : null;
+      const url = server ? `${server.httpUrl}/api/wagon` : `http://${domain}/api/wagon`;
 
       const res = await fetch(url);
       if (res.ok) {
@@ -61,10 +60,9 @@ export class InventoryComponent {
 
     if (newLocation === "WAGON") {
       try {
-        let domain = localStorage.getItem("syncDomain") || "localhost:8000";
-        domain = domain.trim().replace(/^https?:\/\//i, "").replace(/^wss?:\/\//i, "").split("/")[0];
-        const protocol = (window.location.protocol === "https:" || domain.includes("https")) ? "https:" : "http:";
-        const url = `${protocol}//${domain}/api/wagon/add`;
+        let domain = localStorage.getItem("syncDomain") || localStorage.getItem("syncServerUrl") || "localhost:2137";
+        const server = window.parseServerAddress ? window.parseServerAddress(domain) : null;
+        const url = server ? `${server.httpUrl}/api/wagon/add` : `http://${domain}/api/wagon/add`;
 
         const res = await fetch(url, {
           method: "POST",
@@ -728,10 +726,9 @@ export class InventoryComponent {
       btn.addEventListener("click", async (e) => {
         const itemId = e.currentTarget.getAttribute("data-id");
         try {
-          let domain = localStorage.getItem("syncDomain") || "localhost:8000";
-          domain = domain.trim().replace(/^https?:\/\//i, "").replace(/^wss?:\/\//i, "").split("/")[0];
-          const protocol = (window.location.protocol === "https:" || domain.includes("https")) ? "https:" : "http:";
-          const url = `${protocol}//${domain}/api/wagon/remove`;
+          let domain = localStorage.getItem("syncDomain") || localStorage.getItem("syncServerUrl") || "localhost:2137";
+          const server = window.parseServerAddress ? window.parseServerAddress(domain) : null;
+          const url = server ? `${server.httpUrl}/api/wagon/remove` : `http://${domain}/api/wagon/remove`;
 
           const res = await fetch(url, {
             method: "POST",
@@ -884,10 +881,9 @@ export class InventoryComponent {
               if (targetLocation === "WAGON") return;
 
               try {
-                let domain = localStorage.getItem("syncDomain") || "localhost:8000";
-                domain = domain.trim().replace(/^https?:\/\//i, "").replace(/^wss?:\/\//i, "").split("/")[0];
-                const protocol = (window.location.protocol === "https:" || domain.includes("https")) ? "https:" : "http:";
-                const url = `${protocol}//${domain}/api/wagon/remove`;
+                let domain = localStorage.getItem("syncDomain") || localStorage.getItem("syncServerUrl") || "localhost:2137";
+                const server = window.parseServerAddress ? window.parseServerAddress(domain) : null;
+                const url = server ? `${server.httpUrl}/api/wagon/remove` : `http://${domain}/api/wagon/remove`;
 
                 const res = await fetch(url, {
                   method: "POST",

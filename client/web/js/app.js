@@ -480,11 +480,30 @@ window.onload = async () => {
   inputConnUrl.value = savedDomain;
 
   function formatUrl(domain) {
-    domain = domain.trim();
-    if (!domain) return "";
-    domain = domain.replace(/^https?:\/\//i, "");
-    domain = domain.split("/")[0];
-    return `http://${domain}/api/sync`;
+    if (!domain || !domain.trim()) return "";
+    return window.parseServerAddress(domain).apiUrl;
+  }
+
+  const btnReconnectSync = document.getElementById("btn-reconnect-sync");
+  if (btnReconnectSync) {
+    btnReconnectSync.addEventListener("click", async () => {
+      window.updateSyncStatus(null, "Odświeżanie...");
+
+      if (clientWebSocket) {
+        try { clientWebSocket.close(); } catch (e) { }
+        clientWebSocket = null;
+      }
+
+      const domain = localStorage.getItem("syncDomain") || localStorage.getItem("syncServerUrl") || "localhost:2137";
+      await eel.set_sync_config(formatUrl(domain), true)();
+
+      const charData = await eel.get_character()();
+      if (charData && charData.name) {
+        window.trigger_js_sync(charData);
+      }
+
+      document.dispatchEvent(new CustomEvent("forceWagonRefresh"));
+    });
   }
 
   if (savedDomain) {
@@ -495,6 +514,7 @@ window.onload = async () => {
     const domain = inputConnUrl.value.trim();
 
     localStorage.setItem("syncDomain", domain);
+    localStorage.setItem("syncServerUrl", formatUrl(domain));
 
     const fullUrl = formatUrl(domain);
     await eel.set_sync_config(fullUrl, true)();
@@ -632,17 +652,6 @@ window.onload = async () => {
     console.warn("Initial character load warning:", e);
   }
 
-  document.getElementById("btn-reconnect-sync").addEventListener("click", async () => {
-    if (clientWebSocket) {
-      clientWebSocket.close();
-    }
-    const data = await eel.get_character()();
-    if (data && data.name) {
-      window.connectSyncWebSocket(data.name);
-    }
-    // Wymuś odświeżenie wozu
-    document.dispatchEvent(new CustomEvent("forceWagonRefresh"));
-  });
 
   // ─── Tab Switching Logic ──────────────────────────────────────────────────
   const tabBtns = document.querySelectorAll(".tab-btn");
@@ -685,19 +694,55 @@ window.onload = async () => {
   });
 };
 
+window.parseServerAddress = function(inputDomain) {
+  let domain = (inputDomain || "").trim();
+  if (!domain) {
+    domain = "localhost:2137";
+  }
+
+  const isExplicitHttps = domain.startsWith("https://") || domain.startsWith("wss://");
+  const isExplicitHttp = domain.startsWith("http://") || domain.startsWith("ws://");
+
+  const clean = domain.replace(/^https?:\/\//i, "").replace(/^wss?:\/\//i, "").split("/")[0];
+  const isLocalOrIp = clean.startsWith("localhost") || clean.startsWith("127.0.0.1") || /^\d+\.\d+\.\d+\.\d+/.test(clean);
+
+  let useHttps = false;
+  if (isExplicitHttps) {
+    useHttps = true;
+  } else if (isExplicitHttp) {
+    useHttps = false;
+  } else {
+    if (window.location.protocol === "https:") {
+      useHttps = true;
+    } else if (isLocalOrIp) {
+      useHttps = false;
+    } else {
+      useHttps = true;
+    }
+  }
+
+  const httpProto = useHttps ? "https:" : "http:";
+  const wsProto = useHttps ? "wss:" : "ws:";
+
+  return {
+    cleanDomain: clean,
+    httpUrl: `${httpProto}//${clean}`,
+    apiUrl: `${httpProto}//${clean}/api/sync`,
+    getWsUrl: (playerName) => `${wsProto}//${clean}/ws/sync/${encodeURIComponent(playerName)}`
+  };
+};
+
 // ─── WebSocket Sync Logic ──────────────────────────────────────────────────
 let clientWebSocket = null;
 let wsPlayerName = null;
 
 window.connectSyncWebSocket = function (playerName) {
-  let domain = localStorage.getItem("syncDomain");
-  if (!domain) domain = "localhost:8000";
+  let domain = localStorage.getItem("syncDomain") || localStorage.getItem("syncServerUrl") || "localhost:2137";
+  const server = window.parseServerAddress(domain);
 
   if (!clientWebSocket || clientWebSocket.readyState === WebSocket.CLOSED || wsPlayerName !== playerName) {
     wsPlayerName = playerName;
-    const cleanDomain = domain.trim().replace(/^https?:\/\//i, "").replace(/^wss?:\/\//i, "").split("/")[0];
-    const protocol = (window.location.protocol === "https:" || domain.includes("https")) ? "wss:" : "ws:";
-    const wsUrl = `${protocol}//${cleanDomain}/ws/sync/${encodeURIComponent(wsPlayerName)}`;
+    const wsUrl = server.getWsUrl(wsPlayerName);
 
     clientWebSocket = new WebSocket(wsUrl);
     window.updateSyncStatus(null, "Łączenie...");
@@ -735,15 +780,18 @@ window.trigger_js_sync = function (payload) {
     clientWebSocket.send(JSON.stringify(payload));
     window.updateSyncStatus(true, "Zsynchronizowano");
     setTimeout(() => window.updateSyncStatus(true, "Połączony"), 1500);
-  } else if (clientWebSocket && clientWebSocket.readyState === WebSocket.CONNECTING) {
-    // If still connecting, wait for open
-    const oldOnOpen = clientWebSocket.onopen;
-    clientWebSocket.onopen = () => {
-      if (oldOnOpen) oldOnOpen();
-      clientWebSocket.send(JSON.stringify(payload));
-      window.updateSyncStatus(true, "Zsynchronizowano");
-      setTimeout(() => window.updateSyncStatus(true, "Połączony"), 1500);
-    };
+  } else if (clientWebSocket) {
+    clientWebSocket.addEventListener(
+      "open",
+      () => {
+        if (clientWebSocket && clientWebSocket.readyState === WebSocket.OPEN) {
+          clientWebSocket.send(JSON.stringify(payload));
+          window.updateSyncStatus(true, "Zsynchronizowano");
+          setTimeout(() => window.updateSyncStatus(true, "Połączony"), 1500);
+        }
+      },
+      { once: true }
+    );
   }
 };
 

@@ -2,8 +2,10 @@ export class ServerComponent {
   constructor(containerId) {
     this.containerId = containerId;
     this.container = document.getElementById(this.containerId);
+    const savedDomain = localStorage.getItem("syncDomain");
     this.syncUrl =
-      localStorage.getItem("syncServerUrl") || "http://localhost:8000/api/sync";
+      localStorage.getItem("syncServerUrl") ||
+      (savedDomain ? (savedDomain.startsWith("http") ? savedDomain : `http://${savedDomain}/api/sync`) : "http://localhost:2137/api/sync");
     this.syncEnabled = localStorage.getItem("syncEnabled") !== "false"; // Default true
   }
 
@@ -70,7 +72,11 @@ export class ServerComponent {
       this.syncUrl = inputUrl.value.trim();
       this.syncEnabled = toggleSync.checked;
 
+      const cleanDomain = this.syncUrl.replace(/^https?:\/\//i, "").split("/")[0];
       localStorage.setItem("syncServerUrl", this.syncUrl);
+      if (cleanDomain) {
+        localStorage.setItem("syncDomain", cleanDomain);
+      }
       localStorage.setItem("syncEnabled", this.syncEnabled);
 
       await eel.set_sync_config(this.syncUrl, this.syncEnabled)();
