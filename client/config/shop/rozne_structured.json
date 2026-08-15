@@ -1,7 +1,7 @@
 [
   {
     "name": "Opatrunek",
-    "cost_silver": "1",
+    "cost_silver": "4",
     "action_cost": "raz dziennie",
     "description": "można go użyć raz po każdej walce, leczy d4 dmg za każde 10 życia postaci+wis (działa tylko na obrażenia zadane w walce po której zostanie użyte) ",
     "space_taken": "2/10",
@@ -15,7 +15,7 @@
   },
   {
     "name": "Leki",
-    "cost_silver": "4",
+    "cost_silver": "20",
     "action_cost": "10min",
     "description": "leczy połowę max hp po krótkim odpoczynku",
     "space_taken": "1/10",
