@@ -10,6 +10,19 @@ from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
 logger = logging.getLogger(__name__)
 
+# Load .env file manually (no extra dependencies)
+_env_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+if os.path.exists(_env_file):
+    with open(_env_file, "r") as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                key, _, value = line.partition("=")
+                os.environ.setdefault(key.strip(), value.strip())
+
+GM_USERNAME = os.environ.get("GM_USERNAME", "gm")
+GM_PASSWORD = os.environ.get("GM_PASSWORD", "password123")
+
 security = HTTPBasic()
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -83,10 +96,7 @@ def get_current_user(credentials: HTTPBasicCredentials = Depends(security)):
     """
     Basic Auth for the GM dashboard web interface.
     """
-    correct_username = "gm"
-    correct_password = "password123"
-
-    if credentials.username != correct_username or credentials.password != correct_password:
+    if credentials.username != GM_USERNAME or credentials.password != GM_PASSWORD:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect username or password",
@@ -111,3 +121,38 @@ def get_api_key_user(x_api_key: Optional[str] = Header(None)):
             detail="Invalid API key.",
         )
     return x_api_key
+
+
+async def get_basic_or_api_key_user(request: Request):
+    """
+    Accepts either Basic Auth (GM on the dashboard) or X-API-Key (client app).
+    Tries API key first (no browser popup), then falls back to Basic Auth.
+    """
+    # Try API key first
+    api_key = request.headers.get("x-api-key")
+    if api_key:
+        if validate_api_key(api_key):
+            return api_key
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid API key.",
+        )
+
+    # Try Basic Auth
+    auth_header = request.headers.get("authorization", "")
+    if auth_header.lower().startswith("basic "):
+        import base64
+        try:
+            decoded = base64.b64decode(auth_header.split(" ", 1)[1]).decode("utf-8")
+            username, password = decoded.split(":", 1)
+            if username == GM_USERNAME and password == GM_PASSWORD:
+                return username
+        except Exception:
+            pass
+
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Authentication required. Provide X-API-Key header or Basic Auth credentials.",
+        headers={"WWW-Authenticate": "Basic"},
+    )
+

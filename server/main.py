@@ -7,7 +7,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from auth import get_current_user, get_api_key_user, generate_api_key, list_api_keys, revoke_api_key
+from auth import get_current_user, get_api_key_user, get_basic_or_api_key_user, generate_api_key, list_api_keys, revoke_api_key
 from models import PlayerSyncPayload, WagonItem, RemoveWagonItemRequest, GenericResponse
 
 # Configure logging
@@ -278,9 +278,10 @@ async def delete_player(player_name: str, username: str = Depends(get_current_us
 
 
 @app.get("/api/players", response_model=Dict[str, PlayerSyncPayload])
-async def get_all_players(api_key: str = Depends(get_api_key_user)):
+async def get_all_players(user: str = Depends(get_basic_or_api_key_user)):
     """
-    Returns the current state of all players. Protected by API key.
+    Returns the current state of all players.
+    Accepts either Basic Auth (GM dashboard) or API key (client app).
     """
     return load_state()
 
