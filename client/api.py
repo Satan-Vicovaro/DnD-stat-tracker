@@ -308,6 +308,40 @@ def cancel_mana_effects():
     return game_engine.get_character_view_model()
 
 
+import network_config
+
+@eel.expose
+def get_network_config():
+    """Return saved network config (server_domain, api_key) to the frontend."""
+    return network_config.load()
+
+@eel.expose
+def save_network_config(server_domain: str, api_key: str):
+    """Save network config to disk and apply it."""
+    network_config.save({"server_domain": server_domain, "api_key": api_key})
+    # Apply immediately
+    _apply_network_config(server_domain, api_key)
+    return True
+
+def _apply_network_config(server_domain: str, api_key: str):
+    """Apply network config to the running app."""
+    global _api_key
+    _api_key = api_key
+    if hasattr(game_engine, "sync_service") and game_engine.sync_service is not None:
+        url = _build_api_url(server_domain)
+        game_engine.sync_service.set_config(url, True)
+
+def _build_api_url(domain: str) -> str:
+    """Convert a domain string to a full API sync URL (mirrors JS parseServerAddress)."""
+    if not domain or not domain.strip():
+        return ""
+    d = domain.strip()
+    if not d.startswith("http://") and not d.startswith("https://"):
+        d = "http://" + d
+    if d.endswith("/"):
+        d = d[:-1]
+    return d + "/api/sync"
+
 @eel.expose
 def set_sync_config(url: str, enabled: bool):
     """API endpoint to set background sync configuration."""
@@ -325,11 +359,29 @@ def test_sync_connection(url: str):
     return False
 
 def _get_auth_header():
-    return b"Basic " + base64.b64encode(b"gm:password123")
+    return "Basic " + base64.b64encode(b"gm:password123").decode("utf-8")
+
+# Configurable API key for GM endpoints — loaded from disk
+_cfg = network_config.load()
+_api_key = _cfg.get("api_key", "")
+
+@eel.expose
+def set_gm_credentials(username: str, password: str):
+    """Legacy - no longer used."""
+    return True
+
+@eel.expose
+def set_api_key(api_key: str):
+    """API endpoint to set the API key for authenticated GM endpoints."""
+    global _api_key
+    _api_key = api_key
+    network_config.set_value("api_key", api_key)
+    logger.info("API key updated and saved")
+    return True
 
 def _get_auth_headers():
     return {
-        'Authorization': _get_auth_header(),
+        'X-API-Key': _api_key,
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
     }
 

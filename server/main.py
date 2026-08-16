@@ -7,7 +7,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from auth import get_current_user
+from auth import get_current_user, get_api_key_user, generate_api_key, list_api_keys, revoke_api_key
 from models import PlayerSyncPayload, WagonItem, RemoveWagonItemRequest, GenericResponse
 
 # Configure logging
@@ -278,11 +278,36 @@ async def delete_player(player_name: str, username: str = Depends(get_current_us
 
 
 @app.get("/api/players", response_model=Dict[str, PlayerSyncPayload])
-async def get_all_players(username: str = Depends(get_current_user)):
+async def get_all_players(api_key: str = Depends(get_api_key_user)):
     """
-    Returns the current state of all players. Protected by auth.
+    Returns the current state of all players. Protected by API key.
     """
     return load_state()
+
+
+# --- API Key Management (protected by Basic Auth for GM only) ---
+
+@app.post("/api/keys/generate")
+async def api_generate_key(request: Request, username: str = Depends(get_current_user)):
+    """Generate a new API key. Only accessible from the GM dashboard."""
+    body = await request.json() if request.headers.get("content-type") == "application/json" else {}
+    label = body.get("label", "")
+    result = generate_api_key(label)
+    return result
+
+
+@app.get("/api/keys")
+async def api_list_keys(username: str = Depends(get_current_user)):
+    """List all API keys. Only accessible from the GM dashboard."""
+    return list_api_keys()
+
+
+@app.delete("/api/keys/{key}")
+async def api_revoke_key(key: str, username: str = Depends(get_current_user)):
+    """Revoke an API key. Only accessible from the GM dashboard."""
+    if revoke_api_key(key):
+        return {"status": "success", "message": "Key revoked"}
+    raise HTTPException(status_code=404, detail="Key not found")
 
 
 @app.get("/", response_class=HTMLResponse)

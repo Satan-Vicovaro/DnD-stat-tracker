@@ -49,6 +49,16 @@ def main():
     api.game_engine.sync_service = sync_service
     logger.info(f"Engine ready: {api.game_engine.hero.name} level {api.game_engine.hero.level}")
 
+    # Apply saved network config (server address + API key) from disk
+    import network_config
+    cfg = network_config.load()
+    saved_domain = cfg.get("server_domain", "localhost:2137")
+    saved_api_key = cfg.get("api_key", "")
+    if saved_domain:
+        url = api._build_api_url(saved_domain)
+        sync_service.set_config(url, True)
+        logger.info(f"Loaded network config: server={saved_domain}")
+
     logger.info("Initializing Eel application...")
     eel.init("web")
 

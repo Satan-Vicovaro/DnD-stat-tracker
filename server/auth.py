@@ -1,17 +1,91 @@
-from fastapi import Depends, HTTPException, status
+import os
+import json
+import secrets
+import time
+import logging
+from typing import Optional
+
+from fastapi import Depends, HTTPException, Header, Request, status
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
+
+logger = logging.getLogger(__name__)
 
 security = HTTPBasic()
 
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+API_KEYS_FILE = os.path.join(BASE_DIR, "data", "api_keys.json")
+
+# --- API Key Storage ---
+
+def _load_api_keys() -> dict:
+    """Load API keys from disk."""
+    if os.path.exists(API_KEYS_FILE):
+        try:
+            with open(API_KEYS_FILE, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception as e:
+            logger.error(f"Error loading API keys: {e}")
+    return {}
+
+
+def _save_api_keys(keys: dict):
+    """Save API keys to disk."""
+    os.makedirs(os.path.dirname(API_KEYS_FILE), exist_ok=True)
+    with open(API_KEYS_FILE, "w", encoding="utf-8") as f:
+        json.dump(keys, f, ensure_ascii=False, indent=2)
+
+
+def generate_api_key(label: str = "") -> dict:
+    """Generate a new API key and save it."""
+    key = secrets.token_urlsafe(32)
+    keys = _load_api_keys()
+    keys[key] = {
+        "label": label or f"Key {len(keys) + 1}",
+        "created_at": time.time(),
+    }
+    _save_api_keys(keys)
+    return {"key": key, "label": keys[key]["label"], "created_at": keys[key]["created_at"]}
+
+
+def revoke_api_key(key: str) -> bool:
+    """Revoke an existing API key."""
+    keys = _load_api_keys()
+    if key in keys:
+        del keys[key]
+        _save_api_keys(keys)
+        return True
+    return False
+
+
+def list_api_keys() -> list:
+    """List all API keys (with masked values)."""
+    keys = _load_api_keys()
+    result = []
+    for key, meta in keys.items():
+        result.append({
+            "key": key[:8] + "..." + key[-4:],
+            "full_key": key,
+            "label": meta.get("label", ""),
+            "created_at": meta.get("created_at", 0),
+        })
+    return result
+
+
+def validate_api_key(key: str) -> bool:
+    """Check if an API key is valid."""
+    keys = _load_api_keys()
+    return key in keys
+
+
+# --- Auth Dependencies ---
+
 def get_current_user(credentials: HTTPBasicCredentials = Depends(security)):
     """
-    Placeholder for authentication.
-    In the future, we can implement JWT or proper session-based auth here.
-    For now, we can just hardcode a GM user or return a dummy user.
+    Basic Auth for the GM dashboard web interface.
     """
     correct_username = "gm"
     correct_password = "password123"
-    
+
     if credentials.username != correct_username or credentials.password != correct_password:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -19,3 +93,21 @@ def get_current_user(credentials: HTTPBasicCredentials = Depends(security)):
             headers={"WWW-Authenticate": "Basic"},
         )
     return credentials.username
+
+
+def get_api_key_user(x_api_key: Optional[str] = Header(None)):
+    """
+    API Key auth for client app access to protected endpoints.
+    Checks the X-API-Key header.
+    """
+    if not x_api_key:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing API key. Provide X-API-Key header.",
+        )
+    if not validate_api_key(x_api_key):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid API key.",
+        )
+    return x_api_key

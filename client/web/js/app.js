@@ -471,13 +471,25 @@ window.onload = async () => {
   });
 
   const inputConnUrl = document.getElementById("conn-input-url");
+  const inputApiKey = document.getElementById("conn-input-apikey");
   const btnConnSave = document.getElementById("btn-conn-save");
   const btnConnTest = document.getElementById("btn-conn-test");
   const connTestResult = document.getElementById("conn-test-result");
 
-  const savedDomain = localStorage.getItem("syncDomain") || "localhost:2137";
-
-  inputConnUrl.value = savedDomain;
+  // Load saved config from Python backend (disk file)
+  (async () => {
+    try {
+      const cfg = await eel.get_network_config()();
+      if (cfg) {
+        inputConnUrl.value = cfg.server_domain || "localhost:2137";
+        inputApiKey.value = cfg.api_key || "";
+      }
+    } catch (e) {
+      // Fallback to localStorage for backwards compat
+      inputConnUrl.value = localStorage.getItem("syncDomain") || "localhost:2137";
+      inputApiKey.value = localStorage.getItem("gmApiKey") || "";
+    }
+  })();
 
   function formatUrl(domain) {
     if (!domain || !domain.trim()) return "";
@@ -494,8 +506,14 @@ window.onload = async () => {
         clientWebSocket = null;
       }
 
-      const domain = localStorage.getItem("syncDomain") || localStorage.getItem("syncServerUrl") || "localhost:2137";
-      await eel.set_sync_config(formatUrl(domain), true)();
+      try {
+        const cfg = await eel.get_network_config()();
+        const domain = cfg ? cfg.server_domain : (localStorage.getItem("syncDomain") || "localhost:2137");
+        await eel.set_sync_config(formatUrl(domain), true)();
+      } catch (e) {
+        const domain = localStorage.getItem("syncDomain") || "localhost:2137";
+        await eel.set_sync_config(formatUrl(domain), true)();
+      }
 
       const charData = await eel.get_character()();
       if (charData && charData.name) {
@@ -506,16 +524,21 @@ window.onload = async () => {
     });
   }
 
-  if (savedDomain) {
-    eel.set_sync_config(formatUrl(savedDomain), true)();
-  }
+  // Config is already applied at startup by main.py, no need to call set_sync_config here
 
   btnConnSave.addEventListener("click", async () => {
     const domain = inputConnUrl.value.trim();
+    const apiKey = inputApiKey.value.trim();
 
+    // Save to Python backend (persists to disk)
+    await eel.save_network_config(domain, apiKey)();
+
+    // Also update localStorage for backwards compat
     localStorage.setItem("syncDomain", domain);
     localStorage.setItem("syncServerUrl", formatUrl(domain));
+    localStorage.setItem("gmApiKey", apiKey);
 
+    // Also apply sync URL immediately via the existing path
     const fullUrl = formatUrl(domain);
     await eel.set_sync_config(fullUrl, true)();
 
