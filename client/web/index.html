@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en">
-  <head>
+
+<head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>RPG Dashboard</title>
@@ -15,721 +16,550 @@
     <!-- Include Lucide Icons -->
     <script src="https://unpkg.com/lucide@latest"></script>
     <style>
-      :root {
-        --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-        --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
-      }
-
-      /* Focus Ring Accessibility */
-      :focus-visible {
-        outline: 2px solid #f59e0b !important;
-        outline-offset: 2px !important;
-      }
-
-      /* Micro-interactions & animations (Emil Kowalski Design Eng) */
-      button, .btn-interactive {
-        transition: transform 160ms var(--ease-out), background-color 160ms ease, opacity 160ms ease, border-color 160ms ease;
-      }
-      button:active:not(:disabled), .btn-interactive:active:not(:disabled) {
-        transform: scale(0.97) !important;
-      }
-
-      @media (prefers-reduced-motion: reduce) {
-        *, ::before, ::after {
-          animation-duration: 0.01ms !important;
-          animation-iteration-count: 1 !important;
-          transition-duration: 0.01ms !important;
-          scroll-behavior: auto !important;
+        :root {
+            --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+            --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
         }
-        button:active:not(:disabled), .btn-interactive:active:not(:disabled) {
-          transform: none !important;
+
+        /* Focus Ring Accessibility */
+        :focus-visible {
+            outline: 2px solid #f59e0b !important;
+            outline-offset: 2px !important;
         }
-      }
 
-      .modal-content-transition {
-        transition: transform 200ms var(--ease-out), opacity 200ms ease-out;
-      }
+        /* Micro-interactions & animations (Emil Kowalski Design Eng) */
+        button,
+        .btn-interactive {
+            transition: transform 160ms var(--ease-out), background-color 160ms ease, opacity 160ms ease, border-color 160ms ease;
+        }
 
-      .gm-readonly #app-character button,
-      .gm-readonly #app-character input,
-      .gm-readonly #app-character select,
-      .gm-readonly #app-character textarea {
-        pointer-events: none;
-        opacity: 0.7;
-      }
-      /* But keep the main tabs clickable so GM can switch tabs */
-      .gm-readonly #main-tabs button {
-        pointer-events: auto;
-        opacity: 1;
-      }
-      /* GM Mode visibility overrides */
-      .gm-readonly #btn-undo,
-      .gm-readonly #btn-redo,
-      .gm-readonly #shortcut-hints,
-      .gm-readonly #btn-player-exit-view {
-        display: none !important;
-      }
-      body:not(.gm-readonly) #btn-gm-exit-view,
-      body:not(.gm-readonly) #btn-gm-refresh,
-      body:not(.gm-readonly) #gm-view-status {
-        display: none !important;
-      }
-      /* Keep the GM buttons clickable */
-      .gm-readonly #btn-gm-exit-view,
-      .gm-readonly #btn-gm-refresh,
-      .gm-readonly #btn-reconnect-sync {
-        pointer-events: auto !important;
-        opacity: 1 !important;
-      }
+        button:active:not(:disabled),
+        .btn-interactive:active:not(:disabled) {
+            transform: scale(0.97) !important;
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+
+            *,
+            ::before,
+            ::after {
+                animation-duration: 0.01ms !important;
+                animation-iteration-count: 1 !important;
+                transition-duration: 0.01ms !important;
+                scroll-behavior: auto !important;
+            }
+
+            button:active:not(:disabled),
+            .btn-interactive:active:not(:disabled) {
+                transform: none !important;
+            }
+        }
+
+        .modal-content-transition {
+            transition: transform 200ms var(--ease-out), opacity 200ms ease-out;
+        }
+
+        .gm-readonly #app-character button,
+        .gm-readonly #app-character input,
+        .gm-readonly #app-character select,
+        .gm-readonly #app-character textarea {
+            pointer-events: none;
+            opacity: 0.7;
+        }
+
+        /* But keep the main tabs clickable so GM can switch tabs */
+        .gm-readonly #main-tabs button {
+            pointer-events: auto;
+            opacity: 1;
+        }
+
+        /* GM Mode visibility overrides */
+        .gm-readonly #btn-undo,
+        .gm-readonly #btn-redo,
+        .gm-readonly #shortcut-hints,
+        .gm-readonly #btn-player-exit-view {
+            display: none !important;
+        }
+
+        body:not(.gm-readonly) #btn-gm-exit-view,
+        body:not(.gm-readonly) #btn-gm-refresh,
+        body:not(.gm-readonly) #gm-view-status {
+            display: none !important;
+        }
+
+        /* Keep the GM buttons clickable */
+        .gm-readonly #btn-gm-exit-view,
+        .gm-readonly #btn-gm-refresh,
+        .gm-readonly #btn-reconnect-sync {
+            pointer-events: auto !important;
+            opacity: 1 !important;
+        }
 
         /* --- Print Styles --- */
-      @media print {
-        @page {
-          margin: 0; /* Removes default browser white margins & headers/footers */
-          size: auto; 
-        }
+        @media print {
+            @page {
+                margin: 0;
+                /* Removes default browser white margins & headers/footers */
+                size: auto;
+            }
 
-        /* Hide all the UI we don't want to print */
-        #app-selection,
-        #app-connection,
-        #app-gm,
-        .sticky.top-0, /* toolbar ribbon */
-        #main-tabs, /* tab buttons */
-        #undo-toast {
-          display: none !important;
-        }
+            /* Hide all the UI we don't want to print */
+            #app-selection,
+            #app-connection,
+            #app-gm,
+            .sticky.top-0,
+            /* toolbar ribbon */
+            #main-tabs,
+            /* tab buttons */
+            #undo-toast {
+                display: none !important;
+            }
 
-        /* Ensure the main app container shows up and uses full width */
-        #app-character {
-          display: block !important;
-          padding: 0 !important;
-          margin: 0 !important;
-          width: 100% !important;
-        }
+            /* Ensure the main app container shows up and uses full width */
+            #app-character {
+                display: block !important;
+                padding: 0 !important;
+                margin: 0 !important;
+                width: 100% !important;
+            }
 
-        /* Show only necessary tabs (Character, Items) */
-        #tab-content-character,
-        #tab-content-items {
-          display: block !important;
-          width: 100% !important;
-          page-break-after: always;
-          margin-bottom: 0;
-          padding: 0 !important;
-          box-sizing: border-box;
-        }
-        #tab-content-items {
-          page-break-after: auto; /* Last printed tab */
-        }
+            /* Show only necessary tabs (Character, Items) */
+            #tab-content-character,
+            #tab-content-items {
+                display: block !important;
+                width: 100% !important;
+                page-break-after: always;
+                margin-bottom: 0;
+                padding: 0 !important;
+                box-sizing: border-box;
+            }
 
-        #tab-content-shop,
-        #tab-content-fight,
-        #tab-content-notes {
-          display: none !important;
-        }
+            #tab-content-items {
+                page-break-after: auto;
+                /* Last printed tab */
+            }
 
-        /* Unravel details inside item cards */
-        details {
-          display: block !important;
-        }
-        details > *:not(summary) {
-          display: block !important;
-        }
+            #tab-content-shop,
+            #tab-content-fight,
+            #tab-content-notes {
+                display: none !important;
+            }
 
-        /* Make item cards take full width or stack nicely instead of inline shrinking */
-        #inventory-view-container > div {
-          display: block !important;
+            /* Unravel details inside item cards */
+            details {
+                display: block !important;
+            }
+
+            details>*:not(summary) {
+                display: block !important;
+            }
+
+            /* Make item cards take full width or stack nicely instead of inline shrinking */
+            #inventory-view-container>div {
+                display: block !important;
+            }
+
+            /* Keep background colors exactly as they are on screen */
+
+            * {
+                -webkit-print-color-adjust: exact !important;
+                color-adjust: exact !important;
+                print-color-adjust: exact !important;
+            }
         }
-        
-        /* Keep background colors exactly as they are on screen */
-        
-        * {
-          -webkit-print-color-adjust: exact !important;
-          color-adjust: exact !important;
-          print-color-adjust: exact !important;
-        }
-      }
     </style>
-  </head>
-  <body
-    class="bg-gray-900 text-slate-100 min-h-screen font-sans m-0"
-  >
+</head>
+
+<body class="bg-gray-900 text-slate-100 min-h-screen font-sans m-0">
     <!-- ─── Initial Selection Screen ─────────────────────────────────────────────────── -->
-    <div
-      id="app-selection"
-      class="flex flex-col items-center justify-center min-h-screen w-full relative overflow-hidden bg-gradient-to-br from-gray-950 via-gray-900 to-slate-900"
-    >
-      <!-- background decorations -->
-      <div
-        class="absolute top-0 left-0 w-full h-full overflow-hidden pointer-events-none"
-      >
-        <div
-          class="absolute top-[-10%] left-[-10%] w-96 h-96 bg-amber-600/15 rounded-full blur-3xl"
-        ></div>
-        <div
-          class="absolute bottom-[-10%] right-[-10%] w-96 h-96 bg-emerald-600/15 rounded-full blur-3xl"
-        ></div>
-      </div>
+    <div id="app-selection"
+        class="flex flex-col items-center justify-center min-h-screen w-full relative overflow-hidden bg-gradient-to-br from-gray-950 via-gray-900 to-slate-900">
+        <!-- background decorations -->
+        <div class="absolute top-0 left-0 w-full h-full overflow-hidden pointer-events-none">
+            <div class="absolute top-[-10%] left-[-10%] w-96 h-96 bg-amber-600/15 rounded-full blur-3xl"></div>
+            <div class="absolute bottom-[-10%] right-[-10%] w-96 h-96 bg-emerald-600/15 rounded-full blur-3xl"></div>
+        </div>
 
-      <h1
-        class="text-6xl font-black mb-4 text-amber-400 drop-shadow-xl z-10 text-center tracking-tight"
-      >
-        Kajzer RPG
-      </h1>
-      <p class="text-gray-400 mb-12 z-10 text-xl font-light">
-        Wybierz moduł do uruchomienia
-      </p>
+        <h1 class="text-6xl font-black mb-4 text-amber-400 drop-shadow-xl z-10 text-center tracking-tight">
+            Kajzer RPG
+        </h1>
+        <p class="text-gray-400 mb-12 z-10 text-xl font-light">
+            Wybierz moduł do uruchomienia
+        </p>
 
-      <div class="flex gap-8 z-10">
-        <!-- Character Button -->
-        <button
-          id="btn-select-character"
-          class="group relative flex flex-col items-center justify-center w-64 h-64 bg-gray-800/60 backdrop-blur-md border border-gray-700/50 rounded-3xl shadow-xl hover:shadow-indigo-500/20 hover:border-indigo-500/50 transition-all duration-300 hover:-translate-y-2 overflow-hidden"
-        >
-          <div
-            class="absolute inset-0 bg-gradient-to-t from-indigo-900/40 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300"
-          ></div>
-          <svg
-            class="w-16 h-16 text-indigo-400 mb-4 group-hover:scale-110 transition-transform duration-300"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.5"
-            viewBox="0 0 24 24"
-          >
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              d="M15.75 6a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0ZM4.501 20.118a7.5 7.5 0 0 1 14.998 0A17.933 17.933 0 0 1 12 21.75c-2.676 0-5.216-.584-7.499-1.632Z"
-            />
-          </svg>
-          <span
-            class="text-2xl font-bold text-gray-200 group-hover:text-white transition-colors"
-            >Postać</span
-          >
-          <span class="text-sm text-gray-500 mt-2"
-            >Karta Postaci i Ekwipunek</span
-          >
-        </button>
+        <div class="flex gap-8 z-10">
+            <!-- Character Button -->
+            <button id="btn-select-character"
+                class="group relative flex flex-col items-center justify-center w-64 h-64 bg-gray-800/60 backdrop-blur-md border border-gray-700/50 rounded-3xl shadow-xl hover:shadow-indigo-500/20 hover:border-indigo-500/50 transition-all duration-300 hover:-translate-y-2 overflow-hidden">
+                <div
+                    class="absolute inset-0 bg-gradient-to-t from-indigo-900/40 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300">
+                </div>
+                <svg class="w-16 h-16 text-indigo-400 mb-4 group-hover:scale-110 transition-transform duration-300"
+                    fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round"
+                        d="M15.75 6a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0ZM4.501 20.118a7.5 7.5 0 0 1 14.998 0A17.933 17.933 0 0 1 12 21.75c-2.676 0-5.216-.584-7.499-1.632Z" />
+                </svg>
+                <span class="text-2xl font-bold text-gray-200 group-hover:text-white transition-colors">Postać</span>
+                <span class="text-sm text-gray-500 mt-2">Karta Postaci i Ekwipunek</span>
+            </button>
 
-        <!-- GM Button -->
-        <button
-          id="btn-select-gm"
-          class="group relative flex flex-col items-center justify-center w-64 h-64 bg-gray-800/60 backdrop-blur-md border border-gray-700/50 rounded-3xl shadow-xl hover:shadow-emerald-500/20 hover:border-emerald-500/50 transition-all duration-300 hover:-translate-y-2 overflow-hidden"
-        >
-          <div
-            class="absolute inset-0 bg-gradient-to-t from-emerald-900/40 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300"
-          ></div>
-          <svg
-            class="w-16 h-16 text-emerald-400 mb-4 group-hover:scale-110 transition-transform duration-300"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.5"
-            viewBox="0 0 24 24"
-          >
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              d="M12 21v-8.25M15.75 21v-8.25M8.25 21v-8.25M3 9l9-6 9 6m-1.5 12V10.332A48.315 48.315 0 0 0 12 9.75c-2.551 0-5.056.2-7.5.582V21M3 21h18M12 6.75h.008v.008H12V6.75Z"
-            />
-          </svg>
-          <span
-            class="text-2xl font-bold text-gray-200 group-hover:text-white transition-colors"
-            >Mistrz Gry</span
-          >
-          <span class="text-sm text-gray-500 mt-2">Panel Sterowania Grą</span>
-        </button>
+            <!-- GM Button -->
+            <button id="btn-select-gm"
+                class="group relative flex flex-col items-center justify-center w-64 h-64 bg-gray-800/60 backdrop-blur-md border border-gray-700/50 rounded-3xl shadow-xl hover:shadow-emerald-500/20 hover:border-emerald-500/50 transition-all duration-300 hover:-translate-y-2 overflow-hidden">
+                <div
+                    class="absolute inset-0 bg-gradient-to-t from-emerald-900/40 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300">
+                </div>
+                <svg class="w-16 h-16 text-emerald-400 mb-4 group-hover:scale-110 transition-transform duration-300"
+                    fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round"
+                        d="M12 21v-8.25M15.75 21v-8.25M8.25 21v-8.25M3 9l9-6 9 6m-1.5 12V10.332A48.315 48.315 0 0 0 12 9.75c-2.551 0-5.056.2-7.5.582V21M3 21h18M12 6.75h.008v.008H12V6.75Z" />
+                </svg>
+                <span class="text-2xl font-bold text-gray-200 group-hover:text-white transition-colors">Mistrz
+                    Gry</span>
+                <span class="text-sm text-gray-500 mt-2">Panel Sterowania Grą</span>
+            </button>
 
-        <!-- Connection Button -->
-        <button
-          id="btn-select-connection"
-          class="group relative flex flex-col items-center justify-center w-64 h-64 bg-gray-800/60 backdrop-blur-md border border-gray-700/50 rounded-3xl shadow-xl hover:shadow-blue-500/20 hover:border-blue-500/50 transition-all duration-300 hover:-translate-y-2 overflow-hidden"
-        >
-          <div
-            class="absolute inset-0 bg-gradient-to-t from-blue-900/40 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300"
-          ></div>
-          <svg
-            class="w-16 h-16 text-blue-400 mb-4 group-hover:scale-110 transition-transform duration-300"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.5"
-            viewBox="0 0 24 24"
-          >
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              d="M13.19 8.688a4.5 4.5 0 0 1 1.242 7.244l-4.5 4.5a4.5 4.5 0 0 1-6.364-6.364l1.757-1.757m13.35-.622 1.757-1.757a4.5 4.5 0 0 0-6.364-6.364l-4.5 4.5a4.5 4.5 0 0 0 1.242 7.244"
-            />
-          </svg>
-          <span
-            class="text-2xl font-bold text-gray-200 group-hover:text-white transition-colors"
-            >Sieć</span
-          >
-          <span class="text-sm text-gray-500 mt-2">Ustawienia Połączenia</span>
-        </button>
-      </div>
+            <!-- Connection Button -->
+            <button id="btn-select-connection"
+                class="group relative flex flex-col items-center justify-center w-64 h-64 bg-gray-800/60 backdrop-blur-md border border-gray-700/50 rounded-3xl shadow-xl hover:shadow-blue-500/20 hover:border-blue-500/50 transition-all duration-300 hover:-translate-y-2 overflow-hidden">
+                <div
+                    class="absolute inset-0 bg-gradient-to-t from-blue-900/40 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300">
+                </div>
+                <svg class="w-16 h-16 text-blue-400 mb-4 group-hover:scale-110 transition-transform duration-300"
+                    fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round"
+                        d="M13.19 8.688a4.5 4.5 0 0 1 1.242 7.244l-4.5 4.5a4.5 4.5 0 0 1-6.364-6.364l1.757-1.757m13.35-.622 1.757-1.757a4.5 4.5 0 0 0-6.364-6.364l-4.5 4.5a4.5 4.5 0 0 0 1.242 7.244" />
+                </svg>
+                <span class="text-2xl font-bold text-gray-200 group-hover:text-white transition-colors">Sieć</span>
+                <span class="text-sm text-gray-500 mt-2">Ustawienia Połączenia</span>
+            </button>
+        </div>
     </div>
 
     <!-- ─── Connection Panel ─────────────────────────────────────────────────── -->
-    <div
-      id="app-connection"
-      class="hidden min-h-screen flex-col items-center justify-center bg-gray-900 w-full relative p-8"
-    >
-      <div
-        class="bg-gray-800 rounded-xl p-8 border border-gray-700 shadow-2xl w-full max-w-lg"
-      >
-        <h2 class="text-2xl font-bold text-white mb-8 flex items-center gap-3">
-          <svg
-            class="w-8 h-8 text-blue-400"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            viewBox="0 0 24 24"
-          >
-            <path
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              d="M13.19 8.688a4.5 4.5 0 0 1 1.242 7.244l-4.5 4.5a4.5 4.5 0 0 1-6.364-6.364l1.757-1.757m13.35-.622 1.757-1.757a4.5 4.5 0 0 0-6.364-6.364l-4.5 4.5a4.5 4.5 0 0 0 1.242 7.244"
-            />
-          </svg>
-          Ustawienia Sieci
-        </h2>
+    <div id="app-connection"
+        class="hidden min-h-screen flex-col items-center justify-center bg-gray-900 w-full relative p-8">
+        <div class="bg-gray-800 rounded-xl p-8 border border-gray-700 shadow-2xl w-full max-w-lg">
+            <h2 class="text-2xl font-bold text-white mb-8 flex items-center gap-3">
+                <svg class="w-8 h-8 text-blue-400" fill="none" stroke="currentColor" stroke-width="2"
+                    viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round"
+                        d="M13.19 8.688a4.5 4.5 0 0 1 1.242 7.244l-4.5 4.5a4.5 4.5 0 0 1-6.364-6.364l1.757-1.757m13.35-.622 1.757-1.757a4.5 4.5 0 0 0-6.364-6.364l-4.5 4.5a4.5 4.5 0 0 0 1.242 7.244" />
+                </svg>
+                Ustawienia Sieci
+            </h2>
 
-        <div class="space-y-8">
-          <!-- URL Input -->
-          <div>
-            <label class="block text-sm font-semibold text-gray-300 mb-2"
-              >Adres Serwera (np. 192.168.1.5:8000 lub domena)</label
-            >
-            <input
-              type="text"
-              id="conn-input-url"
-              class="w-full bg-gray-900 border border-gray-600 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors"
-              placeholder="localhost:2137"
-            />
-          </div>
+            <div class="space-y-8">
+                <!-- URL Input -->
+                <div>
+                    <label class="block text-sm font-semibold text-gray-300 mb-2">Adres Serwera (np. 192.168.1.5:8000
+                        lub domena)</label>
+                    <input type="text" id="conn-input-url"
+                        class="w-full bg-gray-900 border border-gray-600 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors"
+                        placeholder="localhost:2137" />
+                </div>
 
-          <!-- API Key -->
-          <div>
-            <label class="block text-sm font-semibold text-gray-300 mb-2"
-              >Klucz API (z panelu Mistrza Gry)</label
-            >
-            <input
-              type="text"
-              id="conn-input-apikey"
-              class="w-full bg-gray-900 border border-gray-600 rounded-lg px-4 py-3 text-white font-mono text-sm focus:outline-none focus:border-amber-500 focus:ring-1 focus:ring-amber-500 transition-colors"
-              placeholder="Wklej klucz API z panelu GM..."
-              spellcheck="false"
-              autocomplete="off"
-            />
-            <p class="text-xs text-gray-500 mt-1.5">Klucz wygenerujesz na stronie serwera GM (Panel Mistrza Gry → Klucze API)</p>
-          </div>
+                <!-- API Key -->
+                <div>
+                    <label class="block text-sm font-semibold text-gray-300 mb-2">Klucz API</label>
+                    <input type="text" id="conn-input-apikey"
+                        class="w-full bg-gray-900 border border-gray-600 rounded-lg px-4 py-3 text-white font-mono text-sm focus:outline-none focus:border-amber-500 focus:ring-1 focus:ring-amber-500 transition-colors"
+                        placeholder="Wklej klucz API z panelu GM..." spellcheck="false" autocomplete="off" />
+                    <p class="text-xs text-gray-500 mt-1.5">Klucz wygenerujesz na stronie serwera GM </p>
+                </div>
 
 
-          <!-- Actions -->
-          <div class="pt-4 flex flex-col gap-4">
-            <button
-              id="btn-conn-save"
-              class="w-full bg-blue-600 hover:bg-blue-700 text-white px-6 py-3 rounded-lg font-bold transition-colors flex items-center justify-center gap-2 shadow-lg hover:shadow-blue-500/20"
-            >
-              <svg
-                class="w-5 h-5"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  d="M4.5 12.75l6 6 9-13.5"
-                />
-              </svg>
-              Zapisz i Połącz
-            </button>
-            <div class="flex gap-4">
-              <button
-                id="btn-conn-test"
-                class="flex-1 bg-gray-700 hover:bg-gray-600 text-white px-4 py-2 rounded-lg font-semibold transition-colors disabled:opacity-50"
-              >
-                Testuj połączenie
-              </button>
-              <button
-                id="btn-conn-back"
-                class="flex-1 bg-gray-800 hover:bg-gray-700 border border-gray-600 text-white px-4 py-2 rounded-lg font-semibold transition-colors"
-              >
-                Powrót
-              </button>
+                <!-- Actions -->
+                <div class="pt-4 flex flex-col gap-4">
+                    <button id="btn-conn-save"
+                        class="w-full bg-blue-600 hover:bg-blue-700 text-white px-6 py-3 rounded-lg font-bold transition-colors flex items-center justify-center gap-2 shadow-lg hover:shadow-blue-500/20">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5" />
+                        </svg>
+                        Zapisz i Połącz
+                    </button>
+                    <div class="flex gap-4">
+                        <button id="btn-conn-test"
+                            class="flex-1 bg-gray-700 hover:bg-gray-600 text-white px-4 py-2 rounded-lg font-semibold transition-colors disabled:opacity-50">
+                            Testuj połączenie
+                        </button>
+                        <button id="btn-conn-back"
+                            class="flex-1 bg-gray-800 hover:bg-gray-700 border border-gray-600 text-white px-4 py-2 rounded-lg font-semibold transition-colors">
+                            Powrót
+                        </button>
+                    </div>
+                </div>
+                <div id="conn-test-result" class="text-center text-sm font-semibold hidden mt-2"></div>
             </div>
-          </div>
-          <div
-            id="conn-test-result"
-            class="text-center text-sm font-semibold hidden mt-2"
-          ></div>
         </div>
-      </div>
     </div>
 
     <!-- ─── GM Panel ─────────────────────────────────────────────────────────── -->
-    <div
-      id="app-gm"
-      class="hidden min-h-screen flex-col items-center bg-slate-950 w-full relative p-8"
-    >
-      <div class="flex items-center justify-between w-full max-w-[1600px] mx-auto mb-8">
-        <div>
-          <h1 class="text-4xl font-black text-amber-400 tracking-wide">Panel Mistrza Gry</h1>
-          <p class="text-sm text-slate-400 font-medium mt-1">Podgląd i stan wszystkich graczy na żywo</p>
+    <div id="app-gm" class="hidden min-h-screen flex-col items-center bg-slate-950 w-full relative p-8">
+        <div class="flex items-center justify-between w-full max-w-[1600px] mx-auto mb-8">
+            <div>
+                <h1 class="text-4xl font-black text-amber-400 tracking-wide">Panel Mistrza Gry</h1>
+                <p class="text-sm text-slate-400 font-medium mt-1">Podgląd i stan wszystkich graczy na żywo</p>
+            </div>
+            <div class="flex gap-4">
+                <button id="btn-gm-refresh-list"
+                    class="px-6 py-2.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-xl text-amber-300 font-bold transition-all shadow-md active:scale-95 text-sm">
+                    Odśwież listę
+                </button>
+                <button id="btn-gm-back"
+                    class="px-6 py-2.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-xl text-slate-300 font-bold transition-all shadow-lg hover:shadow-slate-500/10 flex items-center gap-2 active:scale-95 text-sm">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round"
+                            d="M9 15 3 9m0 0 6-6M3 9h12a6 6 0 0 1 0 12h-3" />
+                    </svg>
+                    Powrót
+                </button>
+            </div>
         </div>
-        <div class="flex gap-4">
-          <button
-            id="btn-gm-refresh-list"
-            class="px-6 py-2.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-xl text-amber-300 font-bold transition-all shadow-md active:scale-95 text-sm"
-          >
-            Odśwież listę
-          </button>
-          <button
-            id="btn-gm-back"
-            class="px-6 py-2.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-xl text-slate-300 font-bold transition-all shadow-lg hover:shadow-slate-500/10 flex items-center gap-2 active:scale-95 text-sm"
-          >
-            <svg
-              class="w-4 h-4"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2.5"
-              viewBox="0 0 24 24"
-            >
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                d="M9 15 3 9m0 0 6-6M3 9h12a6 6 0 0 1 0 12h-3"
-              />
-            </svg>
-            Powrót
-          </button>
+        <div id="gm-players-grid" class="flex flex-col space-y-4 w-full max-w-[1600px] mx-auto">
+            <div
+                class="text-slate-400 text-center py-20 animate-pulse bg-slate-900/60 rounded-xl border border-slate-800">
+                Ładowanie graczy...
+            </div>
         </div>
-      </div>
-      <div
-        id="gm-players-grid"
-        class="flex flex-col space-y-4 w-full max-w-[1600px] mx-auto"
-      >
-        <div
-          class="text-slate-400 text-center py-20 animate-pulse bg-slate-900/60 rounded-xl border border-slate-800"
-        >
-          Ładowanie graczy...
-        </div>
-      </div>
     </div>
 
     <!-- ─── Character Dashboard ─────────────────────────────────────────────────── -->
     <div id="app-character" class="hidden w-full p-8 relative">
-      <!-- ─── Toolbar ─────────────────────────────────────────────────── -->
-      <div class="sticky top-0 z-50 mb-6 w-3/4 mx-auto">
-        <div
-          class="bg-slate-900/90 backdrop-blur-md border border-slate-800 rounded-xl px-4 py-2.5 flex items-center gap-3 shadow-xl"
-        >
-          <!-- Player Exit View button -->
-          <button
-            id="btn-player-exit-view"
-            title="Powrót do menu"
-            class="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-bold bg-slate-800 text-slate-300 border border-slate-700 transition-all duration-150 select-none cursor-pointer hover:bg-slate-700 hover:text-white active:scale-95 shadow-sm"
-          >
-            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 15 3 9m0 0 6-6M3 9h12a6 6 0 0 1 0 12h-3"/></svg>
-            Powrót
-          </button>
-
-          <!-- GM Exit View button -->
-          <button
-            id="btn-gm-exit-view"
-            title="Wyjdź z podglądu"
-            class="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-bold bg-rose-950/60 text-rose-300 border border-rose-500/50 transition-all duration-150 select-none cursor-pointer hover:bg-rose-900 hover:text-white active:scale-95 shadow-sm"
-          >
-            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 15 3 9m0 0 6-6M3 9h12a6 6 0 0 1 0 12h-3"/></svg>
-            Wyjdź
-          </button>
-
-          <!-- Undo button -->
-          <button
-            id="btn-undo"
-            disabled
-            title="Cofnij ostatnią akcję (Ctrl+Z)"
-            class="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-bold bg-slate-950 text-slate-500 disabled:opacity-50 border border-slate-800 transition-all duration-150 select-none cursor-not-allowed enabled:cursor-pointer enabled:text-amber-300 enabled:bg-slate-800 enabled:border-amber-500/50 active:scale-95"
-          >
-            <svg
-              class="w-4 h-4 shrink-0"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2.5"
-              viewBox="0 0 24 24"
-            >
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                d="M9 15 3 9m0 0 6-6M3 9h12a6 6 0 0 1 0 12h-3"
-              />
-            </svg>
-            Cofnij
-          </button>
-
-          <!-- Load Saves button -->
-          <button
-            id="btn-load-saves"
-            title="Wczytaj zapisaną grę"
-            class="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-bold bg-slate-800 text-amber-300 border border-amber-500/50 transition-all duration-150 select-none cursor-pointer hover:bg-slate-700 hover:text-white active:scale-95 ml-2 shadow-sm"
-          >
-            <svg
-              class="w-4 h-4 shrink-0"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2.5"
-              viewBox="0 0 24 24"
-            >
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3"
-              />
-            </svg>
-            Wczytaj
-          </button>
-
-          <!-- Redo button -->
-          <button
-            id="btn-redo"
-            disabled
-            title="Ponów akcję (Ctrl+Y)"
-            class="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-bold bg-slate-950 text-slate-500 disabled:opacity-50 border border-slate-800 transition-all duration-150 select-none cursor-not-allowed enabled:cursor-pointer enabled:text-amber-300 enabled:bg-slate-800 enabled:border-amber-500/50 active:scale-95"
-          >
-            <svg
-              class="w-4 h-4 shrink-0"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2.5"
-              viewBox="0 0 24 24"
-            >
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                d="m15 15 6-6m0 0-6-6m6 6H9a6 6 0 0 0 0 12h3"
-              />
-            </svg>
-            Ponów
-          </button>
-
-          <!-- Export PDF button -->
-          <button
-            id="btn-export-pdf"
-            title="Eksportuj wszystkie zakładki do PDF"
-            class="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-bold bg-slate-800 text-slate-300 border border-slate-700 transition-all duration-150 select-none cursor-pointer hover:bg-slate-700 hover:text-white active:scale-95 ml-2"
-          >
-            <svg
-              class="w-4 h-4 shrink-0"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2.5"
-              viewBox="0 0 24 24"
-            >
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3"
-              />
-            </svg>
-            Eksport PDF
-          </button>
-
-          <!-- GM Refresh Button -->
-          <button
-            id="btn-gm-refresh"
-            title="Odśwież"
-            class="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-bold bg-emerald-950/60 text-emerald-300 border border-emerald-500/50 transition-all duration-150 select-none cursor-pointer hover:bg-emerald-900 hover:text-white active:scale-95 shadow-sm"
-          >
-            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99"/></svg>
-            Odśwież
-          </button>
-
-          <!-- Shortcut hints -->
-          <span class="text-slate-400 text-xs font-mono select-none" id="shortcut-hints"
-            >Ctrl+Z / Ctrl+Y | Ctrl+S Zapisz</span
-          >
-
-          <div class="flex-1"></div>
-
-          <!-- GM View Status -->
-          <div
-            id="gm-view-status"
-            class="flex items-center gap-2 px-3 py-1 mr-2 rounded-lg text-xs font-bold text-emerald-300 bg-emerald-950/80 border border-emerald-700/60 select-none shadow-sm"
-          >
-            Oglądasz gracza:
-            <span id="gm-view-player-name" class="font-extrabold text-white"></span>
-          </div>
-
-          <!-- Sync indicator -->
-          <div class="flex items-center gap-1 mr-2">
-            <button id="btn-reconnect-sync" class="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white transition-colors" title="Wymuś odświeżenie połączenia i pobranie danych">
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
-            </button>
+        <!-- ─── Toolbar ─────────────────────────────────────────────────── -->
+        <div class="sticky top-0 z-50 mb-6 w-3/4 mx-auto">
             <div
-              id="sync-indicator"
-              class="flex items-center gap-2 px-2.5 py-1 rounded-lg text-xs font-bold text-slate-400 bg-slate-950 border border-slate-800 select-none hidden"
-              title="Status połączenia z serwerem"
-            >
-              <div
-                class="w-2 h-2 rounded-full bg-slate-500 transition-colors duration-300"
-                id="sync-dot"
-              ></div>
-              <span id="sync-text">Brak synchronizacji</span>
+                class="bg-slate-900/90 backdrop-blur-md border border-slate-800 rounded-xl px-4 py-2.5 flex items-center gap-3 shadow-xl">
+                <!-- Player Exit View button -->
+                <button id="btn-player-exit-view" title="Powrót do menu"
+                    class="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-bold bg-slate-800 text-slate-300 border border-slate-700 transition-all duration-150 select-none cursor-pointer hover:bg-slate-700 hover:text-white active:scale-95 shadow-sm">
+                    <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.5"
+                        viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round"
+                            d="M9 15 3 9m0 0 6-6M3 9h12a6 6 0 0 1 0 12h-3" />
+                    </svg>
+                    Powrót
+                </button>
+
+                <!-- GM Exit View button -->
+                <button id="btn-gm-exit-view" title="Wyjdź z podglądu"
+                    class="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-bold bg-rose-950/60 text-rose-300 border border-rose-500/50 transition-all duration-150 select-none cursor-pointer hover:bg-rose-900 hover:text-white active:scale-95 shadow-sm">
+                    <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.5"
+                        viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round"
+                            d="M9 15 3 9m0 0 6-6M3 9h12a6 6 0 0 1 0 12h-3" />
+                    </svg>
+                    Wyjdź
+                </button>
+
+                <!-- Undo button -->
+                <button id="btn-undo" disabled title="Cofnij ostatnią akcję (Ctrl+Z)"
+                    class="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-bold bg-slate-950 text-slate-500 disabled:opacity-50 border border-slate-800 transition-all duration-150 select-none cursor-not-allowed enabled:cursor-pointer enabled:text-amber-300 enabled:bg-slate-800 enabled:border-amber-500/50 active:scale-95">
+                    <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.5"
+                        viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round"
+                            d="M9 15 3 9m0 0 6-6M3 9h12a6 6 0 0 1 0 12h-3" />
+                    </svg>
+                    Cofnij
+                </button>
+
+                <!-- Load Saves button -->
+                <button id="btn-load-saves" title="Wczytaj zapisaną grę"
+                    class="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-bold bg-slate-800 text-amber-300 border border-amber-500/50 transition-all duration-150 select-none cursor-pointer hover:bg-slate-700 hover:text-white active:scale-95 ml-2 shadow-sm">
+                    <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.5"
+                        viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round"
+                            d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3" />
+                    </svg>
+                    Wczytaj
+                </button>
+
+                <!-- Redo button -->
+                <button id="btn-redo" disabled title="Ponów akcję (Ctrl+Y)"
+                    class="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-bold bg-slate-950 text-slate-500 disabled:opacity-50 border border-slate-800 transition-all duration-150 select-none cursor-not-allowed enabled:cursor-pointer enabled:text-amber-300 enabled:bg-slate-800 enabled:border-amber-500/50 active:scale-95">
+                    <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.5"
+                        viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round"
+                            d="m15 15 6-6m0 0-6-6m6 6H9a6 6 0 0 0 0 12h3" />
+                    </svg>
+                    Ponów
+                </button>
+
+                <!-- Export PDF button -->
+                <button id="btn-export-pdf" title="Eksportuj wszystkie zakładki do PDF"
+                    class="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-bold bg-slate-800 text-slate-300 border border-slate-700 transition-all duration-150 select-none cursor-pointer hover:bg-slate-700 hover:text-white active:scale-95 ml-2">
+                    <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.5"
+                        viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round"
+                            d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3" />
+                    </svg>
+                    Eksport PDF
+                </button>
+
+                <!-- GM Refresh Button -->
+                <button id="btn-gm-refresh" title="Odśwież"
+                    class="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-bold bg-emerald-950/60 text-emerald-300 border border-emerald-500/50 transition-all duration-150 select-none cursor-pointer hover:bg-emerald-900 hover:text-white active:scale-95 shadow-sm">
+                    <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2.5"
+                        viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round"
+                            d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
+                    </svg>
+                    Odśwież
+                </button>
+
+                <!-- Shortcut hints -->
+                <span class="text-slate-400 text-xs font-mono select-none" id="shortcut-hints">Ctrl+Z / Ctrl+Y | Ctrl+S
+                    Zapisz</span>
+
+                <div class="flex-1"></div>
+
+                <!-- GM View Status -->
+                <div id="gm-view-status"
+                    class="flex items-center gap-2 px-3 py-1 mr-2 rounded-lg text-xs font-bold text-emerald-300 bg-emerald-950/80 border border-emerald-700/60 select-none shadow-sm">
+                    Oglądasz gracza:
+                    <span id="gm-view-player-name" class="font-extrabold text-white"></span>
+                </div>
+
+                <!-- Sync indicator -->
+                <div class="flex items-center gap-1 mr-2">
+                    <button id="btn-reconnect-sync"
+                        class="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white transition-colors"
+                        title="Wymuś odświeżenie połączenia i pobranie danych">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15">
+                            </path>
+                        </svg>
+                    </button>
+                    <div id="sync-indicator"
+                        class="flex items-center gap-2 px-2.5 py-1 rounded-lg text-xs font-bold text-slate-400 bg-slate-950 border border-slate-800 select-none hidden"
+                        title="Status połączenia z serwerem">
+                        <div class="w-2 h-2 rounded-full bg-slate-500 transition-colors duration-300" id="sync-dot">
+                        </div>
+                        <span id="sync-text">Brak synchronizacji</span>
+                    </div>
+                </div>
+
+                <!-- Flash message -->
+                <span id="undo-toast"
+                    class="text-xs font-extrabold opacity-0 transition-opacity duration-300 pointer-events-none"></span>
             </div>
-          </div>
-
-          <!-- Flash message -->
-          <span
-            id="undo-toast"
-            class="text-xs font-extrabold opacity-0 transition-opacity duration-300 pointer-events-none"
-          ></span>
         </div>
-      </div>
 
-      <!-- ─── Tabs Navigation ─────────────────────────────────────────────────── -->
-      <div class="w-3/4 mx-auto mb-8">
-        <nav
-          class="flex space-x-3 border-b border-slate-800 font-mono"
-          role="tablist"
-          aria-label="Nawigacja główna"
-          id="main-tabs"
-        >
-          <button
-            id="tab-btn-character"
-            role="tab"
-            aria-selected="true"
-            aria-controls="tab-content-character"
-            data-target="tab-content-character"
-            class="tab-btn bg-slate-900 text-amber-400 px-5 py-2.5 rounded-t-xl border-t border-l border-r border-slate-800 font-black focus:outline-none transition-all shadow-md active:scale-95"
-          >
-            Postać
-          </button>
-          <button
-            id="tab-btn-items"
-            role="tab"
-            aria-selected="false"
-            aria-controls="tab-content-items"
-            data-target="tab-content-items"
-            class="tab-btn bg-transparent text-slate-400 hover:text-sky-300 hover:bg-slate-900/60 px-5 py-2.5 rounded-t-xl font-bold focus:outline-none transition-all"
-          >
-            Przedmioty
-          </button>
-          <button
-            id="tab-btn-shop"
-            role="tab"
-            aria-selected="false"
-            aria-controls="tab-content-shop"
-            data-target="tab-content-shop"
-            class="tab-btn bg-transparent text-slate-400 hover:text-emerald-300 hover:bg-slate-900/60 px-5 py-2.5 rounded-t-xl font-bold focus:outline-none transition-all"
-          >
-            Sklep
-          </button>
-          <button
-            id="tab-btn-fight"
-            role="tab"
-            aria-selected="false"
-            aria-controls="tab-content-fight"
-            data-target="tab-content-fight"
-            class="tab-btn bg-transparent text-slate-400 hover:text-rose-300 hover:bg-slate-900/60 px-5 py-2.5 rounded-t-xl font-bold focus:outline-none transition-all flex items-center gap-2"
-          >
-            Walka
-          </button>
-          <button
-            id="tab-btn-notes"
-            role="tab"
-            aria-selected="false"
-            aria-controls="tab-content-notes"
-            data-target="tab-content-notes"
-            class="tab-btn bg-transparent text-gray-400 hover:text-gray-300 hover:bg-gray-800/50 px-4 py-2 rounded-t-lg font-semibold focus:outline-none transition-colors flex items-center gap-2"
-          >
-            Notatki
-          </button>
-        </nav>
-      </div>
+        <!-- ─── Tabs Navigation ─────────────────────────────────────────────────── -->
+        <div class="w-3/4 mx-auto mb-8">
+            <nav class="flex space-x-3 border-b border-slate-800 font-mono" role="tablist" aria-label="Nawigacja główna"
+                id="main-tabs">
+                <button id="tab-btn-character" role="tab" aria-selected="true" aria-controls="tab-content-character"
+                    data-target="tab-content-character"
+                    class="tab-btn bg-slate-900 text-amber-400 px-5 py-2.5 rounded-t-xl border-t border-l border-r border-slate-800 font-black focus:outline-none transition-all shadow-md active:scale-95">
+                    Postać
+                </button>
+                <button id="tab-btn-items" role="tab" aria-selected="false" aria-controls="tab-content-items"
+                    data-target="tab-content-items"
+                    class="tab-btn bg-transparent text-slate-400 hover:text-sky-300 hover:bg-slate-900/60 px-5 py-2.5 rounded-t-xl font-bold focus:outline-none transition-all">
+                    Przedmioty
+                </button>
+                <button id="tab-btn-shop" role="tab" aria-selected="false" aria-controls="tab-content-shop"
+                    data-target="tab-content-shop"
+                    class="tab-btn bg-transparent text-slate-400 hover:text-emerald-300 hover:bg-slate-900/60 px-5 py-2.5 rounded-t-xl font-bold focus:outline-none transition-all">
+                    Sklep
+                </button>
+                <button id="tab-btn-fight" role="tab" aria-selected="false" aria-controls="tab-content-fight"
+                    data-target="tab-content-fight"
+                    class="tab-btn bg-transparent text-slate-400 hover:text-rose-300 hover:bg-slate-900/60 px-5 py-2.5 rounded-t-xl font-bold focus:outline-none transition-all flex items-center gap-2">
+                    Walka
+                </button>
+                <button id="tab-btn-notes" role="tab" aria-selected="false" aria-controls="tab-content-notes"
+                    data-target="tab-content-notes"
+                    class="tab-btn bg-transparent text-gray-400 hover:text-gray-300 hover:bg-gray-800/50 px-4 py-2 rounded-t-lg font-semibold focus:outline-none transition-colors flex items-center gap-2">
+                    Notatki
+                </button>
+            </nav>
+        </div>
 
-      <!-- ─── Tab Content ─────────────────────────────────────────────────────── -->
-      <div id="tab-content-character" class="tab-pane w-3/4 mx-auto block">
-        <div class="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start mb-8">
-          <!-- Character View Component -->
-          <div id="character-view-container">
-            <div class="text-center text-gray-500 mt-20 animate-pulse">
-              Ładowanie postaci...
+        <!-- ─── Tab Content ─────────────────────────────────────────────────────── -->
+        <div id="tab-content-character" class="tab-pane w-3/4 mx-auto block">
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-8 items-start mb-8">
+                <!-- Character View Component -->
+                <div id="character-view-container">
+                    <div class="text-center text-gray-500 mt-20 animate-pulse">
+                        Ładowanie postaci...
+                    </div>
+                </div>
+
+                <!-- Armor and Magia Column -->
+                <div class="flex flex-col gap-6">
+                    <!-- Armor View Component -->
+                    <div id="armor-view-container">
+                        <div class="text-center text-gray-500 mt-20 animate-pulse">
+                            Ładowanie pancerza...
+                        </div>
+                    </div>
+                    <!-- Magia View Component -->
+                    <div id="magia-view-container"></div>
+                </div>
+
+                <!-- Status Effects Panel -->
+                <div id="status-effects-view-container">
+                    <div class="text-center text-gray-500 mt-20 animate-pulse">
+                        Ładowanie statusów...
+                    </div>
+                </div>
             </div>
-          </div>
+        </div>
 
-          <!-- Armor and Magia Column -->
-          <div class="flex flex-col gap-6">
-            <!-- Armor View Component -->
-            <div id="armor-view-container">
-              <div class="text-center text-gray-500 mt-20 animate-pulse">
-                Ładowanie pancerza...
-              </div>
+        <div id="tab-content-items" class="tab-pane w-3/4 mx-auto hidden">
+            <!-- Economy View Component (Items) -->
+            <div class="w-full mx-auto mb-8">
+                <div id="economy-view-container-items">
+                    <div class="text-center text-gray-500 mt-10 animate-pulse">
+                        Ładowanie finansów...
+                    </div>
+                </div>
             </div>
-            <!-- Magia View Component -->
-            <div id="magia-view-container"></div>
-          </div>
+            <!-- Inventory View Component -->
+            <div>
+                <div id="inventory-view-container">
+                    <div class="text-center text-gray-500 mt-20 animate-pulse">
+                        Ładowanie ekwipunku...
+                    </div>
+                </div>
+            </div>
+        </div>
 
-          <!-- Status Effects Panel -->
-          <div id="status-effects-view-container">
-            <div class="text-center text-gray-500 mt-20 animate-pulse">
-              Ładowanie statusów...
+        <div id="tab-content-shop" class="tab-pane w-3/4 mx-auto hidden">
+            <!-- Economy View Component (Shop) -->
+            <div class="w-full mx-auto mb-8">
+                <div id="economy-view-container-shop">
+                    <div class="text-center text-gray-500 mt-10 animate-pulse">
+                        Ładowanie finansów...
+                    </div>
+                </div>
             </div>
-          </div>
+            <!-- Shop View Component -->
+            <div>
+                <div id="shop-view-container">
+                    <div class="text-center text-gray-500 mt-20 animate-pulse">
+                        Ładowanie sklepu...
+                    </div>
+                </div>
+            </div>
         </div>
-      </div>
 
-      <div id="tab-content-items" class="tab-pane w-3/4 mx-auto hidden">
-        <!-- Economy View Component (Items) -->
-        <div class="w-full mx-auto mb-8">
-          <div id="economy-view-container-items">
-            <div class="text-center text-gray-500 mt-10 animate-pulse">
-              Ładowanie finansów...
+        <div id="tab-content-fight" class="tab-pane w-full hidden">
+            <div id="fight-view-container">
+                <div class="text-center text-gray-500 mt-20 animate-pulse">
+                    Ładowanie walki...
+                </div>
             </div>
-          </div>
         </div>
-        <!-- Inventory View Component -->
-        <div>
-          <div id="inventory-view-container">
-            <div class="text-center text-gray-500 mt-20 animate-pulse">
-              Ładowanie ekwipunku...
-            </div>
-          </div>
-        </div>
-      </div>
 
-      <div id="tab-content-shop" class="tab-pane w-3/4 mx-auto hidden">
-        <!-- Economy View Component (Shop) -->
-        <div class="w-full mx-auto mb-8">
-          <div id="economy-view-container-shop">
-            <div class="text-center text-gray-500 mt-10 animate-pulse">
-              Ładowanie finansów...
+        <div id="tab-content-notes" class="tab-pane w-3/4 mx-auto hidden">
+            <div id="notes-view-container">
+                <!-- Notes component will be loaded here -->
             </div>
-          </div>
         </div>
-        <!-- Shop View Component -->
-        <div>
-          <div id="shop-view-container">
-            <div class="text-center text-gray-500 mt-20 animate-pulse">
-              Ładowanie sklepu...
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div id="tab-content-fight" class="tab-pane w-full hidden">
-        <div id="fight-view-container">
-          <div class="text-center text-gray-500 mt-20 animate-pulse">
-            Ładowanie walki...
-          </div>
-        </div>
-      </div>
-
-      <div id="tab-content-notes" class="tab-pane w-3/4 mx-auto hidden">
-        <div id="notes-view-container">
-          <!-- Notes component will be loaded here -->
-        </div>
-      </div>
     </div>
     <!-- End of app-character -->
 
@@ -740,5 +570,6 @@
 
     <!-- Main App Script -->
     <script type="module" src="/js/app.js?v=2"></script>
-  </body>
+</body>
+
 </html>

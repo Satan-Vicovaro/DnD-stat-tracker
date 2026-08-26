@@ -1,6 +1,8 @@
 #!/bin/bash
 # build_windows_with_wine.sh - Automates building the Windows .exe on Linux
 
+set -e
+
 # Use a local, isolated Wine environment so we don't pollute your default ~/.wine folder
 export WINEPREFIX="$PWD/.wine-env"
 export WINEARCH="win64"
@@ -23,7 +25,14 @@ wineboot -u
 
 if [ ! -f "$PYTHON_INSTALLER" ]; then
     echo "=== Downloading Windows Python ${PYTHON_VERSION} ==="
-    wget --show-progress "$PYTHON_URL"
+    if command -v curl &> /dev/null; then
+        curl -LO "$PYTHON_URL"
+    elif command -v wget &> /dev/null; then
+        wget --show-progress "$PYTHON_URL"
+    else
+        echo "Error: Neither curl nor wget is installed."
+        exit 1
+    fi
 fi
 
 echo "=== Installing Python inside Wine (Silently) ==="

@@ -140,7 +140,7 @@ window.onload = async () => {
   let currentGmPlayerView = null;
   let gmAutoRefreshInterval = null;
 
-  window.fetchAndRenderPlayers = async function () {
+  window.fetchAndRenderPlayers = async function() {
     gmPlayersGrid.innerHTML =
       '<div class="text-gray-500 text-center py-20 animate-pulse bg-gray-800/40 rounded-xl border border-gray-700/50">Ładowanie graczy...</div>';
     const players = await eel.get_remote_players_list()();
@@ -227,7 +227,7 @@ window.onload = async () => {
                 </div>
               </div>
               <button data-action="open-player" class="text-xs font-bold text-slate-200 hover:text-white bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1.5 rounded-lg transition-all shadow-sm active:scale-95">
-                Podgląd / Edycja
+                Podgląd
               </button>
             </div>
 
@@ -759,7 +759,7 @@ window.parseServerAddress = function(inputDomain) {
 let clientWebSocket = null;
 let wsPlayerName = null;
 
-window.connectSyncWebSocket = function (playerName) {
+window.connectSyncWebSocket = function(playerName) {
   let domain = localStorage.getItem("syncDomain") || localStorage.getItem("syncServerUrl") || "localhost:2137";
   const server = window.parseServerAddress(domain);
 
@@ -796,7 +796,7 @@ window.connectSyncWebSocket = function (playerName) {
   }
 };
 
-window.trigger_js_sync = function (payload) {
+window.trigger_js_sync = function(payload) {
   window.connectSyncWebSocket(payload.name);
 
   if (clientWebSocket && clientWebSocket.readyState === WebSocket.OPEN) {
