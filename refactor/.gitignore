@@ -1,0 +1,13 @@
+# Rust / Cargo build artifacts
+/target/
+**/*.rs.bk
+
+# Compiled WebAssembly output (rebuilt via build.sh)
+/web/*.wasm
+
+# Playwright / Node test artifacts
+node_modules/
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/

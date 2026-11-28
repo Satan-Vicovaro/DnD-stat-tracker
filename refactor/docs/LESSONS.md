@@ -1,0 +1,62 @@
+# Lessons Learned & Known Gotchas
+
+Append a concise 3-line entry whenever you hit a non-obvious bug, Clay/Wasm quirk, or browser edge case.
+Format: **Symptom** → **Root cause** → **Fix / Rule**.
+
+---
+
+## Clay & `clay-layout` (Rust)
+
+* **`clay.id(s)` and `clay.id_index(s, 0)` collide and panic with `DuplicateId`**
+  * *Root cause:* In `clay.h`, `Clay__HashString(label, 0, seed)` hashes index `0` identically to `clay.id(label)`.
+  * *Fix / Rule:* Always start child/loop indices at `1 + i` (or distinct offsets) whenever the parent container uses `clay.id(s)`.
+
+* **Elements with `backgroundColor.a == 0` emit no `RECTANGLE` render command**
+  * *Root cause:* `clay.h` skips generating `CLAY_RENDER_COMMAND_TYPE_RECTANGLE` when `sharedConfig->backgroundColor.a <= 0`, dropping `data-testid` and hit-box geometry from `RenderSink`/DOM.
+  * *Fix / Rule:* Use `Theme::hit_target` (`Color::rgba(0.0, 0.0, 0.0, 0.01)`) on interactive or `data-testid`-tagged transparent containers (`Checkbox`, `Toggle`, `Radio`, `Ghost` button, `Tooltip` host, table/accordion/select rows).
+
+* **`Clay_SetPointerState` hit-testing respects enclosing clip rects and can fail on off-viewport controls**
+  * *Root cause:* Pointer hit-testing checks `PointIsInsideRect(pos, clipItem->boundingBox)` inside scroll containers; controls scrolled below viewport clip boundaries cannot be clicked, and downward dropdowns near the bottom edge clip off-screen.
+  * *Fix / Rule:* Flip `ui_select` menus upward when `trigger.y + trigger.height + est_menu_h > viewport_h`, and scroll scrollable containers into view in headless tests before clicking off-screen controls.
+
+* **`percent!(var)` fails to compile with E0435 ("non-constant value in a constant")**
+  * *Root cause:* `clay-layout 0.4`'s `percent!()` macro contains a `const` assertion.
+  * *Fix / Rule:* Use `clay_layout::layout::Sizing::Percent(var)` for runtime percentages.
+
+* **Lifetime error E0621 / variance error when passing `&mut ClayLayoutScope` to widget helpers**
+  * *Root cause:* Mutable references to `ClayLayoutScope<'clay, 'render, _, _>` are invariant over `'clay`.
+  * *Fix / Rule:* Declare widget signatures with `<'clay: 'a, 'a>(clay: &mut ClayLayoutScope<'clay, 'a, (), ()>, ...)`.
+
+* **Borrow conflicts when opening `ui_scroll_area` over `&mut widgets.page_scroll` while closures borrow `widgets`**
+  * *Root cause:* Passing `&mut widgets.page_scroll` locks the entire `WidgetStates` struct for the duration of the closure.
+  * *Fix / Rule:* Because `ScrollState` is `Copy`, bind `let mut scroll = widgets.page_scroll;`, pass `&mut scroll`, and assign back immediately after `ui_scroll_area`.
+
+* **Parallel `cargo test` fails or corrupts Clay state**
+  * *Root cause:* Clay stores its active context in a global C pointer (`Clay__currentContext`).
+  * *Fix / Rule:* Always run `cargo test --workspace -- --test-threads=1`.
+
+## Browser & WebAssembly
+
+* **Multi-line wrapped Clay text emits multiple `TEXT` commands with the same element ID**
+  * *Root cause:* Clay splits wrapped lines into separate render commands carrying the parent text element's `id`, so keying DOM pool nodes by `text-${u32Id}` alone overwrites earlier lines.
+  * *Fix / Rule:* Disambiguate DOM pool keys per frame with an occurrence counter (`seenKeys` -> `key`, `key-2`, `key-3`, ...).
+
+* **Native `<input>` overlay vs. Clay rect `data-testid` strict-mode ambiguity**
+  * *Root cause:* Rendering `data-testid` on both the underlying Clay rect and the focused overlay `<input>` causes strict selectors (`getByTestId(...)`) to match 2 nodes.
+  * *Fix / Rule:* Track `nodeByTestId` per frame and temporarily remove `data-testid` from the overlapped Clay rect whenever `js_sync_text_overlay(active=1)` owns that `testId`.
+
+* **Fast / synthetic Playwright `.click()` occasionally misses a click**
+  * *Root cause:* `pointerdown` + `pointerup` can both fire before the next `requestAnimationFrame`, leaving `pointer.down == 0` when `update()` runs.
+  * *Fix / Rule:* Latch `pointer.justPressed = 1` on `pointerdown`, pass `pointer.down || pointer.justPressed` to Wasm, and clear `justPressed` right after `update()`.
+
+* **Negative `data-clay-id` values in DOM (e.g., `rect--854772928`)**
+  * *Root cause:* Wasm passes `u32` IDs across the ABI as signed `i32` in JS.
+  * *Fix / Rule:* Convert with `id >>> 0` in JS and prefer explicit `data-testid` via `ElementMeta`.
+
+* **`#[cfg(target_arch = "wasm32")]` modules (like `wasm_bridge.rs`) are skipped by host `cargo clippy`**
+  * *Root cause:* Host target `cargo clippy --workspace --all-targets` does not compile `wasm32`-gated modules.
+  * *Fix / Rule:* `build.sh` runs `cargo clippy -p app-web --target wasm32-unknown-unknown -- -D warnings` alongside host Clippy so FFI code is always linted.
+
+* **Registering `ElementMeta` on a scroll viewport (`ui_scroll_area`) without a background drops `data-testid`**
+  * *Root cause:* Same Clay rule as transparent controls — `vp_decl` carrying `viewport_id` without `.background_color(...)` emits no `RECTANGLE` command, silently dropping `cfg.meta`.
+  * *Fix / Rule:* Set `.background_color(t.hit_target)` on `vp_decl` whenever `cfg.meta.is_some()`.

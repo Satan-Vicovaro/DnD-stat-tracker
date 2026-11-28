@@ -1,0 +1,698 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Giera Kajzera • Clay + Rust Wasm UI Showcase</title>
+  <style>
+    :root {
+      --bg-canvas: #090d16;
+      --fg-primary: #f8fafc;
+      --fg-muted: #cbd5e1;
+      --fg-placeholder: #64748b;
+      --fg-error: #fda4af;
+      --accent-caret: #f59e0b;
+      --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: var(--bg-canvas);
+      color: var(--fg-primary);
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    #clay-root {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      user-select: none;
+    }
+
+    .clay-node {
+      position: absolute;
+      left: 0;
+      top: 0;
+      box-sizing: border-box;
+      will-change: transform;
+    }
+
+    #clay-overlay-input,
+    #clay-overlay-textarea {
+      position: absolute;
+      left: 0;
+      top: 0;
+      display: none;
+      margin: 0;
+      border: none;
+      outline: none;
+      background: transparent;
+      color: var(--fg-primary);
+      caret-color: var(--accent-caret);
+      z-index: 99999999;
+    }
+
+    #clay-overlay-input::placeholder,
+    #clay-overlay-textarea::placeholder {
+      color: var(--fg-placeholder);
+      opacity: 1;
+    }
+
+    #clay-overlay-input::-webkit-search-cancel-button,
+    #clay-overlay-input::-webkit-search-decoration {
+      -webkit-appearance: none;
+      appearance: none;
+    }
+
+    #clay-overlay-textarea {
+      resize: none;
+      overflow-y: auto;
+      line-height: 1.3;
+    }
+
+    #boot-status {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: var(--bg-canvas);
+      color: var(--fg-muted);
+      font-size: 14px;
+      z-index: 100000000;
+    }
+
+    #boot-status.error {
+      color: var(--fg-error);
+    }
+  </style>
+</head>
+<body>
+  <div id="clay-root"></div>
+  <input id="clay-overlay-input" type="text" autocomplete="off" spellcheck="false" />
+  <textarea id="clay-overlay-textarea" autocomplete="off" spellcheck="false"></textarea>
+  <div id="boot-status">Ładowanie interfejsu Rust + Clay Wasm…</div>
+
+  <script>
+    (() => {
+      "use strict";
+
+      const FONT_SANS_FAMILY = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+      const FONT_MONO_FAMILY = 'ui-monospace, "JetBrains Mono", "Fira Code", monospace';
+      const FONT_ID = { SANS: 0, SANS_BOLD: 1, MONO: 2 };
+      const OVERLAY_KIND = { TEXT: 0, PASSWORD: 1, SEARCH: 2, NUMBER: 3, MULTILINE: 4 };
+      const KEY_CODE = { ESCAPE: 1, ENTER: 2, UNDO: 3, REDO: 4 };
+      const Z_INDEX_STRIDE = 10000;
+      const TEXT_BBOX_PAD = 2;
+      const OVERLAY_MIN_W = 12;
+      const OVERLAY_MIN_H = 16;
+      const FALLBACK_W = 1280;
+      const FALLBACK_H = 720;
+      const MIN_DT = 0.001;
+      const MAX_DT = 0.1;
+
+      const rootEl = document.getElementById("clay-root");
+      const inputEl = document.getElementById("clay-overlay-input");
+      const textareaEl = document.getElementById("clay-overlay-textarea");
+      const bootStatusEl = document.getElementById("boot-status");
+
+      const measureCanvas = document.createElement("canvas");
+      const measureCtx = measureCanvas.getContext("2d");
+
+      const utf8Decoder = new TextDecoder("utf-8");
+      const utf8Encoder = new TextEncoder();
+
+      let wasmMemory = null;
+      let wasmExports = null;
+
+      let activeNodes = new Map();
+      let prevNodes = new Map();
+      const seenKeys = new Map();
+      const nodeByTestId = new Map();
+      const clipStack = [];
+      let drawOrder = 0;
+
+      let activeFieldId = "";
+      let activeOverlayEl = null;
+
+      const pointer = {
+        x: -1000,
+        y: -1000,
+        down: 0,
+        justPressed: 0,
+      };
+
+      const POINTER_ROLES = new Set([
+        "button",
+        "tab",
+        "switch",
+        "checkbox",
+        "radio",
+        "combobox",
+        "option",
+        "menuitem",
+        "row",
+      ]);
+      const TEXT_ROLES = new Set(["textbox", "searchbox", "spinbutton"]);
+
+      function readWasmString(ptr, len) {
+        if (!ptr || len <= 0 || !wasmMemory) {
+          return "";
+        }
+        const bytes = new Uint8Array(wasmMemory.buffer, ptr >>> 0, len);
+        return utf8Decoder.decode(bytes);
+      }
+
+      function fontSpec(fontId, fontSize) {
+        const family = fontId === FONT_ID.MONO ? FONT_MONO_FAMILY : FONT_SANS_FAMILY;
+        const weight = fontId === FONT_ID.SANS ? "500" : "700";
+        return {
+          family,
+          weight,
+          canvasFont: `${weight} ${fontSize}px ${family}`,
+        };
+      }
+
+      function acquireNode(baseKey) {
+        const count = (seenKeys.get(baseKey) || 0) + 1;
+        seenKeys.set(baseKey, count);
+        const key = count === 1 ? baseKey : `${baseKey}-${count}`;
+
+        let el = prevNodes.get(key);
+        if (el) {
+          prevNodes.delete(key);
+        } else {
+          el = document.createElement("div");
+          el.className = "clay-node";
+          rootEl.appendChild(el);
+        }
+        activeNodes.set(key, el);
+        return el;
+      }
+
+      function sweepUnusedNodes() {
+        for (const el of prevNodes.values()) {
+          el.remove();
+        }
+        prevNodes.clear();
+      }
+
+      function positionNode(el, x, y, w, h, zIndex, order) {
+        el.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+        el.style.width = `${w}px`;
+        el.style.height = `${h}px`;
+        el.style.zIndex = String(zIndex * Z_INDEX_STRIDE + order);
+      }
+
+      function clearMetaAttrs(el) {
+        el.removeAttribute("data-testid");
+        el.removeAttribute("data-role");
+        el.removeAttribute("role");
+      }
+
+      function applyClip(el, x, y, w, h) {
+        if (clipStack.length === 0) {
+          el.style.display = "block";
+          if (el.style.clipPath !== "") {
+            el.style.clipPath = "";
+          }
+          return true;
+        }
+        const clip = clipStack[clipStack.length - 1];
+        const r = x + w;
+        const b = y + h;
+        if (r <= clip.x || x >= clip.r || b <= clip.y || y >= clip.b || clip.r <= clip.x || clip.b <= clip.y) {
+          el.style.display = "none";
+          return false;
+        }
+        el.style.display = "block";
+        const top = Math.max(0, clip.y - y);
+        const right = Math.max(0, r - clip.r);
+        const bottom = Math.max(0, b - clip.b);
+        const left = Math.max(0, clip.x - x);
+        if (top <= 0 && right <= 0 && bottom <= 0 && left <= 0) {
+          if (el.style.clipPath !== "") {
+            el.style.clipPath = "";
+          }
+        } else {
+          el.style.clipPath = `inset(${top}px ${right}px ${bottom}px ${left}px)`;
+        }
+        return true;
+      }
+
+      function rgbaCss(r, g, b, a) {
+        return `rgba(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)}, ${(a / 255).toFixed(4)})`;
+      }
+
+      function applyRadii(el, tl, tr, bl, br) {
+        el.style.borderTopLeftRadius = `${tl}px`;
+        el.style.borderTopRightRadius = `${tr}px`;
+        el.style.borderBottomLeftRadius = `${bl}px`;
+        el.style.borderBottomRightRadius = `${br}px`;
+      }
+
+      function sendTextInput(fieldId, valueStr) {
+        if (!wasmExports || !wasmMemory || !fieldId) {
+          return;
+        }
+        const fieldBytes = utf8Encoder.encode(fieldId);
+        const valBytes = utf8Encoder.encode(valueStr);
+        const fPtr = wasmExports.wasm_alloc(fieldBytes.length);
+        const vPtr = valBytes.length > 0 ? wasmExports.wasm_alloc(valBytes.length) : 0;
+        try {
+          const mem = new Uint8Array(wasmMemory.buffer);
+          if (fPtr) {
+            mem.set(fieldBytes, fPtr >>> 0);
+          }
+          if (vPtr && valBytes.length > 0) {
+            mem.set(valBytes, vPtr >>> 0);
+          }
+          wasmExports.wasm_on_text_input(fPtr, fieldBytes.length, vPtr, valBytes.length);
+        } finally {
+          if (fPtr) {
+            wasmExports.wasm_free(fPtr, fieldBytes.length);
+          }
+          if (vPtr) {
+            wasmExports.wasm_free(vPtr, valBytes.length);
+          }
+        }
+      }
+
+      function hideOverlays() {
+        inputEl.style.display = "none";
+        textareaEl.style.display = "none";
+        inputEl.removeAttribute("data-testid");
+        textareaEl.removeAttribute("data-testid");
+        activeFieldId = "";
+        activeOverlayEl = null;
+      }
+
+      function configureSingleLineKind(kind) {
+        if (kind === OVERLAY_KIND.PASSWORD) {
+          inputEl.type = "password";
+          inputEl.removeAttribute("inputmode");
+        } else if (kind === OVERLAY_KIND.SEARCH) {
+          inputEl.type = "search";
+          inputEl.removeAttribute("inputmode");
+        } else if (kind === OVERLAY_KIND.NUMBER) {
+          inputEl.type = "text";
+          inputEl.setAttribute("inputmode", "decimal");
+        } else {
+          inputEl.type = "text";
+          inputEl.removeAttribute("inputmode");
+        }
+        inputEl.style.textAlign = kind === OVERLAY_KIND.NUMBER ? "center" : "left";
+      }
+
+      function positionOverlay(el, x, y, w, h, padX, padY, spec, fontSize, placeholder) {
+        el.style.display = "block";
+        el.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+        el.style.width = `${Math.max(OVERLAY_MIN_W, w)}px`;
+        el.style.height = `${Math.max(OVERLAY_MIN_H, h)}px`;
+        el.style.padding = `${padY}px ${padX}px`;
+        el.style.fontFamily = spec.family;
+        el.style.fontWeight = spec.weight;
+        el.style.fontSize = `${fontSize}px`;
+        el.placeholder = placeholder;
+      }
+
+      function attachOverlayInputListener(el) {
+        el.addEventListener("input", () => {
+          if (activeFieldId && activeOverlayEl === el) {
+            sendTextInput(activeFieldId, el.value);
+          }
+        });
+      }
+
+      attachOverlayInputListener(inputEl);
+      attachOverlayInputListener(textareaEl);
+
+      const envImports = {
+        cosf: Math.cos,
+        sinf: Math.sin,
+        tanf: Math.tan,
+        sqrtf: Math.sqrt,
+        fabsf: Math.abs,
+        floorf: Math.floor,
+        ceilf: Math.ceil,
+        roundf: Math.round,
+        truncf: Math.trunc,
+        fmaxf: Math.max,
+        fminf: Math.min,
+        powf: Math.pow,
+        logf: Math.log,
+        expf: Math.exp,
+        atan2f: Math.atan2,
+
+        js_clear() {
+          prevNodes = activeNodes;
+          activeNodes = new Map();
+          seenKeys.clear();
+          nodeByTestId.clear();
+          clipStack.length = 0;
+          drawOrder = 0;
+        },
+
+        js_measure_text_width(ptr, len, fontId, fontSize) {
+          const text = readWasmString(ptr, len);
+          if (!text) {
+            return 0;
+          }
+          const spec = fontSpec(fontId, fontSize);
+          measureCtx.font = spec.canvasFont;
+          return measureCtx.measureText(text).width;
+        },
+
+        js_draw_rect(
+          id,
+          zIndex,
+          x,
+          y,
+          w,
+          h,
+          r,
+          g,
+          b,
+          a,
+          tl,
+          tr,
+          bl,
+          br,
+          testPtr,
+          testLen,
+          rolePtr,
+          roleLen,
+        ) {
+          const uId = id >>> 0;
+          const el = acquireNode(`rect-${uId}`);
+          const order = drawOrder++;
+          const testId = readWasmString(testPtr, testLen);
+          const role = readWasmString(rolePtr, roleLen);
+
+          el.textContent = "";
+          positionNode(el, x, y, w, h, zIndex, order);
+          el.style.backgroundColor = rgbaCss(r, g, b, a);
+          el.style.borderWidth = "0px";
+          el.style.borderStyle = "none";
+          el.style.fontFamily = "";
+          el.style.fontSize = "";
+          el.style.fontWeight = "";
+          el.style.color = "";
+          el.style.whiteSpace = "";
+          el.style.lineHeight = "";
+          el.style.pointerEvents = "auto";
+          el.style.cursor = POINTER_ROLES.has(role)
+            ? "pointer"
+            : TEXT_ROLES.has(role)
+              ? "text"
+              : "default";
+
+          applyRadii(el, tl, tr, bl, br);
+
+          if (testId) {
+            el.setAttribute("data-testid", testId);
+            nodeByTestId.set(testId, el);
+          } else {
+            el.removeAttribute("data-testid");
+          }
+
+          if (role) {
+            el.setAttribute("data-role", role);
+            el.setAttribute("role", role);
+          } else {
+            el.removeAttribute("data-role");
+            el.removeAttribute("role");
+          }
+
+          applyClip(el, x, y, w, h);
+        },
+
+        js_draw_border(id, zIndex, x, y, w, h, r, g, b, a, tl, tr, bl, br, left, right, top, bottom) {
+          const uId = id >>> 0;
+          const el = acquireNode(`border-${uId}`);
+          const order = drawOrder++;
+
+          el.textContent = "";
+          clearMetaAttrs(el);
+          positionNode(el, x, y, w, h, zIndex, order);
+          el.style.backgroundColor = "transparent";
+          el.style.borderStyle = "solid";
+          el.style.borderColor = rgbaCss(r, g, b, a);
+          el.style.borderLeftWidth = `${left}px`;
+          el.style.borderRightWidth = `${right}px`;
+          el.style.borderTopWidth = `${top}px`;
+          el.style.borderBottomWidth = `${bottom}px`;
+          el.style.pointerEvents = "none";
+          el.style.cursor = "default";
+
+          applyRadii(el, tl, tr, bl, br);
+          applyClip(el, x, y, w, h);
+        },
+
+        js_draw_text(id, zIndex, x, y, w, h, ptr, len, fontId, fontSize, r, g, b, a) {
+          const uId = id >>> 0;
+          const el = acquireNode(`text-${uId}`);
+          const order = drawOrder++;
+          const text = readWasmString(ptr, len);
+          const spec = fontSpec(fontId, fontSize);
+          const paddedW = Math.ceil(w + TEXT_BBOX_PAD);
+          const paddedH = Math.ceil(h + TEXT_BBOX_PAD);
+
+          clearMetaAttrs(el);
+          positionNode(el, x, y, paddedW, paddedH, zIndex, order);
+          el.style.backgroundColor = "transparent";
+          el.style.borderWidth = "0px";
+          el.style.borderStyle = "none";
+          el.style.borderRadius = "0px";
+          el.style.fontFamily = spec.family;
+          el.style.fontWeight = spec.weight;
+          el.style.fontSize = `${fontSize}px`;
+          el.style.lineHeight = "1.15";
+          el.style.whiteSpace = "pre";
+          el.style.color = rgbaCss(r, g, b, a);
+          el.style.pointerEvents = "none";
+          el.style.cursor = "default";
+          if (el.textContent !== text) {
+            el.textContent = text;
+          }
+
+          applyClip(el, x, y, w + TEXT_BBOX_PAD, h + TEXT_BBOX_PAD);
+        },
+
+        js_push_clip(x, y, w, h) {
+          const nx = x;
+          const ny = y;
+          const nr = x + w;
+          const nb = y + h;
+          if (clipStack.length === 0) {
+            clipStack.push({ x: nx, y: ny, r: nr, b: nb });
+          } else {
+            const top = clipStack[clipStack.length - 1];
+            clipStack.push({
+              x: Math.max(top.x, nx),
+              y: Math.max(top.y, ny),
+              r: Math.min(top.r, nr),
+              b: Math.min(top.b, nb),
+            });
+          }
+        },
+
+        js_pop_clip() {
+          if (clipStack.length > 0) {
+            clipStack.pop();
+          }
+        },
+
+        js_sync_text_overlay(
+          active,
+          kind,
+          x,
+          y,
+          w,
+          h,
+          fieldPtr,
+          fieldLen,
+          testPtr,
+          testLen,
+          valPtr,
+          valLen,
+          phPtr,
+          phLen,
+          fontId,
+          fontSize,
+          padX,
+          padY,
+          justFocused,
+        ) {
+          if (!active) {
+            hideOverlays();
+            return;
+          }
+
+          const fieldId = readWasmString(fieldPtr, fieldLen);
+          const testId = readWasmString(testPtr, testLen);
+          const value = readWasmString(valPtr, valLen);
+          const placeholder = readWasmString(phPtr, phLen);
+          const spec = fontSpec(fontId, fontSize);
+          const isMultiline = kind === OVERLAY_KIND.MULTILINE;
+          const targetEl = isMultiline ? textareaEl : inputEl;
+          const otherEl = isMultiline ? inputEl : textareaEl;
+
+          otherEl.style.display = "none";
+          otherEl.removeAttribute("data-testid");
+
+          if (!isMultiline) {
+            configureSingleLineKind(kind);
+          }
+
+          positionOverlay(targetEl, x, y, w, h, padX, padY, spec, fontSize, placeholder);
+
+          if (testId) {
+            const bgNode = nodeByTestId.get(testId);
+            if (bgNode) {
+              bgNode.removeAttribute("data-testid");
+            }
+            targetEl.setAttribute("data-testid", testId);
+          } else {
+            targetEl.removeAttribute("data-testid");
+          }
+
+          const fieldChanged = activeFieldId !== fieldId || activeOverlayEl !== targetEl;
+          activeFieldId = fieldId;
+          activeOverlayEl = targetEl;
+
+          if (fieldChanged || targetEl.value !== value) {
+            targetEl.value = value;
+          }
+
+          if (justFocused || fieldChanged || document.activeElement !== targetEl) {
+            targetEl.focus({ preventScroll: true });
+            const endPos = targetEl.value.length;
+            try {
+              targetEl.setSelectionRange(endPos, endPos);
+            } catch (_) {
+              // password/search edge cases
+            }
+          }
+        },
+      };
+
+      window.addEventListener("pointermove", (e) => {
+        pointer.x = e.clientX;
+        pointer.y = e.clientY;
+      });
+
+      window.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) {
+          return;
+        }
+        pointer.x = e.clientX;
+        pointer.y = e.clientY;
+        pointer.down = 1;
+        pointer.justPressed = 1;
+      });
+
+      window.addEventListener("pointerup", () => {
+        pointer.down = 0;
+      });
+
+      window.addEventListener("pointercancel", () => {
+        pointer.down = 0;
+      });
+
+      window.addEventListener(
+        "wheel",
+        (e) => {
+          if (wasmExports) {
+            wasmExports.wasm_on_wheel(e.deltaX, e.deltaY);
+          }
+          if (e.target !== textareaEl) {
+            e.preventDefault();
+          }
+        },
+        { passive: false },
+      );
+
+      window.addEventListener("keydown", (e) => {
+        if (!wasmExports) {
+          return;
+        }
+        const editingOverlay =
+          document.activeElement === inputEl || document.activeElement === textareaEl;
+
+        if (e.key === "Escape") {
+          wasmExports.wasm_on_key(KEY_CODE.ESCAPE);
+          if (editingOverlay) {
+            document.activeElement.blur();
+          }
+          return;
+        }
+
+        if (e.key === "Enter" && document.activeElement !== textareaEl) {
+          wasmExports.wasm_on_key(KEY_CODE.ENTER);
+          return;
+        }
+
+        if ((e.ctrlKey || e.metaKey) && !editingOverlay) {
+          const lower = e.key.toLowerCase();
+          if (lower === "z" && !e.shiftKey) {
+            e.preventDefault();
+            wasmExports.wasm_on_key(KEY_CODE.UNDO);
+          } else if (lower === "y" || (lower === "z" && e.shiftKey)) {
+            e.preventDefault();
+            wasmExports.wasm_on_key(KEY_CODE.REDO);
+          }
+        }
+      });
+
+      async function boot() {
+        try {
+          const resp = await fetch("./app.wasm");
+          if (!resp.ok) {
+            throw new Error(`HTTP ${resp.status} while fetching app.wasm`);
+          }
+          const bytes = await resp.arrayBuffer();
+          const { instance } = await WebAssembly.instantiate(bytes, { env: envImports });
+          wasmExports = instance.exports;
+          wasmMemory = wasmExports.memory;
+          bootStatusEl.style.display = "none";
+
+          let prevTs = performance.now();
+          function frame(ts) {
+            const dt = Math.min(MAX_DT, Math.max(MIN_DT, (ts - prevTs) / 1000));
+            prevTs = ts;
+
+            const width = window.innerWidth || FALLBACK_W;
+            const height = window.innerHeight || FALLBACK_H;
+            const isDown = pointer.down || pointer.justPressed ? 1 : 0;
+
+            wasmExports.update(width, height, pointer.x, pointer.y, isDown, dt);
+            pointer.justPressed = 0;
+            sweepUnusedNodes();
+
+            requestAnimationFrame(frame);
+          }
+          requestAnimationFrame(frame);
+        } catch (err) {
+          console.error("Failed to boot Wasm UI:", err);
+          bootStatusEl.classList.add("error");
+          bootStatusEl.textContent = `Błąd uruchamiania WebAssembly: ${err.message || err}`;
+        }
+      }
+
+      boot();
+    })();
+  </script>
+</body>
+</html>

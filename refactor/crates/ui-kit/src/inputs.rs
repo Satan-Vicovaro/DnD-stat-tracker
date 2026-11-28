@@ -1,0 +1,793 @@
+use clay_layout::{
+    ClayLayoutScope, Color, Declaration,
+    elements::{FloatingAttachPointType, FloatingAttachToElement, PointerCaptureMode},
+    fixed, grow,
+    id::Id,
+    layout::{LayoutDirection, Padding, Sizing},
+    math::Vector2,
+};
+
+use crate::{
+    context::{ElementMeta, OverlayKind, UiContext},
+    controls::ChoiceOption,
+    primitives::{
+        align_center, align_left_center, grow_box, render_icon_dismiss_btn, style_surface, text,
+        text_nowrap,
+    },
+    theme::{FONT_MONO, FONT_SANS, FONT_SANS_BOLD, Theme, Tone},
+};
+
+const MAX_PASSWORD_MASK_CHARS: usize = 48;
+const PASSWORD_MASK_BULLETS: &str = "••••••••••••••••••••••••••••••••••••••••••••••••";
+const MIN_TEXTAREA_ROWS: u16 = 2;
+
+fn bullet_slice(char_count: usize) -> &'static str {
+    let clamped = char_count.min(MAX_PASSWORD_MASK_CHARS);
+    let byte_end = PASSWORD_MASK_BULLETS
+        .char_indices()
+        .nth(clamped)
+        .map_or(PASSWORD_MASK_BULLETS.len(), |(idx, _)| idx);
+    &PASSWORD_MASK_BULLETS[..byte_end]
+}
+
+fn input_surface_style(
+    t: &Theme,
+    interactive: bool,
+    error: bool,
+    active: bool,
+    hovered: bool,
+) -> (Color, u16, Color) {
+    let border_color = if !interactive {
+        t.border_subtle
+    } else if error {
+        t.palette(Tone::Rose).border
+    } else if active {
+        t.border_focus
+    } else if hovered {
+        t.border_strong
+    } else {
+        t.border_subtle
+    };
+    let border_w = if active || error { t.border_thick } else { t.border_thin };
+    let bg = if interactive && active { t.bg_panel } else { t.bg_sunken };
+    (border_color, border_w, bg)
+}
+
+/// Configuration for [`ui_text_input`].
+#[derive(Debug, Clone, Copy)]
+pub struct TextInputConfig<'render> {
+    pub id: &'static str,
+    pub value: &'render str,
+    pub placeholder: &'render str,
+    pub kind: OverlayKind,
+    pub width: Sizing,
+    pub font_id: u16,
+    pub error: bool,
+    pub disabled: bool,
+    pub clear_btn: Option<(&'static str, ElementMeta)>,
+    pub meta: Option<ElementMeta>,
+}
+
+impl<'render> TextInputConfig<'render> {
+    pub fn new(id: &'static str, value: &'render str, placeholder: &'render str) -> Self {
+        Self {
+            id,
+            value,
+            placeholder,
+            kind: OverlayKind::Text,
+            width: grow!(),
+            font_id: FONT_SANS,
+            error: false,
+            disabled: false,
+            clear_btn: None,
+            meta: None,
+        }
+    }
+}
+
+/// Frame outcome for [`ui_text_input`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TextInputResult {
+    pub focused: bool,
+    pub cleared: bool,
+}
+
+fn render_text_input_slot<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &UiContext<'render>,
+    cfg: &TextInputConfig<'render>,
+    slot_id: Id,
+    interactive: bool,
+    focused: bool,
+) {
+    let t = ctx.theme;
+    let mut slot_decl = Declaration::new();
+    slot_decl
+        .id(slot_id)
+        .layout()
+        .width(grow!())
+        .height(grow!())
+        .child_alignment(align_left_center())
+        .end();
+
+    clay.with(&slot_decl, |clay| {
+        if !focused || !ctx.hide_focused_text {
+            let is_empty = cfg.value.is_empty();
+            let display = if is_empty {
+                cfg.placeholder
+            } else if cfg.kind == OverlayKind::Password {
+                bullet_slice(cfg.value.chars().count())
+            } else {
+                cfg.value
+            };
+            let color = if !interactive {
+                t.text_disabled
+            } else if is_empty {
+                t.text_muted
+            } else {
+                t.text_primary
+            };
+            text_nowrap(clay, display, cfg.font_id, t.font_sm, color);
+        }
+    });
+}
+
+/// Single-line text/search/password input backed by a native HTML `<input>` overlay when focused.
+pub fn ui_text_input<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    cfg: &TextInputConfig<'render>,
+) -> TextInputResult {
+    let t = ctx.theme;
+    let id = clay.id(cfg.id);
+    let slot_id = clay.id_index(cfg.id, 1);
+    ctx.register_meta(id, cfg.meta);
+
+    let interactive = ctx.is_interactive(cfg.disabled, false);
+    let show_clear = cfg.clear_btn.is_some() && !cfg.value.is_empty() && interactive;
+    let clear_id = cfg.clear_btn.map(|(cid, _)| clay.id(cid));
+    let clear_hovered = show_clear && clear_id.is_some_and(|cid| clay.pointer_over(cid));
+
+    let box_hovered = interactive && clay.pointer_over(id);
+    let mut cleared = false;
+
+    if clear_hovered && ctx.input.pressed {
+        cleared = true;
+    } else if box_hovered && ctx.input.pressed {
+        ctx.focus.request_focus(cfg.id);
+    }
+
+    let focused = interactive && ctx.focus.is_focused(cfg.id);
+    let (border_color, border_w, bg) =
+        input_surface_style(t, interactive, cfg.error, focused, box_hovered);
+
+    let mut outer_decl = Declaration::new();
+    outer_decl
+        .id(id)
+        .layout()
+        .width(cfg.width)
+        .height(fixed!(t.input_height))
+        .padding(Padding::new(t.input_pad_x, t.space_xs, 0, 0))
+        .child_gap(t.space_xs)
+        .child_alignment(align_left_center())
+        .direction(LayoutDirection::LeftToRight)
+        .end();
+    style_surface(&mut outer_decl, bg, Some((border_color, border_w)), t.radius_sm);
+
+    clay.with(&outer_decl, |clay| {
+        render_text_input_slot(clay, ctx, cfg, slot_id, interactive, focused);
+        if show_clear && let Some((cid_str, cmeta)) = cfg.clear_btn {
+            let cid = clay.id(cid_str);
+            let _ = render_icon_dismiss_btn(clay, ctx, cid, Some(cmeta), t.icon_btn_sm * 0.5);
+        }
+    });
+
+    if focused {
+        ctx.register_text_overlay(
+            slot_id,
+            cfg.id,
+            cfg.meta,
+            cfg.kind,
+            cfg.value,
+            cfg.placeholder,
+            cfg.font_id,
+            t.font_sm,
+            0,
+            0,
+        );
+    }
+
+    TextInputResult { focused, cleared }
+}
+
+/// Configuration for [`ui_text_area`].
+#[derive(Debug, Clone, Copy)]
+pub struct TextAreaConfig<'render> {
+    pub id: &'static str,
+    pub value: &'render str,
+    pub placeholder: &'render str,
+    pub width: Sizing,
+    pub rows: u16,
+    pub font_id: u16,
+    pub error: bool,
+    pub disabled: bool,
+    pub meta: Option<ElementMeta>,
+}
+
+impl<'render> TextAreaConfig<'render> {
+    pub fn new(id: &'static str, value: &'render str, placeholder: &'render str) -> Self {
+        Self {
+            id,
+            value,
+            placeholder,
+            width: grow!(),
+            rows: 4,
+            font_id: FONT_SANS,
+            error: false,
+            disabled: false,
+            meta: None,
+        }
+    }
+}
+
+/// Multi-line text input backed by a native HTML `<textarea>` overlay when focused.
+pub fn ui_text_area<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    cfg: &TextAreaConfig<'render>,
+) -> bool {
+    let t = ctx.theme;
+    let id = clay.id(cfg.id);
+    ctx.register_meta(id, cfg.meta);
+
+    let interactive = ctx.is_interactive(cfg.disabled, false);
+    let hovered = interactive && clay.pointer_over(id);
+
+    if hovered && ctx.input.pressed {
+        ctx.focus.request_focus(cfg.id);
+    }
+
+    let focused = interactive && ctx.focus.is_focused(cfg.id);
+    let line_h = f32::from(t.font_sm) * t.line_height_mult;
+    let height = f32::from(cfg.rows.max(MIN_TEXTAREA_ROWS)) * line_h + f32::from(t.textarea_pad) * 2.0;
+    let (border_color, border_w, bg) =
+        input_surface_style(t, interactive, cfg.error, focused, hovered);
+
+    let mut decl = Declaration::new();
+    decl.id(id)
+        .layout()
+        .width(cfg.width)
+        .height(fixed!(height))
+        .padding(Padding::all(t.textarea_pad))
+        .child_gap(t.space_2xs)
+        .direction(LayoutDirection::TopToBottom)
+        .end()
+        .clip(true, true, Vector2::default());
+    style_surface(&mut decl, bg, Some((border_color, border_w)), t.radius_sm);
+
+    clay.with(&decl, |clay| {
+        if !focused || !ctx.hide_focused_text {
+            if cfg.value.is_empty() {
+                let color = if interactive { t.text_muted } else { t.text_disabled };
+                text(clay, cfg.placeholder, cfg.font_id, t.font_sm, color);
+            } else {
+                let color = if interactive { t.text_primary } else { t.text_disabled };
+                for line in cfg.value.split('\n') {
+                    text(
+                        clay,
+                        if line.is_empty() { " " } else { line },
+                        cfg.font_id,
+                        t.font_sm,
+                        color,
+                    );
+                }
+            }
+        }
+    });
+
+    if focused {
+        ctx.register_text_overlay(
+            id,
+            cfg.id,
+            cfg.meta,
+            OverlayKind::Multiline,
+            cfg.value,
+            cfg.placeholder,
+            cfg.font_id,
+            t.font_sm,
+            t.textarea_pad,
+            t.textarea_pad,
+        );
+    }
+
+    focused
+}
+
+/// Size preset for [`ui_stepper`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepperSize {
+    Sm,
+    Md,
+}
+
+/// Action returned by [`ui_stepper`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepperAction {
+    None,
+    Decrement,
+    Increment,
+    FocusInput,
+}
+
+/// Configuration for [`ui_stepper`].
+#[derive(Debug, Clone, Copy)]
+pub struct StepperConfig<'render> {
+    pub id: &'static str,
+    pub value_text: &'render str,
+    pub can_decrement: bool,
+    pub can_increment: bool,
+    pub editable: bool,
+    pub disabled: bool,
+    pub size: StepperSize,
+    pub tone: Tone,
+    pub dec_meta: Option<ElementMeta>,
+    pub val_meta: Option<ElementMeta>,
+    pub inc_meta: Option<ElementMeta>,
+}
+
+impl<'render> StepperConfig<'render> {
+    pub const fn new(id: &'static str, value_text: &'render str) -> Self {
+        Self {
+            id,
+            value_text,
+            can_decrement: true,
+            can_increment: true,
+            editable: false,
+            disabled: false,
+            size: StepperSize::Sm,
+            tone: Tone::Primary,
+            dec_meta: None,
+            val_meta: None,
+            inc_meta: None,
+        }
+    }
+
+    pub const fn with_bounds(mut self, can_decrement: bool, can_increment: bool) -> Self {
+        self.can_decrement = can_decrement;
+        self.can_increment = can_increment;
+        self
+    }
+
+    pub const fn with_editable(mut self, editable: bool) -> Self {
+        self.editable = editable;
+        self
+    }
+
+    pub const fn with_disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub const fn with_size(mut self, size: StepperSize) -> Self {
+        self.size = size;
+        self
+    }
+
+    pub const fn with_tone(mut self, tone: Tone) -> Self {
+        self.tone = tone;
+        self
+    }
+
+    pub const fn with_test_ids(
+        mut self,
+        dec: &'static str,
+        val: Option<&'static str>,
+        inc: &'static str,
+    ) -> Self {
+        self.dec_meta = Some(ElementMeta::new(dec, "button"));
+        self.val_meta = match val {
+            Some(v) => Some(ElementMeta::new(v, "spinbutton")),
+            None => None,
+        };
+        self.inc_meta = Some(ElementMeta::new(inc, "button"));
+        self
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_stepper_button<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &UiContext<'render>,
+    id: Id,
+    glyph: &'render str,
+    btn_size: f32,
+    font_size: u16,
+    enabled: bool,
+    hover_tone: Tone,
+) -> bool {
+    let t = ctx.theme;
+    let hovered = enabled && clay.pointer_over(id);
+    let bg = if !enabled {
+        t.bg_sunken
+    } else if hovered {
+        t.palette(hover_tone).fill
+    } else {
+        t.bg_elevated
+    };
+
+    let mut decl = Declaration::new();
+    decl.id(id)
+        .layout()
+        .width(fixed!(btn_size))
+        .height(fixed!(btn_size))
+        .child_alignment(align_center())
+        .end();
+    style_surface(
+        &mut decl,
+        bg,
+        Some((if enabled { t.border_strong } else { t.border_subtle }, t.border_thin)),
+        t.radius_sm,
+    );
+
+    let mut clicked = false;
+    clay.with(&decl, |clay| {
+        if enabled && clay.hovered() && ctx.input.pressed {
+            clicked = true;
+        }
+        text(
+            clay,
+            glyph,
+            FONT_SANS_BOLD,
+            font_size,
+            if enabled { t.white } else { t.text_disabled },
+        );
+    });
+    clicked
+}
+
+fn render_stepper_value<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    cfg: &StepperConfig<'render>,
+    val_id: Id,
+    btn_size: f32,
+    font_size: u16,
+    interactive: bool,
+) -> bool {
+    let t = ctx.theme;
+    let val_clickable = interactive && cfg.editable;
+    let val_hov = val_clickable && clay.pointer_over(val_id);
+    let mut focused_clicked = false;
+    if val_clickable && val_hov && ctx.input.pressed {
+        ctx.focus.request_focus(cfg.id);
+        focused_clicked = true;
+    }
+
+    let val_focused = val_clickable && ctx.focus.is_focused(cfg.id);
+    let pal = t.palette(cfg.tone);
+    let border_color = if val_focused {
+        t.border_focus
+    } else if val_hov {
+        t.border_strong
+    } else {
+        t.border_subtle
+    };
+
+    let mut val_decl = Declaration::new();
+    val_decl
+        .id(val_id)
+        .layout()
+        .width(Sizing::Fit(t.stepper_val_min_w, f32::MAX))
+        .height(fixed!(btn_size))
+        .padding(Padding::horizontal(t.space_xs))
+        .child_alignment(align_center())
+        .end();
+    style_surface(
+        &mut val_decl,
+        t.bg_sunken,
+        Some((border_color, if val_focused { t.border_thick } else { t.border_thin })),
+        t.radius_sm,
+    );
+
+    clay.with(&val_decl, |clay| {
+        if !val_focused || !ctx.hide_focused_text {
+            text_nowrap(
+                clay,
+                cfg.value_text,
+                FONT_MONO,
+                font_size,
+                if interactive { pal.text_bright } else { t.text_disabled },
+            );
+        }
+    });
+
+    if val_focused {
+        ctx.register_text_overlay(
+            val_id,
+            cfg.id,
+            cfg.val_meta,
+            OverlayKind::Number,
+            cfg.value_text,
+            "",
+            FONT_MONO,
+            font_size,
+            t.space_2xs,
+            0,
+        );
+    }
+
+    focused_clicked
+}
+
+/// Numeric `- / value / +` stepper with optional direct-typing `<input>` overlay.
+pub fn ui_stepper<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    cfg: &StepperConfig<'render>,
+) -> StepperAction {
+    let t = ctx.theme;
+    let interactive = ctx.is_interactive(cfg.disabled, false);
+    let (btn_size, font_size) = match cfg.size {
+        StepperSize::Sm => (t.stepper_btn_sm, t.font_xs),
+        StepperSize::Md => (t.stepper_btn_md, t.font_sm),
+    };
+
+    let dec_id = clay.id_index(cfg.id, 1);
+    let val_id = clay.id_index(cfg.id, 2);
+    let inc_id = clay.id_index(cfg.id, 3);
+    ctx.register_meta(dec_id, cfg.dec_meta);
+    ctx.register_meta(val_id, cfg.val_meta);
+    ctx.register_meta(inc_id, cfg.inc_meta);
+
+    let mut action = StepperAction::None;
+
+    let mut wrap_decl = Declaration::new();
+    wrap_decl
+        .id(clay.id(cfg.id))
+        .layout()
+        .child_gap(t.space_2xs)
+        .child_alignment(align_center())
+        .direction(LayoutDirection::LeftToRight)
+        .end();
+
+    clay.with(&wrap_decl, |clay| {
+        if render_stepper_button(
+            clay,
+            ctx,
+            dec_id,
+            "-",
+            btn_size,
+            font_size,
+            interactive && cfg.can_decrement,
+            Tone::Rose,
+        ) {
+            action = StepperAction::Decrement;
+        }
+        if render_stepper_value(clay, ctx, cfg, val_id, btn_size, font_size, interactive) {
+            action = StepperAction::FocusInput;
+        }
+        if render_stepper_button(
+            clay,
+            ctx,
+            inc_id,
+            "+",
+            btn_size,
+            font_size,
+            interactive && cfg.can_increment,
+            Tone::Emerald,
+        ) {
+            action = StepperAction::Increment;
+        }
+    });
+
+    action
+}
+
+/// Persistent open/closed state for [`ui_select`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SelectState {
+    pub open: bool,
+}
+
+/// Configuration for [`ui_select`].
+#[derive(Debug, Clone, Copy)]
+pub struct SelectConfig<'cfg, 'render> {
+    pub id: &'static str,
+    pub options: &'cfg [ChoiceOption<'render>],
+    pub selected: usize,
+    pub width: Sizing,
+    pub disabled: bool,
+    pub meta: Option<ElementMeta>,
+}
+
+fn compute_select_menu_placement(
+    clay: &ClayLayoutScope<'_, '_, (), ()>,
+    t: &Theme,
+    trigger_id: Id,
+    option_count: usize,
+    viewport_h: f32,
+) -> ((FloatingAttachPointType, FloatingAttachPointType), Vector2) {
+    let est_menu_h = option_count as f32 * f32::from(t.font_sm + t.space_xs * 2 + t.space_2xs)
+        + f32::from(t.space_2xs * 2);
+    let open_upward = clay.bounding_box(trigger_id).is_some_and(|b| {
+        viewport_h > 0.0 && b.y + b.height + est_menu_h > viewport_h && b.y > est_menu_h
+    });
+    if open_upward {
+        (
+            (FloatingAttachPointType::CenterBottom, FloatingAttachPointType::CenterTop),
+            Vector2::new(0.0, -f32::from(t.space_2xs)),
+        )
+    } else {
+        (
+            (FloatingAttachPointType::CenterTop, FloatingAttachPointType::CenterBottom),
+            Vector2::new(0.0, f32::from(t.space_2xs)),
+        )
+    }
+}
+
+fn render_select_option<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    opt_id: Id,
+    opt: &ChoiceOption<'render>,
+    is_sel: bool,
+) -> bool {
+    let t = ctx.theme;
+    let pal = t.palette(Tone::Primary);
+    ctx.register_meta(opt_id, opt.meta);
+    let opt_hov = clay.pointer_over(opt_id);
+
+    let opt_bg = if opt_hov {
+        pal.fill
+    } else if is_sel {
+        pal.bg_subtle
+    } else {
+        t.hit_target
+    };
+
+    let mut opt_decl = Declaration::new();
+    opt_decl
+        .id(opt_id)
+        .layout()
+        .width(grow!())
+        .padding(Padding::new(t.space_sm, t.space_sm, t.space_xs, t.space_xs))
+        .end();
+    style_surface(&mut opt_decl, opt_bg, None, t.radius_xs);
+
+    let mut clicked = false;
+    clay.with(&opt_decl, |clay| {
+        if clay.hovered() && ctx.input.pressed {
+            clicked = true;
+        }
+        let fg = if opt_hov {
+            t.white
+        } else if is_sel {
+            pal.text_bright
+        } else {
+            t.text_primary
+        };
+        text(
+            clay,
+            opt.label,
+            if is_sel { FONT_SANS_BOLD } else { FONT_SANS },
+            t.font_sm,
+            fg,
+        );
+    });
+    clicked
+}
+
+fn render_select_menu<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    cfg: &SelectConfig<'_, 'render>,
+    trigger_id: Id,
+    menu_id: Id,
+) -> Option<usize> {
+    let t = ctx.theme;
+    let (attach_pts, menu_offset) =
+        compute_select_menu_placement(clay, t, trigger_id, cfg.options.len(), ctx.input.height);
+
+    let mut menu_decl = Declaration::new();
+    menu_decl
+        .id(menu_id)
+        .layout()
+        .width(grow!())
+        .padding(Padding::all(t.space_2xs))
+        .child_gap(t.space_2xs)
+        .direction(LayoutDirection::TopToBottom)
+        .end()
+        .floating()
+        .attach_to(FloatingAttachToElement::Parent)
+        .attach_points(attach_pts.0, attach_pts.1)
+        .offset(menu_offset)
+        .z_index(t.select_menu_z)
+        .pointer_capture_mode(PointerCaptureMode::Capture)
+        .end();
+    style_surface(
+        &mut menu_decl,
+        t.bg_elevated,
+        Some((t.border_strong, t.border_thin)),
+        t.radius_sm,
+    );
+
+    let mut picked = None;
+    clay.with(&menu_decl, |clay| {
+        for (i, opt) in cfg.options.iter().enumerate() {
+            let opt_id = clay.id_index(cfg.id, 100 + i as u32);
+            if render_select_option(clay, ctx, opt_id, opt, cfg.selected == i) {
+                picked = Some(i);
+            }
+        }
+    });
+    picked
+}
+
+/// Floating select dropdown (`role="combobox"` + `role="option"` list).
+/// Returns `Some(index)` when the user selects a new option.
+pub fn ui_select<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    cfg: &SelectConfig<'_, 'render>,
+    state: &mut SelectState,
+) -> Option<usize> {
+    let t = ctx.theme;
+    let interactive = ctx.is_interactive(cfg.disabled, false);
+    if !interactive {
+        state.open = false;
+    }
+
+    let trigger_id = clay.id(cfg.id);
+    let menu_id = clay.id_index(cfg.id, 1);
+    ctx.register_meta(trigger_id, cfg.meta);
+
+    let trigger_hovered = interactive && clay.pointer_over(trigger_id);
+    let menu_hovered = state.open && clay.pointer_over(menu_id);
+
+    if interactive && trigger_hovered && ctx.input.pressed {
+        state.open = !state.open;
+    } else if state.open && ((ctx.input.pressed && !menu_hovered) || ctx.input.key_escape) {
+        state.open = false;
+    }
+
+    let selected_label = cfg.options.get(cfg.selected).map_or("—", |o| o.label);
+    let (border_color, border_w, bg) =
+        input_surface_style(t, interactive, false, state.open, trigger_hovered);
+
+    let mut picked = None;
+
+    let mut trigger_decl = Declaration::new();
+    trigger_decl
+        .id(trigger_id)
+        .layout()
+        .width(cfg.width)
+        .height(fixed!(t.input_height))
+        .padding(Padding::new(t.input_pad_x, t.input_pad_x, 0, 0))
+        .child_gap(t.space_sm)
+        .child_alignment(align_left_center())
+        .direction(LayoutDirection::LeftToRight)
+        .end();
+    style_surface(&mut trigger_decl, bg, Some((border_color, border_w)), t.radius_sm);
+
+    clay.with(&trigger_decl, |clay| {
+        grow_box(clay, |clay| {
+            text_nowrap(
+                clay,
+                selected_label,
+                FONT_SANS,
+                t.font_sm,
+                if interactive { t.text_primary } else { t.text_disabled },
+            );
+        });
+        text(clay, if state.open { "▲" } else { "▼" }, FONT_SANS_BOLD, t.font_2xs, t.text_muted);
+
+        if state.open
+            && let Some(idx) = render_select_menu(clay, ctx, cfg, trigger_id, menu_id)
+        {
+            picked = Some(idx);
+            state.open = false;
+        }
+    });
+
+    picked
+}

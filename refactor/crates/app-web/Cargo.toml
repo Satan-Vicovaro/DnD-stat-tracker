@@ -1,0 +1,12 @@
+[package]
+name = "app-web"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+clay-layout = { workspace = true }
+ui-kit = { path = "../ui-kit" }
+game-core = { path = "../game-core" }
