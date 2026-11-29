@@ -136,6 +136,21 @@ impl ShowcaseApp {
         dt: f32,
         sink: &mut impl RenderSink,
     ) {
+        self.update_frame(width, height, mouse_x, mouse_y, down, false, dt, sink);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_frame(
+        &mut self,
+        width: f32,
+        height: f32,
+        mouse_x: f32,
+        mouse_y: f32,
+        down: bool,
+        explicit_press: bool,
+        dt: f32,
+        sink: &mut impl RenderSink,
+    ) {
         let clamped_w = width.max(MIN_VIEWPORT_WIDTH);
         let clamped_h = height.max(MIN_VIEWPORT_HEIGHT);
         let scroll_dx = std::mem::take(&mut self.pending_scroll_dx);
@@ -149,7 +164,7 @@ impl ShowcaseApp {
             mouse_x,
             mouse_y,
             down,
-            pressed: down && !self.prev_down,
+            pressed: explicit_press || (down && !self.prev_down),
             scroll_dx,
             scroll_dy,
             key_escape,
@@ -174,6 +189,26 @@ impl ShowcaseApp {
             }
         }
 
+        self.render_pass(input, sink);
+
+        let actions = std::mem::take(&mut self.widgets.actions);
+        if !actions.is_empty() {
+            self.apply_actions(actions);
+            let settle_input = InputState {
+                pressed: false,
+                scroll_dx: 0.0,
+                scroll_dy: 0.0,
+                key_escape: false,
+                key_enter: false,
+                dt: 0.0,
+                ..input
+            };
+            self.render_pass(settle_input, sink);
+            self.widgets.actions.clear();
+        }
+    }
+
+    fn render_pass(&mut self, input: InputState, sink: &mut impl RenderSink) {
         self.meta.clear();
         self.focus.begin_frame(input.pressed, input.key_escape);
         self.widgets.actions.clear();
@@ -197,9 +232,6 @@ impl ShowcaseApp {
         self.focus.end_frame(input.pressed);
         self.widgets.page_scroll.sync_metrics(&self.clay);
         self.widgets.table_scroll.sync_metrics(&self.clay);
-
-        let actions = std::mem::take(&mut self.widgets.actions);
-        self.apply_actions(actions);
     }
 
     fn apply_actions(&mut self, actions: Vec<GalleryAction>) {
@@ -233,7 +265,10 @@ impl ShowcaseApp {
                 GalleryAction::PickSegment(i) => self.state.seg_idx = i,
                 GalleryAction::PickSelect(i) => self.state.select_idx = i,
                 GalleryAction::PickUnderlineTab(i) => self.state.tab_underline = i,
-                GalleryAction::PickPillsTab(i) => self.state.tab_pills = i,
+                GalleryAction::PickPillsTab(i) => {
+                    self.state.tab_pills = i;
+                    self.widgets.table_scroll.offset_y = 0.0;
+                }
                 GalleryAction::DismissAlert => self.state.alert_open = false,
                 GalleryAction::RestoreAlert => self.state.alert_open = true,
                 GalleryAction::SelectRow(r) => self.state.selected_row = Some(r),
@@ -320,6 +355,8 @@ fn render_root<'clay: 'render, 'render>(
             &ScrollAreaConfig {
                 padding: t.space_2xs,
                 gap: t.space_md,
+                meta: Some(ElementMeta::new("page-scroll", "region")),
+                scrollbar_meta: Some(ElementMeta::new("page-scrollbar", "scrollbar")),
                 ..ScrollAreaConfig::new("page-scroll", grow!())
             },
             &mut page_scroll,
@@ -428,5 +465,155 @@ mod tests {
 
         click_test_id(&mut app, &mut sink, "modal-ok");
         assert!(!app.state.modal_open);
+    }
+
+    #[test]
+    fn gallery_underline_and_pill_tabs_switch_panels_and_filter_table() {
+        let (mut app, mut sink) = new_test_app();
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+
+        // Default underline tab is "Przegląd" (0)
+        assert_eq!(app.state.tab_underline, 0);
+        assert!(sink.has_test_id("gal-utab-0"));
+        assert!(sink.has_test_id("gal-utab-1"));
+        assert!(sink.has_test_id("gal-utab-2"));
+        assert!(sink.has_test_id("gal-utab-panel"));
+        assert!(sink.has_text("Zakładka: Przegląd"));
+
+        // Single press frame on "Szczegóły" (1) immediately renders updated tab & panel (zero-frame lag)
+        let (x1, y1) = sink.center_of("gal-utab-1");
+        app.update_frame(TEST_W, TEST_H, x1, y1, true, true, TEST_DT, &mut sink);
+        assert_eq!(app.state.tab_underline, 1);
+        assert!(sink.has_text("Zakładka: Szczegóły"));
+        let tab1 = sink.find_rect("gal-utab-1").expect("gal-utab-1");
+        assert_eq!(tab1.color, app.theme.palette(Tone::Sky).bg_subtle);
+        assert!(sink.borders.iter().any(|b| {
+            b.bbox == tab1.bbox
+                && b.border.bottom == app.theme.border_thick
+                && b.border.color == app.theme.palette(Tone::Sky).border
+        }));
+
+        // Rapid consecutive click on "Historia" (2) on the very next frame (without an intervening
+        // down=false frame) still triggers because `explicit_press` is set
+        let (x2, y2) = sink.center_of("gal-utab-2");
+        app.update_frame(TEST_W, TEST_H, x2, y2, true, true, TEST_DT, &mut sink);
+        assert_eq!(app.state.tab_underline, 2);
+        assert!(sink.has_text("Zakładka: Historia"));
+        let tab2 = sink.find_rect("gal-utab-2").expect("gal-utab-2");
+        assert_eq!(tab2.color, app.theme.palette(Tone::Purple).bg_subtle);
+        assert!(sink.borders.iter().any(|b| {
+            b.bbox == tab2.bbox
+                && b.border.bottom == app.theme.border_thick
+                && b.border.color == app.theme.palette(Tone::Purple).border
+        }));
+        app.update(TEST_W, TEST_H, x2, y2, false, TEST_DT, &mut sink);
+
+        // Click back to "Przegląd" (0)
+        click_test_id(&mut app, &mut sink, "gal-utab-0");
+        assert_eq!(app.state.tab_underline, 0);
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+        assert!(sink.has_text("Zakładka: Przegląd"));
+
+        // Pill tabs filter the table rows ("Zbroje" -> 2 armor rows, "Wszystkie" -> all 6 rows)
+        assert!(sink.has_test_id("gal-row-0"));
+        click_test_id(&mut app, &mut sink, "gal-ptab-1");
+        assert_eq!(app.state.tab_pills, 1);
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+        assert!(!sink.has_test_id("gal-row-0"));
+        assert!(sink.has_test_id("gal-row-2"));
+        assert!(sink.has_test_id("gal-row-5"));
+
+        click_test_id(&mut app, &mut sink, "gal-ptab-0");
+        assert_eq!(app.state.tab_pills, 0);
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+        assert!(sink.has_test_id("gal-row-0"));
+    }
+
+    #[test]
+    fn gallery_manual_page_and_table_scrollbar_dragging() {
+        const COMPACT_H: f32 = 720.0;
+        let mut app = ShowcaseApp::new(TEST_W, COMPACT_H, false, |text, font_id, size| {
+            measure_text_approx(text, font_id, size, 1.3).width
+        });
+        let mut sink = HeadlessSink::default();
+
+        // Two frames so scroll metrics sync and scrollbar tracks render
+        app.update(TEST_W, COMPACT_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+        app.update(TEST_W, COMPACT_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+        assert!(app.widgets.page_scroll.max_scroll() > 40.0);
+        assert!(sink.has_test_id("page-scrollbar"));
+        assert_eq!(sink.role_of("page-scrollbar"), Some("scrollbar"));
+
+        let page_track = sink.bbox_of("page-scrollbar");
+        let ptx = page_track.x + page_track.width * 0.5;
+        let grab_y = page_track.y + 12.0;
+        let utab_y_before = sink.bbox_of("gal-utab-0").y;
+
+        // Grab page scrollbar thumb (no jump on press)
+        app.update(TEST_W, COMPACT_H, ptx, grab_y, false, TEST_DT, &mut sink);
+        app.update(TEST_W, COMPACT_H, ptx, grab_y, true, TEST_DT, &mut sink);
+        assert!(app.widgets.page_scroll.dragging);
+        assert!(app.widgets.page_scroll.offset_y.abs() < 0.01);
+
+        // Drag downward while moving horizontally off the track to the bottom
+        app.update(
+            TEST_W,
+            COMPACT_H,
+            ptx - 100.0,
+            page_track.y + page_track.height,
+            true,
+            TEST_DT,
+            &mut sink,
+        );
+        let max_page_scroll = app.widgets.page_scroll.max_scroll();
+        assert!((app.widgets.page_scroll.offset_y - max_page_scroll).abs() < 0.5);
+        assert!(sink.bbox_of("gal-utab-0").y < utab_y_before - 20.0);
+
+        // Release and verify zero height/scroll drift across 25 idle frames
+        app.update(TEST_W, COMPACT_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+        assert!(!app.widgets.page_scroll.dragging);
+        let settled_track_h = sink.bbox_of("page-scrollbar").height;
+        let settled_offset = app.widgets.page_scroll.offset_y;
+        for _ in 0..25 {
+            app.update(TEST_W, COMPACT_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+        }
+        assert!(
+            (sink.bbox_of("page-scrollbar").height - settled_track_h).abs() < 0.01,
+            "page scrollbar height drifted"
+        );
+        assert!(
+            (app.widgets.page_scroll.offset_y - settled_offset).abs() < 0.01,
+            "page scroll offset drifted"
+        );
+
+        // Now interact manually with the nested table scrollbar
+        assert!(app.widgets.table_scroll.max_scroll() > 20.0);
+        assert!(sink.has_test_id("gal-table-scrollbar"));
+        let tbl_track = sink.bbox_of("gal-table-scrollbar");
+        let ttx = tbl_track.x + tbl_track.width * 0.5;
+        let row0_y_before = sink.bbox_of("gal-row-0").y;
+
+        // Click near bottom of table scrollbar track -> scrolls down
+        let tbl_bottom_y = tbl_track.y + tbl_track.height - 4.0;
+        app.update(TEST_W, COMPACT_H, ttx, tbl_bottom_y, false, TEST_DT, &mut sink);
+        app.update(TEST_W, COMPACT_H, ttx, tbl_bottom_y, true, TEST_DT, &mut sink);
+        app.update(TEST_W, COMPACT_H, ttx, tbl_bottom_y, false, TEST_DT, &mut sink);
+        assert!(app.widgets.table_scroll.offset_y > app.widgets.table_scroll.max_scroll() * 0.7);
+        assert!(sink.bbox_of("gal-row-0").y < row0_y_before - 10.0);
+
+        // Click near top of table scrollbar track -> jumps back up
+        let tbl_top_y = tbl_track.y + 4.0;
+        app.update(TEST_W, COMPACT_H, ttx, tbl_top_y, false, TEST_DT, &mut sink);
+        app.update(TEST_W, COMPACT_H, ttx, tbl_top_y, true, TEST_DT, &mut sink);
+        app.update(TEST_W, COMPACT_H, ttx, tbl_top_y, false, TEST_DT, &mut sink);
+        assert!(app.widgets.table_scroll.offset_y < app.widgets.table_scroll.max_scroll() * 0.2);
+
+        // Click near top of page scrollbar track -> returns page back to top
+        let page_top_y = page_track.y + 4.0;
+        app.update(TEST_W, COMPACT_H, ptx, page_top_y, false, TEST_DT, &mut sink);
+        app.update(TEST_W, COMPACT_H, ptx, page_top_y, true, TEST_DT, &mut sink);
+        app.update(TEST_W, COMPACT_H, ptx, page_top_y, false, TEST_DT, &mut sink);
+        assert!(app.widgets.page_scroll.offset_y < 1.0);
     }
 }

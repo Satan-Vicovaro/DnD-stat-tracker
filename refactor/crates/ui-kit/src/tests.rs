@@ -1001,3 +1001,369 @@ fn scrollbar_track_click_and_drag_updates_offset() {
     });
     assert!(!scroll.dragging);
 }
+
+#[test]
+fn underline_tabs_switch_unoccluded_indicator_badges_and_readonly() {
+    let mut h = HeadlessHarness::new(800.0, 400.0);
+    let mut selected = 0usize;
+    let mut read_only = false;
+    let mut bypass_readonly = false;
+
+    macro_rules! scene {
+        ($c:ident, $x:ident) => {{
+            $x.read_only = read_only;
+            let items = [
+                TabItem::new("Przegląd", Tone::Amber, Some(ElementMeta::new("utab-0", "tab"))),
+                TabItem {
+                    badge: Some("3"),
+                    ..TabItem::new("Szczegóły", Tone::Sky, Some(ElementMeta::new("utab-1", "tab")))
+                },
+                TabItem::new("Historia", Tone::Purple, Some(ElementMeta::new("utab-2", "tab"))),
+            ];
+            let mut root = Declaration::new();
+            root.layout()
+                .width(fixed!(500.0))
+                .direction(LayoutDirection::TopToBottom)
+                .end();
+            $c.with(&root, |clay| {
+                if let Some(i) = ui_tabs(
+                    clay,
+                    &mut $x,
+                    &TabsConfig {
+                        id: "u-tabs",
+                        items: &items,
+                        selected,
+                        style: TabStyle::Underline,
+                        bypass_readonly,
+                    },
+                ) {
+                    selected = i;
+                }
+            });
+        }};
+    }
+
+    harness_idle_at!(h, 700.0, 350.0, |c, x| {
+        scene!(c, x);
+    });
+
+    assert_eq!(h.sink.role_of("utab-0"), Some("tab"));
+    assert_eq!(h.sink.role_of("utab-1"), Some("tab"));
+    assert_eq!(h.sink.role_of("utab-2"), Some("tab"));
+    assert!(h.sink.has_text("Przegląd"));
+    assert!(h.sink.has_text("Szczegóły"));
+    assert!(h.sink.has_text("Historia"));
+    assert!(h.sink.has_text("3"));
+
+    // Active tab 0 has Amber subtle bg and an unoccluded 2px bottom border (no bar border over it)
+    let r0 = h.sink.find_rect("utab-0").expect("utab-0 rect");
+    let r1 = h.sink.find_rect("utab-1").expect("utab-1 rect");
+    assert_eq!(r0.color, h.theme.palette(Tone::Amber).bg_subtle);
+    assert_eq!(r1.color, h.theme.hit_target);
+    assert_eq!(h.sink.borders.len(), 1);
+    assert_eq!(h.sink.borders[0].bbox, r0.bbox);
+    assert_eq!(h.sink.borders[0].border.bottom, h.theme.border_thick);
+    assert_eq!(h.sink.borders[0].border.color, h.theme.palette(Tone::Amber).border);
+
+    // Hover inactive tab 1 -> bg_elevated, then click -> switches to 1 with Sky active styling
+    let (x1, y1) = h.sink.center_of("utab-1");
+    harness_idle_at!(h, x1, y1, |c, x| {
+        scene!(c, x);
+    });
+    assert_eq!(
+        h.sink.find_rect("utab-1").expect("utab-1").color,
+        h.theme.bg_elevated
+    );
+
+    harness_click_at!(h, x1, y1, |c, x| {
+        scene!(c, x);
+    });
+    assert_eq!(selected, 1);
+
+    harness_idle_at!(h, 700.0, 350.0, |c, x| {
+        scene!(c, x);
+    });
+    let r0_after = h.sink.find_rect("utab-0").expect("utab-0");
+    let r1_after = h.sink.find_rect("utab-1").expect("utab-1");
+    assert_eq!(r0_after.color, h.theme.hit_target);
+    assert_eq!(r1_after.color, h.theme.palette(Tone::Sky).bg_subtle);
+    assert_eq!(h.sink.borders.len(), 1);
+    assert_eq!(h.sink.borders[0].bbox, r1_after.bbox);
+    assert_eq!(h.sink.borders[0].border.color, h.theme.palette(Tone::Sky).border);
+
+    // Click tab 2 ("Historia") -> switches to 2 with Purple styling
+    let (x2, y2) = h.sink.center_of("utab-2");
+    harness_click_at!(h, x2, y2, |c, x| {
+        scene!(c, x);
+    });
+    assert_eq!(selected, 2);
+    harness_idle_at!(h, 700.0, 350.0, |c, x| {
+        scene!(c, x);
+    });
+    let r2_after = h.sink.find_rect("utab-2").expect("utab-2");
+    assert_eq!(r2_after.color, h.theme.palette(Tone::Purple).bg_subtle);
+    assert_eq!(h.sink.borders.len(), 1);
+    assert_eq!(h.sink.borders[0].bbox, r2_after.bbox);
+    assert_eq!(h.sink.borders[0].border.color, h.theme.palette(Tone::Purple).border);
+
+    // Read-only blocks switching when bypass_readonly is false
+    read_only = true;
+    let (x0, y0) = h.sink.center_of("utab-0");
+    harness_click_at!(h, x0, y0, |c, x| {
+        scene!(c, x);
+    });
+    assert_eq!(selected, 2);
+
+    // Read-only allows switching when bypass_readonly is true
+    bypass_readonly = true;
+    harness_click_at!(h, x0, y0, |c, x| {
+        scene!(c, x);
+    });
+    assert_eq!(selected, 0);
+}
+
+#[test]
+fn scrollbar_manual_thumb_grab_off_axis_drag_and_clamp() {
+    let mut h = HeadlessHarness::new(400.0, 300.0);
+    let mut scroll = ScrollState::default();
+
+    macro_rules! scene {
+        ($c:ident, $x:ident) => {{
+            ui_scroll_area(
+                &mut $c,
+                &mut $x,
+                &ScrollAreaConfig {
+                    meta: Some(ElementMeta::new("drag-vp", "region")),
+                    scrollbar_meta: Some(ElementMeta::new("drag-track", "scrollbar")),
+                    ..ScrollAreaConfig::new("drag-vp", fixed!(120.0))
+                },
+                &mut scroll,
+                |clay, ctx| {
+                    for _ in 0..24 {
+                        clay.text("Pozycja", TextConfig::new().font_size(ctx.theme.font_sm).end());
+                    }
+                },
+            );
+        }};
+    }
+
+    harness_idle_at!(h, 0.0, 0.0, |c, x| {
+        scene!(c, x);
+    });
+    scroll.sync_metrics(&h.clay);
+    assert!(scroll.max_scroll() > 100.0);
+
+    // Render scrollbar track & thumb
+    harness_idle_at!(h, 0.0, 0.0, |c, x| {
+        scene!(c, x);
+    });
+    let track = h.sink.bbox_of("drag-track");
+    let tx = track.x + track.width * 0.5;
+    // Grab inside the top thumb (at y = track.y + 8.0) -> offset_y must not jump on initial press
+    let grab_y = track.y + 8.0;
+    harness_idle_at!(h, tx, grab_y, |c, x| {
+        scene!(c, x);
+    });
+    harness_frame!(
+        h,
+        InputState {
+            mouse_x: tx,
+            mouse_y: grab_y,
+            down: true,
+            dt: 0.016,
+            ..InputState::default()
+        },
+        |c, x| {
+            scene!(c, x);
+        }
+    );
+    assert!(scroll.dragging);
+    assert!(scroll.offset_y.abs() < 0.01, "grabbing thumb should not jump offset");
+
+    // Drag downward while moving 120px horizontally outside the track (drag lock)
+    let off_x = (tx - 120.0).max(0.0);
+    harness_frame!(
+        h,
+        InputState {
+            mouse_x: off_x,
+            mouse_y: grab_y + 30.0,
+            down: true,
+            dt: 0.016,
+            ..InputState::default()
+        },
+        |c, x| {
+            scene!(c, x);
+        }
+    );
+    let mid_offset = scroll.offset_y;
+    assert!(mid_offset > 10.0 && mid_offset < scroll.max_scroll());
+
+    // Continue dragging past bottom -> clamps at max_scroll()
+    harness_frame!(
+        h,
+        InputState {
+            mouse_x: off_x,
+            mouse_y: track.y + track.height + 80.0,
+            down: true,
+            dt: 0.016,
+            ..InputState::default()
+        },
+        |c, x| {
+            scene!(c, x);
+        }
+    );
+    assert!((scroll.offset_y - scroll.max_scroll()).abs() < 0.01);
+
+    // Drag above top -> clamps at 0.0
+    harness_frame!(
+        h,
+        InputState {
+            mouse_x: off_x,
+            mouse_y: track.y - 60.0,
+            down: true,
+            dt: 0.016,
+            ..InputState::default()
+        },
+        |c, x| {
+            scene!(c, x);
+        }
+    );
+    assert!(scroll.offset_y.abs() < 0.01);
+
+    // Release pointer -> stops dragging and ignores subsequent pointer movement
+    harness_idle_at!(h, off_x, track.y + 40.0, |c, x| {
+        scene!(c, x);
+    });
+    assert!(!scroll.dragging);
+    harness_idle_at!(h, off_x, track.y + 100.0, |c, x| {
+        scene!(c, x);
+    });
+    assert!(scroll.offset_y.abs() < 0.01);
+}
+
+#[test]
+fn scrollbar_no_height_drift_when_scrolled_and_respects_modal_blocking() {
+    let mut h = HeadlessHarness::new(400.0, 240.0);
+    let mut scroll = ScrollState::default();
+    let mut read_only = false;
+    let mut overlay_blocking = false;
+
+    macro_rules! scene {
+        ($c:ident, $x:ident) => {{
+            $x.read_only = read_only;
+            $x.overlay_blocking = overlay_blocking;
+            let mut root = Declaration::new();
+            root.layout()
+                .width(grow!())
+                .height(grow!())
+                .direction(LayoutDirection::TopToBottom)
+                .end();
+            $c.with(&root, |clay| {
+                ui_scroll_area(
+                    clay,
+                    &mut $x,
+                    &ScrollAreaConfig {
+                        meta: Some(ElementMeta::new("grow-vp", "region")),
+                        scrollbar_meta: Some(ElementMeta::new("grow-track", "scrollbar")),
+                        ..ScrollAreaConfig::new("grow-vp", grow!())
+                    },
+                    &mut scroll,
+                    |clay, ctx| {
+                        for _ in 0..30 {
+                            clay.text("Wiersz", TextConfig::new().font_size(ctx.theme.font_sm).end());
+                        }
+                    },
+                );
+            });
+        }};
+    }
+
+    // Initial two frames to sync metrics and render track
+    for _ in 0..2 {
+        harness_idle_at!(h, 0.0, 0.0, |c, x| {
+            scene!(c, x);
+        });
+        scroll.sync_metrics(&h.clay);
+    }
+    let initial_vp_h = scroll.viewport_h;
+    let track = h.sink.bbox_of("grow-track");
+    let tx = track.x + track.width * 0.5;
+    let bottom_y = track.y + track.height - 4.0;
+
+    // Click near bottom of track (even while read_only is enabled)
+    read_only = true;
+    harness_idle_at!(h, tx, bottom_y, |c, x| {
+        scene!(c, x);
+    });
+    scroll.sync_metrics(&h.clay);
+    harness_frame!(
+        h,
+        InputState {
+            mouse_x: tx,
+            mouse_y: bottom_y,
+            down: true,
+            dt: 0.016,
+            ..InputState::default()
+        },
+        |c, x| {
+            scene!(c, x);
+        }
+    );
+    scroll.sync_metrics(&h.clay);
+    assert!(scroll.offset_y > scroll.max_scroll() * 0.85);
+
+    // Release and run 30 consecutive frames: viewport_h, track height, and offset_y must not drift
+    harness_idle_at!(h, 0.0, 0.0, |c, x| {
+        scene!(c, x);
+    });
+    scroll.sync_metrics(&h.clay);
+    let settled_offset = scroll.offset_y;
+    let settled_track_h = h.sink.bbox_of("grow-track").height;
+
+    for _ in 0..30 {
+        harness_idle_at!(h, 0.0, 0.0, |c, x| {
+            scene!(c, x);
+        });
+        scroll.sync_metrics(&h.clay);
+    }
+    assert!(
+        (scroll.viewport_h - initial_vp_h).abs() < 0.01,
+        "viewport_h drifted: {} -> {}",
+        initial_vp_h,
+        scroll.viewport_h
+    );
+    assert!(
+        (h.sink.bbox_of("grow-track").height - settled_track_h).abs() < 0.01,
+        "track height drifted: {} -> {}",
+        settled_track_h,
+        h.sink.bbox_of("grow-track").height
+    );
+    assert!(
+        (scroll.offset_y - settled_offset).abs() < 0.01,
+        "offset_y drifted: {} -> {}",
+        settled_offset,
+        scroll.offset_y
+    );
+
+    // Modal overlay blocks scrollbar interaction
+    overlay_blocking = true;
+    let top_y = track.y + 4.0;
+    harness_idle_at!(h, tx, top_y, |c, x| {
+        scene!(c, x);
+    });
+    harness_frame!(
+        h,
+        InputState {
+            mouse_x: tx,
+            mouse_y: top_y,
+            down: true,
+            dt: 0.016,
+            ..InputState::default()
+        },
+        |c, x| {
+            scene!(c, x);
+        }
+    );
+    assert!(!scroll.dragging);
+    assert!((scroll.offset_y - settled_offset).abs() < 0.01);
+}

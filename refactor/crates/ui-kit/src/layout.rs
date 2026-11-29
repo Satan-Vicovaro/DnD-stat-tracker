@@ -382,10 +382,13 @@ fn scrollbar_metrics(t: &Theme, state: &ScrollState) -> Option<(f32, f32, f32)> 
     if !(state.content_h > state.viewport_h + 1.0 && state.viewport_h > 0.0) {
         return None;
     }
+    let track_h = state.viewport_h.floor();
     let max_scroll = (state.content_h - state.viewport_h).max(1.0);
-    let thumb_h = ((state.viewport_h / state.content_h) * state.viewport_h)
-        .clamp(t.scrollbar_min_thumb, state.viewport_h);
-    let travel = (state.viewport_h - thumb_h).max(0.0);
+    let min_thumb = t.scrollbar_min_thumb.min(track_h);
+    let thumb_h = ((state.viewport_h / state.content_h) * track_h)
+        .floor()
+        .clamp(min_thumb, track_h);
+    let travel = (track_h - thumb_h).max(0.0);
     Some((max_scroll, thumb_h, travel))
 }
 
@@ -406,7 +409,7 @@ fn update_scrollbar_drag(
         return;
     }
 
-    if ctx.input.pressed && clay.pointer_over(track_id) {
+    if ctx.input.pressed && (clay.pointer_over(track_id) || clay.pointer_over(thumb_id)) {
         state.dragging = true;
         if clay.pointer_over(thumb_id)
             && let Some(tb) = clay.bounding_box(thumb_id)
@@ -490,7 +493,7 @@ fn render_scrollbar<'clay: 'render, 'render>(
     let Some((max_scroll, thumb_h, travel)) = scrollbar_metrics(t, state) else {
         return;
     };
-    let thumb_y = (state.offset_y / max_scroll).clamp(0.0, 1.0) * travel;
+    let thumb_y = ((state.offset_y / max_scroll).clamp(0.0, 1.0) * travel).floor();
     let bar_radius = t.radius_pill;
 
     ctx.register_meta(
@@ -514,7 +517,8 @@ fn render_scrollbar<'clay: 'render, 'render>(
         .width(fixed!(t.scrollbar_width))
         .height(grow!())
         .direction(LayoutDirection::TopToBottom)
-        .end();
+        .end()
+        .clip(false, true, Vector2::default());
     style_surface(
         &mut track_decl,
         t.scrollbar_track,

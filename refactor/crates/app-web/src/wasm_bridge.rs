@@ -389,12 +389,15 @@ pub extern "C" fn update(
             })
         });
         let mut sink = JsSink;
-        app.update(
+        let down = (is_down & 1) != 0;
+        let explicit_press = (is_down & 2) != 0;
+        app.update_frame(
             width,
             height,
             mouse_x,
             mouse_y,
-            is_down != 0,
+            down,
+            explicit_press,
             delta_time,
             &mut sink,
         );

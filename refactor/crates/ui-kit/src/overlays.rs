@@ -60,6 +60,36 @@ pub struct TabsConfig<'cfg, 'render> {
     pub bypass_readonly: bool,
 }
 
+fn render_tab_badge<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    t: &Theme,
+    badge: &'render str,
+    tone: Tone,
+    active: bool,
+) {
+    let pal = t.palette(tone);
+    let mut b_decl = Declaration::new();
+    b_decl
+        .layout()
+        .padding(Padding::new(t.space_xs, t.space_xs, t.border_thin, t.border_thin))
+        .end();
+    style_surface(
+        &mut b_decl,
+        if active { t.bg_sunken } else { pal.bg_subtle },
+        None,
+        t.radius_pill,
+    );
+    clay.with(&b_decl, |clay| {
+        text_nowrap(
+            clay,
+            badge,
+            FONT_MONO,
+            t.font_2xs,
+            if active { pal.text_bright } else { pal.text },
+        );
+    });
+}
+
 fn render_underline_tab<'clay: 'render, 'render>(
     clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
     ctx: &UiContext<'render>,
@@ -72,7 +102,7 @@ fn render_underline_tab<'clay: 'render, 'render>(
     let pal = t.palette(item.tone);
     let hovered = interactive && clay.pointer_over(tab_id);
     let bg = if active {
-        t.bg_panel
+        pal.bg_subtle
     } else if hovered {
         t.bg_elevated
     } else {
@@ -115,6 +145,9 @@ fn render_underline_tab<'clay: 'render, 'render>(
             clicked = true;
         }
         text_nowrap(clay, item.label, FONT_SANS_BOLD, t.font_sm, fg);
+        if let Some(badge) = item.badge {
+            render_tab_badge(clay, t, badge, item.tone, active);
+        }
     });
     clicked
 }
@@ -156,26 +189,7 @@ fn render_pill_tab<'clay: 'render, 'render>(
         }
         text_nowrap(clay, item.label, FONT_SANS_BOLD, t.font_xs, fg);
         if let Some(badge) = item.badge {
-            let mut b_decl = Declaration::new();
-            b_decl
-                .layout()
-                .padding(Padding::new(t.space_xs, t.space_xs, t.border_thin, t.border_thin))
-                .end();
-            style_surface(
-                &mut b_decl,
-                if active { t.bg_sunken } else { pal.bg_subtle },
-                None,
-                t.radius_pill,
-            );
-            clay.with(&b_decl, |clay| {
-                text_nowrap(
-                    clay,
-                    badge,
-                    FONT_MONO,
-                    t.font_2xs,
-                    if active { pal.text_bright } else { pal.text },
-                );
-            });
+            render_tab_badge(clay, t, badge, item.tone, active);
         }
     });
     clicked
@@ -192,36 +206,60 @@ pub fn ui_tabs<'clay: 'render, 'render>(
     let interactive = ctx.can_interact(cfg.bypass_readonly);
     let mut picked = None;
 
-    let mut bar_decl = Declaration::new();
-    bar_decl
-        .id(clay.id(cfg.id))
-        .layout()
-        .width(grow!())
-        .child_gap(t.space_xs)
-        .direction(LayoutDirection::LeftToRight)
-        .end();
-    if cfg.style == TabStyle::Underline {
-        bar_decl
-            .border()
-            .color(t.border_subtle)
-            .bottom(t.border_thin)
-            .end();
-    }
+    match cfg.style {
+        TabStyle::Underline => {
+            let mut wrap_decl = Declaration::new();
+            wrap_decl
+                .id(clay.id(cfg.id))
+                .layout()
+                .width(grow!())
+                .direction(LayoutDirection::TopToBottom)
+                .end();
 
-    clay.with(&bar_decl, |clay| {
-        for (i, item) in cfg.items.iter().enumerate() {
-            let tab_id = clay.id_index(cfg.id, i as u32 + 1);
-            ctx.register_meta(tab_id, item.meta);
-            let active = cfg.selected == i;
-            let clicked = match cfg.style {
-                TabStyle::Underline => render_underline_tab(clay, ctx, tab_id, item, active, interactive),
-                TabStyle::Pills => render_pill_tab(clay, ctx, tab_id, item, active, interactive),
-            };
-            if clicked {
-                picked = Some(i);
-            }
+            clay.with(&wrap_decl, |clay| {
+                let mut row_decl = Declaration::new();
+                row_decl
+                    .layout()
+                    .width(grow!())
+                    .child_gap(t.space_xs)
+                    .direction(LayoutDirection::LeftToRight)
+                    .end();
+
+                clay.with(&row_decl, |clay| {
+                    for (i, item) in cfg.items.iter().enumerate() {
+                        let tab_id = clay.id_index(cfg.id, i as u32 + 1);
+                        ctx.register_meta(tab_id, item.meta);
+                        let active = cfg.selected == i;
+                        if render_underline_tab(clay, ctx, tab_id, item, active, interactive) {
+                            picked = Some(i);
+                        }
+                    }
+                });
+                render_divider_bar(clay, t);
+            });
         }
-    });
+        TabStyle::Pills => {
+            let mut bar_decl = Declaration::new();
+            bar_decl
+                .id(clay.id(cfg.id))
+                .layout()
+                .width(grow!())
+                .child_gap(t.space_xs)
+                .direction(LayoutDirection::LeftToRight)
+                .end();
+
+            clay.with(&bar_decl, |clay| {
+                for (i, item) in cfg.items.iter().enumerate() {
+                    let tab_id = clay.id_index(cfg.id, i as u32 + 1);
+                    ctx.register_meta(tab_id, item.meta);
+                    let active = cfg.selected == i;
+                    if render_pill_tab(clay, ctx, tab_id, item, active, interactive) {
+                        picked = Some(i);
+                    }
+                }
+            });
+        }
+    }
 
     picked
 }

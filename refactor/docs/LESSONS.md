@@ -60,3 +60,15 @@ Format: **Symptom** → **Root cause** → **Fix / Rule**.
 * **Registering `ElementMeta` on a scroll viewport (`ui_scroll_area`) without a background drops `data-testid`**
   * *Root cause:* Same Clay rule as transparent controls — `vp_decl` carrying `viewport_id` without `.background_color(...)` emits no `RECTANGLE` command, silently dropping `cfg.meta`.
   * *Fix / Rule:* Set `.background_color(t.hit_target)` on `vp_decl` whenever `cfg.meta.is_some()`.
+
+* **Parent container `.border()` paints OVER child `.border()` (e.g., `TabStyle::Underline`)**
+  * *Root cause:* Clay emits a parent's `BORDER` render command after all child commands, so a parent's bottom border gets a higher DOM `z-index` than an active child tab's 2px colored underline.
+  * *Fix / Rule:* Render the tab bar baseline as a sibling 1px divider below the tab row instead of a `.border().bottom(...)` on the parent row.
+
+* **Unclipped scrollbar track inside a `grow!()` `ui_scroll_area` drifts taller every frame when scrolled to bottom**
+  * *Root cause:* Without `.clip(false, true, ...)` on `track_decl`, `spacer + thumb` fixed heights set `track_decl.minDimensions.height`; Clay's `CLAY__EPSILON = 0.01` sizing loop lets `outer_decl`/`viewport_h` grow by ~`0.01px` each frame (and prevents shrinking on viewport resize).
+  * *Fix / Rule:* Set `.clip(false, true, Vector2::default())` on `track_decl` (zeroing its `minDimensions.height`) and `.floor()` `thumb_h` / `thumb_y`.
+
+* **Rapid consecutive clicks in browser get swallowed by `down && !prev_down`**
+  * *Root cause:* If a second `pointerdown`+`pointerup` arrives before an idle `down = 0` `rAF` frame runs, Wasm sees `isDown = 1` on back-to-back frames and computes `pressed = false`.
+  * *Fix / Rule:* Pass an explicit `just_pressed` bit (`isDown | (pointer.justPressed ? 2 : 0)`) and latched `(pressX, pressY)` from `web/index.html` into `ShowcaseApp::update_frame`, and run an immediate settle render pass when actions are applied.

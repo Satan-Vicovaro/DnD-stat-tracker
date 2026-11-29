@@ -442,6 +442,24 @@ fn render_inputs_card<'clay: 'render, 'render>(
     });
 }
 
+const U_TAB_PANELS: [(Tone, &str, &str); 3] = [
+    (
+        Tone::Amber,
+        "Zakładka: Przegląd",
+        "Podsumowanie aktywnych kontrolek, odznak i pasków postępu.",
+    ),
+    (
+        Tone::Sky,
+        "Zakładka: Szczegóły",
+        "Konfiguracja komponentów ui-kit, tonów kolorystycznych i układu Clay.",
+    ),
+    (
+        Tone::Purple,
+        "Zakładka: Historia",
+        "Rejestr ostatnich zdarzeń i zmian stanu w galerii widżetów.",
+    ),
+];
+
 fn render_display_table_card<'clay: 'render, 'render>(
     clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
     ctx: &mut UiContext<'render>,
@@ -449,9 +467,20 @@ fn render_display_table_card<'clay: 'render, 'render>(
     widgets: &mut GalleryWidgets,
 ) {
     let t = ctx.theme;
-    let row_views: [TableRow<'static, 'static>; 6] = std::array::from_fn(|i| {
-        let (ref cells, hl, meta) = TABLE_DATA[i];
-        TableRow { cells, highlight_tone: hl, meta: Some(meta) }
+    let armor_only = state.tab_pills == 1;
+    let mut filtered_indices: [usize; 6] = [0; 6];
+    let mut row_views: Vec<TableRow<'static, 'static>> = Vec::with_capacity(TABLE_DATA.len());
+    for (i, (cells, hl, meta)) in TABLE_DATA.iter().enumerate() {
+        if armor_only && cells[2].text != "Zbroja" {
+            continue;
+        }
+        filtered_indices[row_views.len()] = i;
+        row_views.push(TableRow { cells, highlight_tone: *hl, meta: Some(*meta) });
+    }
+    let selected_visible_row = state.selected_row.and_then(|sel| {
+        filtered_indices[..row_views.len()]
+            .iter()
+            .position(|&orig| orig == sel)
     });
 
     ui_card(clay, ctx, &CardConfig::new("gal-display-card"), |clay, ctx| {
@@ -514,6 +543,26 @@ fn render_display_table_card<'clay: 'render, 'render>(
             widgets.actions.push(GalleryAction::PickUnderlineTab(i));
         }
 
+        let (panel_tone, panel_title, panel_desc) =
+            U_TAB_PANELS[state.tab_underline.min(U_TAB_PANELS.len() - 1)];
+        let panel_pal = t.palette(panel_tone);
+        ui_card(
+            clay,
+            ctx,
+            &CardConfig {
+                padding: Some(t.space_sm),
+                gap: Some(t.space_2xs),
+                tone: Some(panel_tone),
+                radius: Some(t.radius_sm),
+                meta: Some(ElementMeta::new("gal-utab-panel", "tabpanel")),
+                ..CardConfig::new("gal-utab-panel")
+            },
+            |clay, ctx| {
+                ui_text(clay, panel_title, FONT_SANS_BOLD, ctx.theme.font_xs, panel_pal.text_bright);
+                ui_text(clay, panel_desc, FONT_SANS, ctx.theme.font_xs, panel_pal.text);
+            },
+        );
+
         const P_TABS: [TabItem<'static>; 2] = [
             TabItem { badge: Some("6"), ..TabItem::new("Wszystkie", Tone::Primary, Some(ElementMeta::new("gal-ptab-0", "tab"))) },
             TabItem { badge: Some("2"), ..TabItem::new("Zbroje", Tone::Sky, Some(ElementMeta::new("gal-ptab-1", "tab"))) },
@@ -568,7 +617,11 @@ fn render_display_table_card<'clay: 'render, 'render>(
         ui_scroll_area(
             clay,
             ctx,
-            &ScrollAreaConfig::new("gal-table-scroll", fixed!(TABLE_SCROLL_H)),
+            &ScrollAreaConfig {
+                meta: Some(ElementMeta::new("gal-table-scroll", "region")),
+                scrollbar_meta: Some(ElementMeta::new("gal-table-scrollbar", "scrollbar")),
+                ..ScrollAreaConfig::new("gal-table-scroll", fixed!(TABLE_SCROLL_H))
+            },
             &mut tbl_scroll,
             |clay, ctx| {
                 if let Some(row) = ui_table(
@@ -578,12 +631,13 @@ fn render_display_table_card<'clay: 'render, 'render>(
                         id: "gal-table",
                         columns: TABLE_COLS,
                         rows: &row_views,
-                        selected_row: state.selected_row,
+                        selected_row: selected_visible_row,
                         clickable: true,
                         meta: Some(ElementMeta::new("gal-table", "table")),
                     },
-                ) {
-                    widgets.actions.push(GalleryAction::SelectRow(row));
+                ) && let Some(&orig) = filtered_indices.get(row)
+                {
+                    widgets.actions.push(GalleryAction::SelectRow(orig));
                 }
             },
         );

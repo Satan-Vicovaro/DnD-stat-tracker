@@ -149,6 +149,8 @@
       const pointer = {
         x: -1000,
         y: -1000,
+        pressX: -1000,
+        pressY: -1000,
         down: 0,
         justPressed: 0,
       };
@@ -412,7 +414,7 @@
           el.style.color = "";
           el.style.whiteSpace = "";
           el.style.lineHeight = "";
-          el.style.pointerEvents = "auto";
+          el.style.pointerEvents = testId || role ? "auto" : "none";
           el.style.cursor = POINTER_ROLES.has(role)
             ? "pointer"
             : TEXT_ROLES.has(role)
@@ -600,6 +602,8 @@
         }
         pointer.x = e.clientX;
         pointer.y = e.clientY;
+        pointer.pressX = e.clientX;
+        pointer.pressY = e.clientY;
         pointer.down = 1;
         pointer.justPressed = 1;
       });
@@ -662,7 +666,7 @@
 
       async function boot() {
         try {
-          const resp = await fetch("./app.wasm");
+          const resp = await fetch("./app.wasm", { cache: "no-store" });
           if (!resp.ok) {
             throw new Error(`HTTP ${resp.status} while fetching app.wasm`);
           }
@@ -680,8 +684,11 @@
             const width = window.innerWidth || FALLBACK_W;
             const height = window.innerHeight || FALLBACK_H;
             const isDown = pointer.down || pointer.justPressed ? 1 : 0;
+            const flags = isDown | (pointer.justPressed ? 2 : 0);
+            const px = pointer.justPressed ? pointer.pressX : pointer.x;
+            const py = pointer.justPressed ? pointer.pressY : pointer.y;
 
-            wasmExports.update(width, height, pointer.x, pointer.y, isDown, dt);
+            wasmExports.update(width, height, px, py, flags, dt);
             pointer.justPressed = 0;
             sweepUnusedNodes();
 
