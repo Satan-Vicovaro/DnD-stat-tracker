@@ -98,6 +98,7 @@ pub struct Theme {
     pub textarea_pad: u16,
     pub icon_btn_sm: f32,
     pub slider_h: f32,
+    pub slider_knob_w: f32,
 
     pub checkbox_size: f32,
     pub checkbox_inner_pad: u16,
@@ -203,6 +204,7 @@ impl Default for Theme {
             textarea_pad: 10,
             icon_btn_sm: 22.0,
             slider_h: 20.0,
+            slider_knob_w: 8.0,
 
             checkbox_size: 20.0,
             checkbox_inner_pad: 4,

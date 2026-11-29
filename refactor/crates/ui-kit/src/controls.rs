@@ -693,12 +693,16 @@ fn update_slider_value_from_pointer(
     clay: &ClayLayoutScope<'_, '_, (), ()>,
     track_id: Id,
     mouse_x: f32,
+    inset: f32,
+    knob_w: f32,
     state: &mut SliderState,
 ) {
     if let Some(bbox) = clay.bounding_box(track_id)
         && bbox.width > 0.0
     {
-        state.value = ((mouse_x - bbox.x) / bbox.width).clamp(0.0, 1.0);
+        let usable = (bbox.width - inset * 2.0 - knob_w).max(1.0);
+        let origin = bbox.x + inset + knob_w * 0.5;
+        state.value = ((mouse_x - origin) / usable).clamp(0.0, 1.0);
     }
 }
 
@@ -714,11 +718,18 @@ pub fn update_slider_drag(
         return;
     }
     if state.dragging {
-        update_slider_value_from_pointer(clay, clay.id(track_id_name), input.mouse_x, state);
+        update_slider_value_from_pointer(
+            clay,
+            clay.id(track_id_name),
+            input.mouse_x,
+            0.0,
+            0.0,
+            state,
+        );
     }
 }
 
-/// Horizontal range slider using `Sizing::Percent(state.value)` fill.
+/// Horizontal range slider inside a recessed track with a filled bar and integrated draggable knob.
 pub fn ui_slider<'clay: 'render, 'render>(
     clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
     ctx: &mut UiContext<'render>,
@@ -733,16 +744,42 @@ pub fn ui_slider<'clay: 'render, 'render>(
 
     let track_id = clay.id(cfg.track_id);
     let fill_id = clay.id(cfg.fill_id);
+    let knob_id = clay.id_index(cfg.track_id, 1);
     ctx.register_meta(track_id, cfg.meta);
 
+    let pad_x = t.space_2xs;
+    let pad_y = t.space_3xs;
+    let inset = f32::from(pad_x);
+    let inner_w = (cfg.width - inset * 2.0).max(0.0);
+    let knob_w = t.slider_knob_w.min(inner_w);
+    let fill_h = (cfg.height - inset * 2.0).max(f32::from(pad_y));
+
+    let hovered = interactive && clay.pointer_over(track_id);
+    if hovered && ctx.input.pressed {
+        state.dragging = true;
+    }
     if interactive && state.dragging && ctx.input.down {
-        update_slider_value_from_pointer(clay, track_id, ctx.input.mouse_x, state);
+        update_slider_value_from_pointer(clay, track_id, ctx.input.mouse_x, inset, knob_w, state);
     }
 
     let track_radius = t.radius_pill;
     let fill_radius = t.radius_pill;
     let pal = t.palette(cfg.tone);
     let fill_color = if interactive { pal.fill_hover } else { t.text_disabled };
+    let track_border = if !interactive {
+        t.border_subtle
+    } else if state.dragging || hovered {
+        pal.border
+    } else {
+        t.border_strong
+    };
+    let knob_color = if !interactive {
+        t.text_disabled
+    } else if state.dragging {
+        pal.text_bright
+    } else {
+        t.white
+    };
 
     let mut track_decl = Declaration::new();
     track_decl
@@ -750,30 +787,42 @@ pub fn ui_slider<'clay: 'render, 'render>(
         .layout()
         .width(fixed!(cfg.width))
         .height(fixed!(cfg.height))
-        .padding(Padding::all(t.space_2xs))
+        .padding(Padding::new(pad_x, pad_x, pad_y, pad_y))
+        .child_alignment(align_left_center())
+        .direction(LayoutDirection::LeftToRight)
         .end();
     style_surface(
         &mut track_decl,
         t.bg_sunken,
-        Some((t.border_strong, t.border_thin)),
+        Some((track_border, t.border_thin)),
         track_radius,
     );
 
     let pct = state.value.clamp(0.0, 1.0);
+    let travel = (inner_w - knob_w).max(0.0);
+    let fill_w = (travel * pct).round();
+
     clay.with(&track_decl, |clay| {
-        if interactive && clay.hovered() && ctx.input.pressed {
-            state.dragging = true;
-            update_slider_value_from_pointer(clay, track_id, ctx.input.mouse_x, state);
+        if fill_w > 0.5 {
+            let mut fill_decl = Declaration::new();
+            fill_decl
+                .id(fill_id)
+                .layout()
+                .width(fixed!(fill_w))
+                .height(fixed!(fill_h))
+                .end();
+            style_surface(&mut fill_decl, fill_color, None, fill_radius);
+            clay.with(&fill_decl, |_| {});
         }
 
-        let mut fill_decl = Declaration::new();
-        fill_decl
-            .id(fill_id)
+        let mut knob_decl = Declaration::new();
+        knob_decl
+            .id(knob_id)
             .layout()
-            .width(Sizing::Percent(pct))
+            .width(fixed!(knob_w))
             .height(grow!())
             .end();
-        style_surface(&mut fill_decl, fill_color, None, fill_radius);
-        clay.with(&fill_decl, |_| {});
+        style_surface(&mut knob_decl, knob_color, None, fill_radius);
+        clay.with(&knob_decl, |_| {});
     });
 }

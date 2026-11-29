@@ -231,8 +231,22 @@ fn slider_drag_clamps_value() {
         ui_slider(&mut c, &mut x, &cfg, &mut slider);
     });
     let bbox = h.sink.bbox_of("slider");
+    let inset = f32::from(h.theme.space_2xs);
+    let knob_h = cfg.height - f32::from(h.theme.space_3xs) * 2.0;
+    let find_knob = |sink: &crate::testing::HeadlessSink, theme: &crate::theme::Theme| {
+        sink.rects
+            .iter()
+            .find(|r| {
+                (r.bbox.width - theme.slider_knob_w).abs() < 0.01
+                    && (r.bbox.height - knob_h).abs() < 0.01
+            })
+            .expect("missing slider knob rect")
+            .bbox
+    };
+    let knob_25 = find_knob(&h.sink, &h.theme);
     let y = bbox.y + bbox.height * 0.5;
-    let x75 = bbox.x + bbox.width * 0.75;
+    let usable = bbox.width - inset * 2.0 - h.theme.slider_knob_w;
+    let x75 = bbox.x + inset + h.theme.slider_knob_w * 0.5 + usable * 0.75;
 
     harness_frame!(
         h,
@@ -261,6 +275,43 @@ fn slider_drag_clamps_value() {
         }
     );
     assert!((slider.value - 0.75).abs() < 0.02);
+    let knob_75 = find_knob(&h.sink, &h.theme);
+    assert!(knob_75.x > knob_25.x + 80.0);
+
+    // Drag past left & right bounds -> clamps to 0.0 and 1.0 with knob staying inside padded track
+    harness_frame!(
+        h,
+        InputState {
+            mouse_x: bbox.x - 50.0,
+            mouse_y: y,
+            down: true,
+            dt: 0.016,
+            ..InputState::default()
+        },
+        |c, x| {
+            ui_slider(&mut c, &mut x, &cfg, &mut slider);
+        }
+    );
+    assert!(slider.value.abs() < 0.001);
+    let knob_0 = find_knob(&h.sink, &h.theme);
+    assert!((knob_0.x - (bbox.x + inset)).abs() < 0.5);
+
+    harness_frame!(
+        h,
+        InputState {
+            mouse_x: bbox.x + bbox.width + 50.0,
+            mouse_y: y,
+            down: true,
+            dt: 0.016,
+            ..InputState::default()
+        },
+        |c, x| {
+            ui_slider(&mut c, &mut x, &cfg, &mut slider);
+        }
+    );
+    assert!((slider.value - 1.0).abs() < 0.001);
+    let knob_100 = find_knob(&h.sink, &h.theme);
+    assert!(((knob_100.x + knob_100.width) - (bbox.x + bbox.width - inset)).abs() < 0.5);
 }
 
 #[test]
@@ -1366,4 +1417,106 @@ fn scrollbar_no_height_drift_when_scrolled_and_respects_modal_blocking() {
     );
     assert!(!scroll.dragging);
     assert!((scroll.offset_y - settled_offset).abs() < 0.01);
+}
+
+#[test]
+fn text_input_textarea_and_stepper_overlays_align_with_unfocused_text() {
+    let mut h = HeadlessHarness::new(600.0, 400.0);
+    let val = "Żółty łuk";
+    let notes = "Linia 1\nLinia 2";
+    let step_val = "42";
+
+    macro_rules! scene {
+        ($c:ident, $x:ident) => {{
+            let mut col = Declaration::new();
+            col.layout()
+                .width(fixed!(320.0))
+                .direction(LayoutDirection::TopToBottom)
+                .child_gap(12)
+                .end();
+            $c.with(&col, |clay| {
+                ui_text_input(
+                    clay,
+                    &mut $x,
+                    &TextInputConfig {
+                        meta: Some(ElementMeta::new("align-inp", "textbox")),
+                        ..TextInputConfig::new("align-inp", val, "")
+                    },
+                );
+                ui_text_area(
+                    clay,
+                    &mut $x,
+                    &TextAreaConfig {
+                        rows: 3,
+                        meta: Some(ElementMeta::new("align-ta", "textbox")),
+                        ..TextAreaConfig::new("align-ta", notes, "")
+                    },
+                );
+                let step_cfg = StepperConfig::new("align-step", step_val)
+                    .with_editable(true)
+                    .with_size(StepperSize::Md)
+                    .with_test_ids("align-dec", Some("align-step-val"), "align-inc");
+                let _ = ui_stepper(clay, &mut $x, &step_cfg);
+            });
+        }};
+    }
+
+    // Measure unfocused Clay text geometry
+    harness_idle_at!(h, 550.0, 350.0, |c, x| {
+        scene!(c, x);
+    });
+    let find_text = |sink: &crate::testing::HeadlessSink, needle: &str| {
+        sink.texts
+            .iter()
+            .find(|t| t.text == needle)
+            .expect("missing expected text node")
+            .bbox
+    };
+    let inp_text = find_text(&h.sink, val);
+    let ta_line1 = find_text(&h.sink, "Linia 1");
+    let ta_line2 = find_text(&h.sink, "Linia 2");
+    let step_text = find_text(&h.sink, step_val);
+
+    // Textarea unfocused line pitch must equal font_sm * line_height_mult (no extra child_gap)
+    let expected_line_h = f32::from(h.theme.font_sm) * h.theme.line_height_mult;
+    assert!(
+        ((ta_line2.y - ta_line1.y) - expected_line_h).abs() < 0.01,
+        "textarea line pitch {} != {}",
+        ta_line2.y - ta_line1.y,
+        expected_line_h
+    );
+
+    // Focus single-line input -> overlay left edge and vertical center match unfocused text
+    let (ix, iy) = h.sink.center_of("align-inp");
+    harness_click_at!(h, ix, iy, |c, x| {
+        scene!(c, x);
+    });
+    let inp_ov = h.sink.active_overlay().expect("input overlay").clone();
+    assert!((inp_ov.bbox.x + f32::from(inp_ov.pad_x) - inp_text.x).abs() < 0.01);
+    let inp_ov_cy = inp_ov.bbox.y + inp_ov.bbox.height * 0.5;
+    let inp_txt_cy = inp_text.y + inp_text.height * 0.5;
+    assert!((inp_ov_cy - inp_txt_cy).abs() < 0.01);
+
+    // Focus textarea -> overlay content origin matches Line 1 origin
+    let (tx, ty) = h.sink.center_of("align-ta");
+    harness_click_at!(h, tx, ty, |c, x| {
+        scene!(c, x);
+    });
+    let ta_ov = h.sink.active_overlay().expect("textarea overlay").clone();
+    assert!((ta_ov.bbox.x + f32::from(ta_ov.pad_x) - ta_line1.x).abs() < 0.01);
+    assert!((ta_ov.bbox.y + f32::from(ta_ov.pad_y) - ta_line1.y).abs() < 0.01);
+
+    // Focus editable stepper -> overlay padding matches val_decl and centers match
+    let (sx, sy) = h.sink.center_of("align-step-val");
+    harness_click_at!(h, sx, sy, |c, x| {
+        scene!(c, x);
+    });
+    let step_ov = h.sink.active_overlay().expect("stepper overlay").clone();
+    assert_eq!(step_ov.pad_x, h.theme.space_xs);
+    let step_ov_cx = step_ov.bbox.x + step_ov.bbox.width * 0.5;
+    let step_txt_cx = step_text.x + step_text.width * 0.5;
+    let step_ov_cy = step_ov.bbox.y + step_ov.bbox.height * 0.5;
+    let step_txt_cy = step_text.y + step_text.height * 0.5;
+    assert!((step_ov_cx - step_txt_cx).abs() < 0.01);
+    assert!((step_ov_cy - step_txt_cy).abs() < 0.01);
 }

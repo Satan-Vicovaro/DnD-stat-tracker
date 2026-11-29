@@ -259,7 +259,6 @@ pub fn ui_text_area<'clay: 'render, 'render>(
         .width(cfg.width)
         .height(fixed!(height))
         .padding(Padding::all(t.textarea_pad))
-        .child_gap(t.space_2xs)
         .direction(LayoutDirection::TopToBottom)
         .end()
         .clip(true, true, Vector2::default());
@@ -511,7 +510,7 @@ fn render_stepper_value<'clay: 'render, 'render>(
             "",
             FONT_MONO,
             font_size,
-            t.space_2xs,
+            t.space_xs,
             0,
         );
     }

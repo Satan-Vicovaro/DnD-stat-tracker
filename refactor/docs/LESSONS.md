@@ -72,3 +72,7 @@ Format: **Symptom** → **Root cause** → **Fix / Rule**.
 * **Rapid consecutive clicks in browser get swallowed by `down && !prev_down`**
   * *Root cause:* If a second `pointerdown`+`pointerup` arrives before an idle `down = 0` `rAF` frame runs, Wasm sees `isDown = 1` on back-to-back frames and computes `pressed = false`.
   * *Fix / Rule:* Pass an explicit `just_pressed` bit (`isDown | (pointer.justPressed ? 2 : 0)`) and latched `(pressX, pressY)` from `web/index.html` into `ShowcaseApp::update_frame`, and run an immediate settle render pass when actions are applied.
+
+* **Text visibly shifts when clicking text inputs (`ui_text_input`, `ui_text_area`, editable `ui_stepper`)**
+  * *Root cause:* Clay measures text height with `Theme::line_height_mult` (`1.3`), while `js_draw_text` rendered with `line-height: 1.15`, `#clay-overlay-input` had no `line-height`, and `ui_text_area` added `child_gap(t.space_2xs)` (`4px`) between Clay line nodes.
+  * *Fix / Rule:* Keep `js_draw_text`, `#clay-overlay-input`, and `#clay-overlay-textarea` locked to `line-height: 1.3`, use `0` `child_gap` in `ui_text_area`, and match overlay `pad_x` to the unfocused Clay container padding.

@@ -59,6 +59,7 @@
       background: transparent;
       color: var(--fg-primary);
       caret-color: var(--accent-caret);
+      line-height: 1.3;
       z-index: 99999999;
     }
 
@@ -77,7 +78,6 @@
     #clay-overlay-textarea {
       resize: none;
       overflow-y: auto;
-      line-height: 1.3;
     }
 
     #boot-status {
@@ -117,6 +117,7 @@
       const TEXT_BBOX_PAD = 2;
       const OVERLAY_MIN_W = 12;
       const OVERLAY_MIN_H = 16;
+      const LINE_HEIGHT_MULT = 1.3;
       const FALLBACK_W = 1280;
       const FALLBACK_H = 720;
       const MIN_DT = 0.001;
@@ -166,6 +167,7 @@
         "menuitem",
         "row",
         "scrollbar",
+        "slider",
       ]);
       const TEXT_ROLES = new Set(["textbox", "searchbox", "spinbutton"]);
 
@@ -481,7 +483,7 @@
           el.style.fontFamily = spec.family;
           el.style.fontWeight = spec.weight;
           el.style.fontSize = `${fontSize}px`;
-          el.style.lineHeight = "1.15";
+          el.style.lineHeight = String(LINE_HEIGHT_MULT);
           el.style.whiteSpace = "pre";
           el.style.color = rgbaCss(r, g, b, a);
           el.style.pointerEvents = "none";
