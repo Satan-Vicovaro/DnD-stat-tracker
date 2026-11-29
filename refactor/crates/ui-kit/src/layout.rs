@@ -312,6 +312,8 @@ pub struct ScrollState {
     pub content_h: f32,
     pub viewport_h: f32,
     pub clay_id: Option<clay_layout::id::Id>,
+    pub dragging: bool,
+    pub drag_grab_offset_y: f32,
 }
 
 impl ScrollState {
@@ -358,6 +360,7 @@ pub struct ScrollAreaConfig {
     pub gap: u16,
     pub bg: Option<Color>,
     pub meta: Option<ElementMeta>,
+    pub scrollbar_meta: Option<ElementMeta>,
 }
 
 impl ScrollAreaConfig {
@@ -370,11 +373,60 @@ impl ScrollAreaConfig {
             gap: 0,
             bg: None,
             meta: None,
+            scrollbar_meta: None,
         }
     }
 }
 
-/// Vertically scrollable, scissor-clipped container with proportional visual scrollbar.
+fn scrollbar_metrics(t: &Theme, state: &ScrollState) -> Option<(f32, f32, f32)> {
+    if !(state.content_h > state.viewport_h + 1.0 && state.viewport_h > 0.0) {
+        return None;
+    }
+    let max_scroll = (state.content_h - state.viewport_h).max(1.0);
+    let thumb_h = ((state.viewport_h / state.content_h) * state.viewport_h)
+        .clamp(t.scrollbar_min_thumb, state.viewport_h);
+    let travel = (state.viewport_h - thumb_h).max(0.0);
+    Some((max_scroll, thumb_h, travel))
+}
+
+fn update_scrollbar_drag(
+    clay: &ClayLayoutScope<'_, '_, (), ()>,
+    ctx: &UiContext<'_>,
+    track_id: clay_layout::id::Id,
+    thumb_id: clay_layout::id::Id,
+    state: &mut ScrollState,
+) {
+    let Some((max_scroll, thumb_h, travel)) = scrollbar_metrics(ctx.theme, state) else {
+        state.dragging = false;
+        return;
+    };
+    let interactive = ctx.can_interact(true);
+    if !interactive || !ctx.input.down {
+        state.dragging = false;
+        return;
+    }
+
+    if ctx.input.pressed && clay.pointer_over(track_id) {
+        state.dragging = true;
+        if clay.pointer_over(thumb_id)
+            && let Some(tb) = clay.bounding_box(thumb_id)
+        {
+            state.drag_grab_offset_y = (ctx.input.mouse_y - tb.y).clamp(0.0, thumb_h);
+        } else {
+            state.drag_grab_offset_y = thumb_h * 0.5;
+        }
+    }
+
+    if state.dragging
+        && travel > 0.0
+        && let Some(track_box) = clay.bounding_box(track_id)
+    {
+        let thumb_top = (ctx.input.mouse_y - track_box.y - state.drag_grab_offset_y).clamp(0.0, travel);
+        state.offset_y = (thumb_top / travel) * max_scroll;
+    }
+}
+
+/// Vertically scrollable, scissor-clipped container with draggable & clickable scrollbar.
 pub fn ui_scroll_area<'clay: 'render, 'render, F>(
     clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
     ctx: &mut UiContext<'render>,
@@ -386,8 +438,12 @@ pub fn ui_scroll_area<'clay: 'render, 'render, F>(
 {
     let t = ctx.theme;
     let viewport_id = clay.id(cfg.id);
+    let track_id = clay.id_index(cfg.id, 1);
+    let thumb_id = clay.id_index(cfg.id, 2);
     state.clay_id = Some(viewport_id);
     ctx.register_meta(viewport_id, cfg.meta);
+
+    update_scrollbar_drag(clay, ctx, track_id, thumb_id, state);
 
     let mut outer_decl = Declaration::new();
     outer_decl
@@ -418,33 +474,53 @@ pub fn ui_scroll_area<'clay: 'render, 'render, F>(
         }
 
         clay.with(&vp_decl, |clay| body(clay, ctx));
-        render_scrollbar(clay, t, state);
+        render_scrollbar(clay, ctx, track_id, thumb_id, cfg.scrollbar_meta, state);
     });
 }
 
 fn render_scrollbar<'clay: 'render, 'render>(
     clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
-    t: &Theme,
+    ctx: &mut UiContext<'render>,
+    track_id: clay_layout::id::Id,
+    thumb_id: clay_layout::id::Id,
+    scrollbar_meta: Option<ElementMeta>,
     state: &ScrollState,
 ) {
-    if !(state.content_h > state.viewport_h + 1.0 && state.viewport_h > 0.0) {
+    let t = ctx.theme;
+    let Some((max_scroll, thumb_h, travel)) = scrollbar_metrics(t, state) else {
         return;
-    }
-    let max_scroll = (state.content_h - state.viewport_h).max(1.0);
-    let thumb_h = ((state.viewport_h / state.content_h) * state.viewport_h)
-        .clamp(t.scrollbar_min_thumb, state.viewport_h);
-    let travel = (state.viewport_h - thumb_h).max(0.0);
+    };
     let thumb_y = (state.offset_y / max_scroll).clamp(0.0, 1.0) * travel;
-    let bar_radius = t.scrollbar_width * 0.5;
+    let bar_radius = t.radius_pill;
+
+    ctx.register_meta(
+        track_id,
+        Some(scrollbar_meta.unwrap_or(ElementMeta::new("", "scrollbar"))),
+    );
+    let interactive = ctx.can_interact(true);
+    let hovered = interactive && (clay.pointer_over(track_id) || clay.pointer_over(thumb_id));
+    let thumb_color = if state.dragging {
+        t.palette(Tone::Primary).fill
+    } else if hovered {
+        t.border_strong
+    } else {
+        t.scrollbar_thumb
+    };
 
     let mut track_decl = Declaration::new();
     track_decl
+        .id(track_id)
         .layout()
         .width(fixed!(t.scrollbar_width))
         .height(grow!())
         .direction(LayoutDirection::TopToBottom)
         .end();
-    style_surface(&mut track_decl, t.scrollbar_track, None, bar_radius);
+    style_surface(
+        &mut track_decl,
+        t.scrollbar_track,
+        Some((t.border_subtle, t.border_thin)),
+        bar_radius,
+    );
 
     clay.with(&track_decl, |clay| {
         if thumb_y > 0.5 {
@@ -458,11 +534,12 @@ fn render_scrollbar<'clay: 'render, 'render>(
         }
         let mut thumb_decl = Declaration::new();
         thumb_decl
+            .id(thumb_id)
             .layout()
             .width(grow!())
             .height(fixed!(thumb_h))
             .end();
-        style_surface(&mut thumb_decl, t.scrollbar_thumb, None, bar_radius);
+        style_surface(&mut thumb_decl, thumb_color, None, bar_radius);
         clay.with(&thumb_decl, |_| {});
     });
 }

@@ -80,7 +80,7 @@ pub fn ui_status_dot<'clay: 'render, 'render>(
             .width(fixed!(t.status_dot_size))
             .height(fixed!(t.status_dot_size))
             .end();
-        style_surface(&mut dot_decl, pal.fill_hover, None, t.status_dot_size * 0.5);
+        style_surface(&mut dot_decl, pal.fill_hover, None, t.radius_pill);
         clay.with(&dot_decl, |_| {});
 
         text_nowrap(clay, label, FONT_SANS_BOLD, t.font_xs, pal.text);
@@ -134,7 +134,7 @@ fn render_progress_track<'clay: 'render, 'render>(
 ) {
     let pal = t.palette(cfg.tone);
     let clamped = cfg.ratio.clamp(0.0, 1.0);
-    let radius = cfg.height * 0.5;
+    let radius = t.radius_pill;
 
     let mut track_decl = Declaration::new();
     track_decl.layout().width(grow!()).height(fixed!(cfg.height)).end();
@@ -204,7 +204,7 @@ pub fn ui_segmented_bar<'clay: 'render, 'render>(
         .height(fixed!(height))
         .direction(LayoutDirection::LeftToRight)
         .end();
-    style_surface(&mut track_decl, t.bg_sunken, Some((t.border_subtle, t.border_thin)), height * 0.5);
+    style_surface(&mut track_decl, t.bg_sunken, Some((t.border_subtle, t.border_thin)), t.radius_pill);
 
     clay.with(&track_decl, |clay| {
         let mut remaining = 1.0_f32;

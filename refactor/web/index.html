@@ -6,12 +6,12 @@
   <title>Giera Kajzera • Clay + Rust Wasm UI Showcase</title>
   <style>
     :root {
-      --bg-canvas: #090d16;
-      --fg-primary: #f8fafc;
-      --fg-muted: #cbd5e1;
-      --fg-placeholder: #64748b;
-      --fg-error: #fda4af;
-      --accent-caret: #f59e0b;
+      --bg-canvas: #000000;
+      --fg-primary: #ffffff;
+      --fg-muted: #b4b4bc;
+      --fg-placeholder: #7a7a85;
+      --fg-error: #fca5a5;
+      --accent-caret: #3b82f6;
       --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
     }
 
@@ -163,6 +163,7 @@
         "option",
         "menuitem",
         "row",
+        "scrollbar",
       ]);
       const TEXT_ROLES = new Set(["textbox", "searchbox", "spinbutton"]);
 
@@ -614,6 +615,9 @@
       window.addEventListener(
         "wheel",
         (e) => {
+          if (e.ctrlKey || e.metaKey) {
+            return;
+          }
           if (wasmExports) {
             wasmExports.wasm_on_wheel(e.deltaX, e.deltaY);
           }

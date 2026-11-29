@@ -13,7 +13,7 @@ Tag every item with its owning crate: `[game-core]`, `[ui-kit]`, `[app-web]`, or
 
 ## Open Cross-Crate Issues
 
-* [ ] `[ui-kit]` `ui_slider` (`crates/ui-kit/src/controls.rs`) clears `state.dragging` only on `!interactive`, not on `!ctx.input.down` (unlike unused `update_slider_drag`), leaving `dragging = true` after pointer release.
+*(None currently — log bugs discovered in another crate here with reproduction details.)*
 
 ## Recently Completed
 

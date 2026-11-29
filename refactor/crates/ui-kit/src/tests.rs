@@ -918,3 +918,86 @@ fn scroll_area_and_toast_dismiss_register_meta() {
     });
     assert_eq!(dismissed, Some(1));
 }
+
+#[test]
+fn scrollbar_track_click_and_drag_updates_offset() {
+    let mut h = HeadlessHarness::new(400.0, 300.0);
+    let mut scroll = ScrollState::default();
+
+    macro_rules! scene {
+        ($c:ident, $x:ident) => {{
+            ui_scroll_area(
+                &mut $c,
+                &mut $x,
+                &ScrollAreaConfig {
+                    meta: Some(ElementMeta::new("sb-vp", "region")),
+                    scrollbar_meta: Some(ElementMeta::new("sb-track", "scrollbar")),
+                    ..ScrollAreaConfig::new("sb-vp", fixed!(100.0))
+                },
+                &mut scroll,
+                |clay, ctx| {
+                    for _ in 0..20 {
+                        clay.text("Wiersz listy", TextConfig::new().font_size(ctx.theme.font_sm).end());
+                    }
+                },
+            );
+        }};
+    }
+
+    harness_idle_at!(h, 0.0, 0.0, |c, x| {
+        scene!(c, x);
+    });
+    scroll.sync_metrics(&h.clay);
+    assert!(scroll.max_scroll() > 50.0);
+
+    // Second frame renders the scrollbar track now that metrics are synced
+    harness_idle_at!(h, 0.0, 0.0, |c, x| {
+        scene!(c, x);
+    });
+    let track = h.sink.bbox_of("sb-track");
+    let tx = track.x + track.width * 0.5;
+    let bottom_y = track.y + track.height - 4.0;
+
+    // Hover then press near the bottom of the scrollbar track
+    harness_idle_at!(h, tx, bottom_y, |c, x| {
+        scene!(c, x);
+    });
+    harness_frame!(
+        h,
+        InputState {
+            mouse_x: tx,
+            mouse_y: bottom_y,
+            down: true,
+            dt: 0.016,
+            ..InputState::default()
+        },
+        |c, x| {
+            scene!(c, x);
+        }
+    );
+    assert!(scroll.dragging);
+    assert!(scroll.offset_y > scroll.max_scroll() * 0.8);
+
+    // Drag upward toward the top of the track
+    let top_y = track.y + 4.0;
+    harness_frame!(
+        h,
+        InputState {
+            mouse_x: tx,
+            mouse_y: top_y,
+            down: true,
+            dt: 0.016,
+            ..InputState::default()
+        },
+        |c, x| {
+            scene!(c, x);
+        }
+    );
+    assert!(scroll.offset_y < scroll.max_scroll() * 0.2);
+
+    // Release pointer stops dragging
+    harness_idle_at!(h, tx, top_y, |c, x| {
+        scene!(c, x);
+    });
+    assert!(!scroll.dragging);
+}

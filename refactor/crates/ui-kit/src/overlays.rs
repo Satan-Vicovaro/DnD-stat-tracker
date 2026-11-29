@@ -872,7 +872,7 @@ fn render_radial_options<'clay: 'render, 'render>(
             &mut opt_decl,
             if hovered { sky_pal.fill_hover } else { base_color },
             Some((if hovered { sky_pal.border } else { t.border_strong }, t.border_thin)),
-            cfg.option_size * 0.5,
+            t.radius_pill,
         );
 
         clay.with(&opt_decl, |clay| {
@@ -925,7 +925,7 @@ pub fn ui_radial_menu<'clay: 'render, 'render>(
             rose_pal.fill
         },
         Some((rose_pal.border, t.border_thin)),
-        cfg.trigger_size * 0.5,
+        t.radius_pill,
     );
 
     clay.with(&trigger_decl, |clay| {

@@ -178,7 +178,7 @@ pub fn ui_text_input<'clay: 'render, 'render>(
         render_text_input_slot(clay, ctx, cfg, slot_id, interactive, focused);
         if show_clear && let Some((cid_str, cmeta)) = cfg.clear_btn {
             let cid = clay.id(cid_str);
-            let _ = render_icon_dismiss_btn(clay, ctx, cid, Some(cmeta), t.icon_btn_sm * 0.5);
+            let _ = render_icon_dismiss_btn(clay, ctx, cid, Some(cmeta), t.radius_pill);
         }
     });
 

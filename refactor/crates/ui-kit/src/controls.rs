@@ -376,7 +376,7 @@ fn render_toggle_track<'clay: 'render, 'render>(
         .child_alignment(align_left_center())
         .direction(LayoutDirection::LeftToRight)
         .end();
-    style_surface(&mut track_decl, bg, Some((border, t.border_thin)), t.toggle_h * 0.5);
+    style_surface(&mut track_decl, bg, Some((border, t.border_thin)), t.radius_pill);
 
     clay.with(&track_decl, |clay| {
         if left_spacer > 0.5 {
@@ -398,7 +398,7 @@ fn render_toggle_track<'clay: 'render, 'render>(
             &mut knob_decl,
             if interactive { t.white } else { t.text_disabled },
             None,
-            t.toggle_knob * 0.5,
+            t.radius_pill,
         );
         clay.with(&knob_decl, |_| {});
     });
@@ -507,7 +507,7 @@ fn render_radio_option<'clay: 'render, 'render>(
             &mut circle_decl,
             t.bg_sunken,
             Some((ring_border, t.border_thick)),
-            t.radio_size * 0.5,
+            t.radius_pill,
         );
 
         clay.with(&circle_decl, |clay| {
@@ -522,7 +522,7 @@ fn render_radio_option<'clay: 'render, 'render>(
                     &mut dot_decl,
                     if interactive { pal.fill_hover } else { t.text_disabled },
                     None,
-                    t.radio_dot_size * 0.5,
+                    t.radius_pill,
                 );
                 clay.with(&dot_decl, |_| {});
             }
@@ -727,7 +727,7 @@ pub fn ui_slider<'clay: 'render, 'render>(
 ) {
     let t = ctx.theme;
     let interactive = ctx.is_interactive(cfg.disabled, false);
-    if !interactive {
+    if !interactive || !ctx.input.down {
         state.dragging = false;
     }
 
@@ -739,8 +739,8 @@ pub fn ui_slider<'clay: 'render, 'render>(
         update_slider_value_from_pointer(clay, track_id, ctx.input.mouse_x, state);
     }
 
-    let track_radius = cfg.height * 0.5;
-    let fill_radius = (track_radius - f32::from(t.space_2xs)).max(0.0);
+    let track_radius = t.radius_pill;
+    let fill_radius = t.radius_pill;
     let pal = t.palette(cfg.tone);
     let fill_color = if interactive { pal.fill_hover } else { t.text_disabled };
 

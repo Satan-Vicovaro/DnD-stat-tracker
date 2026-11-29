@@ -291,7 +291,7 @@ fn render_root<'clay: 'render, 'render>(
                 "ui-kit • Widget Gallery (Rust + Clay Wasm)",
                 FONT_SANS_BOLD,
                 t.font_md,
-                t.palette(Tone::Amber).text_bright,
+                t.text_primary,
             );
             ui_grow(clay, |_| {});
             if ui_toggle(
@@ -302,7 +302,7 @@ fn render_root<'clay: 'render, 'render>(
                     label: Some("Tylko odczyt"),
                     disabled: false,
                     bypass_readonly: true,
-                    tone: Tone::Sky,
+                    tone: Tone::Primary,
                     meta: Some(ElementMeta::new("tb-readonly", "switch")),
                 },
                 &mut widgets.ro_toggle,
