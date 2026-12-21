@@ -23,3 +23,19 @@ Why key choices were made and what cross-crate contracts look like. (Rules live 
 ## ADR-005: Three-Phase Frame Split, Scoped `UiContext`, and Extended `RenderSink` ABI
 * **Date:** 2026-11-28
 * **Why:** Splitting each frame into Phase 1 (ticks, wheel routing, pre-formatted `FrameStrings`), Phase 2 (`ClayLayoutScope` borrowing `&DemoModel`/`&FrameStrings` immutably and queueing `Vec<AppAction>`), and Phase 3 (post-`end()` bounding-box overlay resolution, scroll container metric sync, and action application) avoids `'render` lifetime conflicts while keeping all widgets pure immediate-mode functions. Extending `RenderSink` with `draw_border`, `push_clip`/`pop_clip`, and `sync_text_overlay` lets `ui-kit` drive native DOM clipping and IME overlays without leaking browser APIs into `ui-kit`.
+
+## ADR-006: Clean-Slate `game-core` Rewrite (No Legacy Compatibility)
+* **Date:** 2026-11-29
+* **Why:** `refactor/` is a clean rewrite with rule fixes and new extensions rather than a drop-in clone of legacy `../client/`. `game-core` will NOT carry backwards-compatibility shims for legacy `client/` save schemas, broken formulas, or legacy config formats.
+
+## ADR-007: Reworked Armor, Exact-Coin Economy, and Universal Rounding
+* **Date:** 2026-12-21
+* **Why:** Locked in core domain rules for `game-core` (documented in `docs/GAME_RULES_REFERENCE.pdf`):
+  * **Armor:** Replaces 24-space system with modifiable `max_armor_slots` (default `6`, 1 slot/fragment). Each fragment adds `+5` HP to a single pooled `armor_max_hp`. Flat penalties per fragment (no level scaling): `Skórzana (0/0/0/0, red 0)`, `Półpłytowa (-0.5/-0.25/-0.125/-1.0, red 1)`, `Płytowa (-1/-0.5/-0.25/-1.5, red 3)`, `Stalowa (-2/-1/-0.5/-2.0, red 5)`. Worn armor retains 100% reduction & penalties even at `0` armor HP. Whole-armor repair cost is `(1 + R_armor) * armor_max_hp` silver; unified Repair Kit takes `X` chosen on purchase (`cost = 1.5X`, dynamic `space = 0.05 * remaining_X`).
+  * **Economy:** Exact denomination checks (`G >= c_G && S >= c_S && C >= c_C`), no automatic currency exchange.
+  * **Rounding:** All stats round mathematically to integers (`0.5` away from zero via `round_stat`). Remaining non-armor diffs (Max AP, Max Mana/Day, Mana/Turn, Mana Buff Rates) are parameterized in `Ruleset` so they can be tweaked cleanly when decided.
+  * **Dual-Scope Attribute Bonuses (`BonusScope`):** Additional bonuses on core attributes (`STR`/`DEX`/`WIS`/`CHA`) — both innate (`AttributeBonus`) and from any `ModifierProvider` (`Modifier::scope`) — support `BonusScope::WithDerivatives` (cascades into derived stats like `Defense`/`MaxHp`) or `BonusScope::AttributeOnly` (modifies only the attribute itself without changing derived stats).
+
+## ADR-008: Headless CLI Crate (`crates/app-cli`) Sharing `GameEngine`
+* **Date:** 2026-12-21
+* **Why:** Added `crates/app-cli` as a native binary crate depending only on `game-core` (+ `serde`/`serde_json`), giving fast interactive playtesting (REPL), reproducible batch scripts with assertions, and machine-readable NDJSON (`--json`) over the exact same `GameEngine::apply(GameCommand) -> Result<Vec<DomainEvent>, GameError>` API that `app-web` will use — adding 0 bytes to `web/app.wasm`.

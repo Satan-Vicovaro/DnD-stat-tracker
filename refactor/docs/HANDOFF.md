@@ -7,7 +7,8 @@ Tag every item with its owning crate: `[game-core]`, `[ui-kit]`, `[app-web]`, or
 
 ## Active Queue
 
-* [ ] `[game-core]` Define initial `GameState`, `GameCommand`, `ServerEvent`, and `WsMessage` types from `../client/models.py` & `../client/engine.py`.
+* [ ] `[game-core]` Step 2: Reworked armor slots/tiers/penalties, pooled armor HP, mitigation, damage flow, whole-armor repair & shrinking repair kit (`ADR-007`).
+* [ ] `[game-core]` Step 3+: Inventory & capacities, magic & status effects, combat cards/formulas, `GameCommand` / `DomainEvent` / `WsMessage` engine + undo/redo.
 * [ ] `[app-web]` Build real screens wired to `game-core` once `game-core` models and commands are ready.
 * [ ] `[web]` Optionally add automated Playwright script/CI wrapper once `@playwright/test` is needed outside manual/browser verification.
 
@@ -16,6 +17,9 @@ Tag every item with its owning crate: `[game-core]`, `[ui-kit]`, `[app-web]`, or
 *(None currently — log bugs discovered in another crate here with reproduction details.)*
 
 ## Recently Completed
+
+* [x] `[game-core]` + `[app-cli]` Added `GameEngine` / `GameCommand` / `DomainEvent` / `GameError` + `serde` derives in [engine.rs](file:///home/lukasz/VibeCoding/giera_kajzera/refactor/crates/game-core/src/engine.rs) and created `crates/app-cli` supporting Mode 1 (interactive REPL), Mode 2 (script/batch/`-c` with `assert` checks), and Mode 3 (`--json` NDJSON headless stream), with 5 integration tests in [cli_modes.rs](file:///home/lukasz/VibeCoding/giera_kajzera/refactor/crates/app-cli/tests/cli_modes.rs) (`ADR-008`).
+* [x] `[game-core]` Step 1 (Character Stats): implemented `Ruleset`/`ProgressionRules`/`StatScalingRule`, `Character`/`CoreStat`/`CoreAttributes`/`AttributeBonus`, `StatKey`/`BonusScope` (`WithDerivatives` vs `AttributeOnly`)/`Modifier`/`ModifierProvider`/`StatCalculator`/`round_stat` (mathematical half-up integer rounding + cycle-safe derived-from-derived resolution), and 17 readable specification tests in [character_stats.rs](file:///home/lukasz/VibeCoding/giera_kajzera/refactor/crates/game-core/tests/character_stats.rs); documented working rules in [GAME_RULES_REFERENCE.pdf](file:///home/lukasz/VibeCoding/giera_kajzera/refactor/docs/GAME_RULES_REFERENCE.pdf) (`ADR-006`, `ADR-007`).
 
 * [x] `[ui-kit]` + `[web]` Added tactile draggable knob (`slider_knob_w`/`slider_knob_h`) with vertical grip indicator over a slim `slider_track_h` groove to `ui_slider`, plus `cursor: pointer` for `role="slider"` and knob geometry/clamping assertions in `slider_drag_clamps_value`.
 * [x] `[ui-kit]` + `[web]` Fixed focus text-shift on `ui_text_input`, `ui_text_area`, and editable `ui_stepper` by unifying `line-height: 1.3` across `js_draw_text` and native `<input>`/`<textarea>` overlays, removing extra `child_gap` in `ui_text_area`, and aligning stepper overlay `pad_x` (`space_xs`); added headless alignment regression test (`19/19` passing).
