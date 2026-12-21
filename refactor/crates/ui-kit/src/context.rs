@@ -238,6 +238,7 @@ pub struct UiContext<'a> {
     pub read_only: bool,
     pub overlay_blocking: bool,
     pub in_overlay_layer: bool,
+    pub overlay_child_consumed: bool,
     pub pending_overlay: Option<PendingOverlay<'a>>,
 }
 
@@ -257,6 +258,7 @@ impl<'a> UiContext<'a> {
             read_only: false,
             overlay_blocking: false,
             in_overlay_layer: false,
+            overlay_child_consumed: false,
             pending_overlay: None,
         }
     }

@@ -8,8 +8,8 @@ Tag every item with its owning crate: `[game-core]`, `[ui-kit]`, `[app-web]`, or
 ## Active Queue
 
 * [ ] `[game-core]` Step 2: Reworked armor slots/tiers/penalties, pooled armor HP, mitigation, damage flow, whole-armor repair & shrinking repair kit (`ADR-007`).
-* [ ] `[game-core]` Step 3+: Inventory & capacities, magic & status effects, combat cards/formulas, `GameCommand` / `DomainEvent` / `WsMessage` engine + undo/redo.
-* [ ] `[app-web]` Build real screens wired to `game-core` once `game-core` models and commands are ready.
+* [ ] `[game-core]` Step 3+: Inventory & capacities, magic & status effects, combat cards/formulas, `WsMessage` sync + undo/redo.
+* [ ] `[app-web]` Wire future tabs (Armor/Combat, Inventory, Magic) as each `game-core` step lands.
 * [ ] `[web]` Optionally add automated Playwright script/CI wrapper once `@playwright/test` is needed outside manual/browser verification.
 
 ## Open Cross-Crate Issues
@@ -17,6 +17,8 @@ Tag every item with its owning crate: `[game-core]`, `[ui-kit]`, `[app-web]`, or
 *(None currently — log bugs discovered in another crate here with reproduction details.)*
 
 ## Recently Completed
+
+* [x] `[game-core]` + `[ui-kit]` + `[app-web]` + `[app-cli]` Rebuilt **`Postać`** to match `client/`'s exact 3-column layout ([character_screen.rs](file:///home/lukasz/VibeCoding/giera_kajzera/refactor/crates/app-web/src/character_screen.rs), [lib.rs](file:///home/lukasz/VibeCoding/giera_kajzera/refactor/crates/app-web/src/lib.rs)): Col 1 Character Card (name, level stepper, 2×2+1 derived stats with hover breakdown popovers using `TooltipPlacement::BelowStart`/`Below`, and 4 tinted core attribute rows with single `- / +` steppers + hover popovers), Col 2 stacked `ZBROJA` (`0 / max_armor_slots`) + `MAGIA` (`Max Mana`, `Mana na turę`, mana bar), and Col 3 `STATUSY` + compact modal editor using expandable scrollable `ui_select` dropdowns (`se-mod-stat-select`, `se-mod-op-select`, `se-mod-scope-select`) layered above modals (`Theme::modal_select_z: 140`, `UiContext::overlay_child_consumed`). Added `StatusEffect` / `StatusEffectProvider` in [status.rs](file:///home/lukasz/VibeCoding/giera_kajzera/refactor/crates/game-core/src/status.rs) & [engine.rs](file:///home/lukasz/VibeCoding/giera_kajzera/refactor/crates/game-core/src/engine.rs) so statuses can modify **ANY** stat (core with `+ Pochodne` / `Tylko atrybut`, derived stats, capacities, `Add`/`Mult`, and arbitrary `StatKey::Custom`). Verified with 47/47 workspace tests + live browser visual QA.
 
 * [x] `[game-core]` + `[app-cli]` Added `GameEngine` / `GameCommand` / `DomainEvent` / `GameError` + `serde` derives in [engine.rs](file:///home/lukasz/VibeCoding/giera_kajzera/refactor/crates/game-core/src/engine.rs) and created `crates/app-cli` supporting Mode 1 (interactive REPL), Mode 2 (script/batch/`-c` with `assert` checks), and Mode 3 (`--json` NDJSON headless stream), with 5 integration tests in [cli_modes.rs](file:///home/lukasz/VibeCoding/giera_kajzera/refactor/crates/app-cli/tests/cli_modes.rs) (`ADR-008`).
 * [x] `[game-core]` Step 1 (Character Stats): implemented `Ruleset`/`ProgressionRules`/`StatScalingRule`, `Character`/`CoreStat`/`CoreAttributes`/`AttributeBonus`, `StatKey`/`BonusScope` (`WithDerivatives` vs `AttributeOnly`)/`Modifier`/`ModifierProvider`/`StatCalculator`/`round_stat` (mathematical half-up integer rounding + cycle-safe derived-from-derived resolution), and 17 readable specification tests in [character_stats.rs](file:///home/lukasz/VibeCoding/giera_kajzera/refactor/crates/game-core/tests/character_stats.rs); documented working rules in [GAME_RULES_REFERENCE.pdf](file:///home/lukasz/VibeCoding/giera_kajzera/refactor/docs/GAME_RULES_REFERENCE.pdf) (`ADR-006`, `ADR-007`).

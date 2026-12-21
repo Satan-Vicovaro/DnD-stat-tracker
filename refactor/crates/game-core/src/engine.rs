@@ -8,6 +8,7 @@ use crate::stats::{
     BonusScope, CharacterStatsSnapshot, Modifier, ModifierProvider, StatBreakdown, StatCalculator,
     StatKey, StatQuery,
 };
+use crate::status::{StatusEffect, StatusEffectProvider};
 
 /// Commands accepted by [`GameEngine::apply`] from any frontend (headless CLI or GUI).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -45,10 +46,38 @@ pub enum GameCommand {
         source: String,
     },
     ClearModifiers,
+    AddStatusEffect {
+        title: String,
+        #[serde(default)]
+        description: String,
+        #[serde(default = "default_active")]
+        active: bool,
+        #[serde(default)]
+        modifiers: Vec<Modifier>,
+    },
+    UpdateStatusEffect {
+        id: u64,
+        title: String,
+        #[serde(default)]
+        description: String,
+        active: bool,
+        #[serde(default)]
+        modifiers: Vec<Modifier>,
+    },
+    ToggleStatusEffect {
+        id: u64,
+    },
+    RemoveStatusEffect {
+        id: u64,
+    },
     Reset {
         #[serde(default)]
         name: Option<String>,
     },
+}
+
+fn default_active() -> bool {
+    true
 }
 
 /// Structured domain events emitted whenever a [`GameCommand`] mutates state.
@@ -84,6 +113,19 @@ pub enum DomainEvent {
     ModifiersCleared {
         removed: usize,
     },
+    StatusEffectAdded {
+        effect: StatusEffect,
+    },
+    StatusEffectUpdated {
+        effect: StatusEffect,
+    },
+    StatusEffectToggled {
+        id: u64,
+        active: bool,
+    },
+    StatusEffectRemoved {
+        id: u64,
+    },
     EngineReset {
         name: String,
     },
@@ -94,6 +136,8 @@ pub enum DomainEvent {
 pub enum GameError {
     Character(CharacterError),
     EmptyName,
+    EmptyStatusTitle,
+    StatusNotFound { id: u64 },
 }
 
 impl From<CharacterError> for GameError {
@@ -107,6 +151,8 @@ impl fmt::Display for GameError {
         match self {
             GameError::Character(err) => write!(f, "{err}"),
             GameError::EmptyName => write!(f, "character name cannot be empty"),
+            GameError::EmptyStatusTitle => write!(f, "status title cannot be empty"),
+            GameError::StatusNotFound { id } => write!(f, "status effect #{id} not found"),
         }
     }
 }
@@ -130,12 +176,34 @@ impl ModifierProvider for SliceModifierProvider<'_> {
     }
 }
 
+fn validate_status_title(title: &str) -> Result<&str, GameError> {
+    let trimmed = title.trim();
+    if trimmed.is_empty() {
+        return Err(GameError::EmptyStatusTitle);
+    }
+    Ok(trimmed)
+}
+
+fn normalize_status_modifiers(title: &str, modifiers: Vec<Modifier>) -> Vec<Modifier> {
+    modifiers
+        .into_iter()
+        .map(|mut m| {
+            if m.source.trim().is_empty() {
+                m.source = title.to_string();
+            }
+            m
+        })
+        .collect()
+}
+
 /// Stateful, pure-Rust headless game engine shared by CLI and GUI frontends.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GameEngine {
     pub character: Character,
     pub rules: Ruleset,
+    pub status_effects: Vec<StatusEffect>,
     pub custom_modifiers: Vec<Modifier>,
+    next_status_id: u64,
 }
 
 impl GameEngine {
@@ -144,7 +212,9 @@ impl GameEngine {
         Self {
             character: Character::new(name),
             rules: Ruleset::default(),
+            status_effects: Vec::new(),
             custom_modifiers: Vec::new(),
+            next_status_id: 1,
         }
     }
 
@@ -153,7 +223,9 @@ impl GameEngine {
         Self {
             character: Character::new(name),
             rules,
+            status_effects: Vec::new(),
             custom_modifiers: Vec::new(),
+            next_status_id: 1,
         }
     }
 
@@ -234,6 +306,54 @@ impl GameEngine {
                 self.custom_modifiers.clear();
                 Ok(vec![DomainEvent::ModifiersCleared { removed }])
             }
+            GameCommand::AddStatusEffect {
+                title,
+                description,
+                active,
+                modifiers,
+            } => {
+                let trimmed = validate_status_title(&title)?;
+                let id = self.next_status_id;
+                self.next_status_id = self.next_status_id.saturating_add(1);
+                let effect = StatusEffect {
+                    id,
+                    title: trimmed.to_string(),
+                    description: description.trim().to_string(),
+                    active,
+                    modifiers: normalize_status_modifiers(trimmed, modifiers),
+                };
+                self.status_effects.push(effect.clone());
+                Ok(vec![DomainEvent::StatusEffectAdded { effect }])
+            }
+            GameCommand::UpdateStatusEffect {
+                id,
+                title,
+                description,
+                active,
+                modifiers,
+            } => {
+                let trimmed = validate_status_title(&title)?;
+                let existing = self.status_effect_mut(id)?;
+                existing.title = trimmed.to_string();
+                existing.description = description.trim().to_string();
+                existing.active = active;
+                existing.modifiers = normalize_status_modifiers(trimmed, modifiers);
+                let updated = existing.clone();
+                Ok(vec![DomainEvent::StatusEffectUpdated { effect: updated }])
+            }
+            GameCommand::ToggleStatusEffect { id } => {
+                let existing = self.status_effect_mut(id)?;
+                existing.active = !existing.active;
+                let active = existing.active;
+                Ok(vec![DomainEvent::StatusEffectToggled { id, active }])
+            }
+            GameCommand::RemoveStatusEffect { id } => {
+                let Some(pos) = self.status_effects.iter().position(|s| s.id == id) else {
+                    return Err(GameError::StatusNotFound { id });
+                };
+                self.status_effects.remove(pos);
+                Ok(vec![DomainEvent::StatusEffectRemoved { id }])
+            }
             GameCommand::Reset { name } => {
                 let next_name = match name {
                     Some(n) => {
@@ -246,26 +366,37 @@ impl GameEngine {
                     None => self.character.name.clone(),
                 };
                 self.character = Character::new(next_name.clone());
+                self.status_effects.clear();
                 self.custom_modifiers.clear();
                 Ok(vec![DomainEvent::EngineReset { name: next_name }])
             }
         }
     }
 
-    /// Compute the full [`CharacterStatsSnapshot`] for the current state.
-    pub fn snapshot(&self) -> CharacterStatsSnapshot {
+    fn status_effect_mut(&mut self, id: u64) -> Result<&mut StatusEffect, GameError> {
+        self.status_effects
+            .iter_mut()
+            .find(|s| s.id == id)
+            .ok_or(GameError::StatusNotFound { id })
+    }
+
+    fn with_calculator<T>(&self, f: impl FnOnce(&StatCalculator<'_>) -> T) -> T {
+        let statuses = StatusEffectProvider(&self.status_effects);
         let custom = SliceModifierProvider(&self.custom_modifiers);
         let mut calc = StatCalculator::with_base_scaling(&self.rules);
+        calc.add_provider(&statuses);
         calc.add_provider(&custom);
-        calc.snapshot(&self.character)
+        f(&calc)
+    }
+
+    /// Compute the full [`CharacterStatsSnapshot`] for the current state.
+    pub fn snapshot(&self) -> CharacterStatsSnapshot {
+        self.with_calculator(|calc| calc.snapshot(&self.character))
     }
 
     /// Compute the full [`StatBreakdown`] for any [`StatKey`].
     pub fn stat_breakdown(&self, stat: &StatKey) -> StatBreakdown {
-        let custom = SliceModifierProvider(&self.custom_modifiers);
-        let mut calc = StatCalculator::with_base_scaling(&self.rules);
-        calc.add_provider(&custom);
-        calc.stat_breakdown(&self.character, stat)
+        self.with_calculator(|calc| calc.stat_breakdown(&self.character, stat))
     }
 
     /// Shorthand for `self.stat_breakdown(stat).total`.
@@ -275,10 +406,7 @@ impl GameEngine {
 
     /// Compute the derivative-eligible [`StatBreakdown`] (excluding `AttributeOnly` bonuses).
     pub fn stat_breakdown_for_derivatives(&self, stat: &StatKey) -> StatBreakdown {
-        let custom = SliceModifierProvider(&self.custom_modifiers);
-        let mut calc = StatCalculator::with_base_scaling(&self.rules);
-        calc.add_provider(&custom);
-        calc.stat_breakdown_for_derivatives(&self.character, stat)
+        self.with_calculator(|calc| calc.stat_breakdown_for_derivatives(&self.character, stat))
     }
 
     /// Shorthand for `self.stat_breakdown_for_derivatives(stat).total`.

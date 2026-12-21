@@ -76,3 +76,15 @@ Format: **Symptom** → **Root cause** → **Fix / Rule**.
 * **Text visibly shifts when clicking text inputs (`ui_text_input`, `ui_text_area`, editable `ui_stepper`)**
   * *Root cause:* Clay measures text height with `Theme::line_height_mult` (`1.3`), while `js_draw_text` rendered with `line-height: 1.15`, `#clay-overlay-input` had no `line-height`, and `ui_text_area` added `child_gap(t.space_2xs)` (`4px`) between Clay line nodes.
   * *Fix / Rule:* Keep `js_draw_text`, `#clay-overlay-input`, and `#clay-overlay-textarea` locked to `line-height: 1.3`, use `0` `child_gap` in `ui_text_area`, and match overlay `pad_x` to the unfocused Clay container padding.
+
+* **`ui_select` inside `ui_modal` requires elevated z-index and child-consumption tracking**
+  * *Root cause:* Default `Theme::select_menu_z` (`60`) is below `Theme::modal_z` (`120`), and clicking a floating option with `PointerCaptureMode::Capture` causes `clay.pointer_over(dialog_id)` to return `false`, which previously dismissed the modal.
+  * *Fix / Rule:* `ui_select` now automatically switches to `Theme::modal_select_z` (`140`) when `ctx.in_overlay_layer` is true, scrolls via `SelectState::scroll` when taller than `Theme::select_max_h`, and sets `ctx.overlay_child_consumed = true` so `ui_modal` ignores backdrop/Escape dismissal while a child dropdown is open.
+
+* **Centered tooltips (`TooltipPlacement::Below`/`Above`) on narrow left-edge tiles clip past `x = 0`**
+  * *Root cause:* Attaching `CenterTop` to `CenterBottom` on a ~135px tile at `x = 36` places a 240px tooltip starting at `x < 0`.
+  * *Fix / Rule:* Use `TooltipPlacement::BelowStart` or `TooltipPlacement::AboveStart` (`LeftTop`→`LeftBottom` / `LeftBottom`→`LeftTop`) on tiles near the left viewport edge.
+
+* **Orphaned zombie DOM nodes when closing a modal with an open dropdown (or any 2-pass frame)**
+  * *Root cause:* `ShowcaseApp::update_frame` calls `render_pass` twice (action pass + settle pass) inside a single `wasmExports.update()`. `js_clear()` in `web/index.html` reassigned `prevNodes = activeNodes` before `sweepUnusedNodes()` ran at end-of-frame, permanently leaking any DOM nodes removed during Pass 1 (such as an open `ui_select` menu).
+  * *Fix / Rule:* Always call `sweepUnusedNodes()` at the start of `js_clear()` before swapping `prevNodes = activeNodes`.

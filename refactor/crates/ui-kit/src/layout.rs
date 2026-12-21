@@ -429,6 +429,13 @@ fn update_scrollbar_drag(
     }
 }
 
+/// Pre-computed Clay IDs for a scroll viewport and its accompanying scrollbar track/thumb.
+pub(crate) struct ScrollRegionIds {
+    pub viewport: clay_layout::id::Id,
+    pub track: clay_layout::id::Id,
+    pub thumb: clay_layout::id::Id,
+}
+
 /// Vertically scrollable, scissor-clipped container with draggable & clickable scrollbar.
 pub fn ui_scroll_area<'clay: 'render, 'render, F>(
     clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
@@ -439,14 +446,29 @@ pub fn ui_scroll_area<'clay: 'render, 'render, F>(
 ) where
     F: FnOnce(&mut ClayLayoutScope<'clay, 'render, (), ()>, &mut UiContext<'render>),
 {
-    let t = ctx.theme;
-    let viewport_id = clay.id(cfg.id);
-    let track_id = clay.id_index(cfg.id, 1);
-    let thumb_id = clay.id_index(cfg.id, 2);
-    state.clay_id = Some(viewport_id);
-    ctx.register_meta(viewport_id, cfg.meta);
+    let ids = ScrollRegionIds {
+        viewport: clay.id(cfg.id),
+        track: clay.id_index(cfg.id, 1),
+        thumb: clay.id_index(cfg.id, 2),
+    };
+    render_scroll_region(clay, ctx, cfg, ids, state, body);
+}
 
-    update_scrollbar_drag(clay, ctx, track_id, thumb_id, state);
+pub(crate) fn render_scroll_region<'clay: 'render, 'render, F>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    cfg: &ScrollAreaConfig,
+    ids: ScrollRegionIds,
+    state: &mut ScrollState,
+    body: F,
+) where
+    F: FnOnce(&mut ClayLayoutScope<'clay, 'render, (), ()>, &mut UiContext<'render>),
+{
+    let t = ctx.theme;
+    state.clay_id = Some(ids.viewport);
+    ctx.register_meta(ids.viewport, cfg.meta);
+
+    update_scrollbar_drag(clay, ctx, ids.track, ids.thumb, state);
 
     let mut outer_decl = Declaration::new();
     outer_decl
@@ -463,7 +485,7 @@ pub fn ui_scroll_area<'clay: 'render, 'render, F>(
     clay.with(&outer_decl, |clay| {
         let mut vp_decl = Declaration::new();
         vp_decl
-            .id(viewport_id)
+            .id(ids.viewport)
             .layout()
             .width(grow!())
             .height(grow!())
@@ -477,7 +499,7 @@ pub fn ui_scroll_area<'clay: 'render, 'render, F>(
         }
 
         clay.with(&vp_decl, |clay| body(clay, ctx));
-        render_scrollbar(clay, ctx, track_id, thumb_id, cfg.scrollbar_meta, state);
+        render_scrollbar(clay, ctx, ids.track, ids.thumb, cfg.scrollbar_meta, state);
     });
 }
 

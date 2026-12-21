@@ -532,6 +532,24 @@ fn format_events(events: &[DomainEvent]) -> String {
             DomainEvent::ModifiersCleared { removed } => {
                 format!("Cleared {removed} custom modifier(s)")
             }
+            DomainEvent::StatusEffectAdded { effect } => {
+                format!(
+                    "Added status #{} '{}' ({} modifier(s), active={})",
+                    effect.id,
+                    effect.title,
+                    effect.modifiers.len(),
+                    effect.active
+                )
+            }
+            DomainEvent::StatusEffectUpdated { effect } => {
+                format!("Updated status #{} '{}'", effect.id, effect.title)
+            }
+            DomainEvent::StatusEffectToggled { id, active } => {
+                format!("Status #{id} active -> {active}")
+            }
+            DomainEvent::StatusEffectRemoved { id } => {
+                format!("Removed status #{id}")
+            }
             DomainEvent::EngineReset { name } => format!("Reset character '{name}' to Level 1"),
         })
         .collect::<Vec<_>>()

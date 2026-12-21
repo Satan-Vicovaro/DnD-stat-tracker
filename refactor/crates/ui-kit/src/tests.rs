@@ -1520,3 +1520,135 @@ fn text_input_textarea_and_stepper_overlays_align_with_unfocused_text() {
     assert!((step_ov_cx - step_txt_cx).abs() < 0.01);
     assert!((step_ov_cy - step_txt_cy).abs() < 0.01);
 }
+
+#[test]
+fn select_inside_modal_layers_above_scrolls_and_does_not_dismiss_modal() {
+    let mut h = HeadlessHarness::new(800.0, 640.0);
+    let mut modal_open = true;
+    let mut sel_state = SelectState::default();
+    let mut selected = 0usize;
+
+    const OPTS: [ChoiceOption<'static>; 12] = [
+        ChoiceOption { label: "Opcja 0", meta: Some(ElementMeta::new("msel-0", "option")) },
+        ChoiceOption { label: "Opcja 1", meta: Some(ElementMeta::new("msel-1", "option")) },
+        ChoiceOption { label: "Opcja 2", meta: Some(ElementMeta::new("msel-2", "option")) },
+        ChoiceOption { label: "Opcja 3", meta: Some(ElementMeta::new("msel-3", "option")) },
+        ChoiceOption { label: "Opcja 4", meta: Some(ElementMeta::new("msel-4", "option")) },
+        ChoiceOption { label: "Opcja 5", meta: Some(ElementMeta::new("msel-5", "option")) },
+        ChoiceOption { label: "Opcja 6", meta: Some(ElementMeta::new("msel-6", "option")) },
+        ChoiceOption { label: "Opcja 7", meta: Some(ElementMeta::new("msel-7", "option")) },
+        ChoiceOption { label: "Opcja 8", meta: Some(ElementMeta::new("msel-8", "option")) },
+        ChoiceOption { label: "Opcja 9", meta: Some(ElementMeta::new("msel-9", "option")) },
+        ChoiceOption { label: "Opcja 10", meta: Some(ElementMeta::new("msel-10", "option")) },
+        ChoiceOption { label: "Opcja 11", meta: Some(ElementMeta::new("msel-11", "option")) },
+    ];
+
+    macro_rules! scene {
+        ($c:ident, $x:ident) => {{
+            $x.overlay_blocking = modal_open;
+            if modal_open {
+                let close = ui_modal(
+                    &mut $c,
+                    &mut $x,
+                    &ModalConfig {
+                        id: "msel-mod",
+                        title: "Modal Select",
+                        subtitle: None,
+                        size: ModalSize::Sm,
+                        tone: Tone::Amber,
+                        backdrop_meta: Some(ElementMeta::new("msel-bg", "presentation")),
+                        dialog_meta: Some(ElementMeta::new("msel-dlg", "dialog")),
+                        close_meta: Some(ElementMeta::new("msel-x", "button")),
+                    },
+                    |clay, ctx| {
+                        if let Some(idx) = ui_select(
+                            clay,
+                            ctx,
+                            &SelectConfig {
+                                id: "msel-trig",
+                                options: &OPTS,
+                                selected,
+                                width: grow!(),
+                                disabled: false,
+                                meta: Some(ElementMeta::new("msel-trig", "combobox")),
+                            },
+                            &mut sel_state,
+                        ) {
+                            selected = idx;
+                        }
+                    },
+                    |_, _| {},
+                );
+                if close {
+                    modal_open = false;
+                }
+            }
+        }};
+    }
+
+    // Initial render
+    harness_idle_at!(h, 0.0, 0.0, |c, x| {
+        scene!(c, x);
+    });
+    assert!(modal_open);
+    assert!(!sel_state.open);
+
+    // Open dropdown inside modal
+    let (tx, ty) = h.sink.center_of("msel-trig");
+    harness_click_at!(h, tx, ty, |c, x| {
+        scene!(c, x);
+    });
+    assert!(modal_open, "modal must stay open when opening dropdown");
+    assert!(sel_state.open);
+    assert!(sel_state.scroll.max_scroll() > 20.0, "long select menu should scroll");
+
+    // Verify Escape closes dropdown first, leaving modal open
+    harness_frame!(
+        h,
+        InputState {
+            width: 800.0,
+            height: 640.0,
+            key_escape: true,
+            ..InputState::default()
+        },
+        |c, x| {
+            scene!(c, x);
+        }
+    );
+    assert!(!sel_state.open, "Escape should close the open dropdown");
+    assert!(modal_open, "Escape on an open dropdown must not dismiss the enclosing modal");
+
+    // Re-open dropdown, wheel-scroll to the bottom, and pick Opcja 11 (which extends below dialog)
+    let (tx, ty) = h.sink.center_of("msel-trig");
+    harness_click_at!(h, tx, ty, |c, x| {
+        scene!(c, x);
+    });
+    assert!(sel_state.open);
+
+    let trig = h.sink.bbox_of("msel-trig");
+    let menu_x = trig.x + trig.width * 0.5;
+    let menu_y = trig.y + trig.height + 50.0;
+    harness_frame!(
+        h,
+        InputState {
+            width: 800.0,
+            height: 640.0,
+            mouse_x: menu_x,
+            mouse_y: menu_y,
+            scroll_dy: 400.0,
+            ..InputState::default()
+        },
+        |c, x| {
+            scene!(c, x);
+        }
+    );
+    assert!(sel_state.scroll.offset_y > 100.0);
+
+    let (ox, oy) = h.sink.center_of("msel-11");
+    harness_click_at!(h, ox, oy, |c, x| {
+        scene!(c, x);
+    });
+    assert_eq!(selected, 11);
+    assert!(!sel_state.open);
+    assert!(modal_open, "clicking an option extending outside dialog_id must not dismiss the modal");
+}

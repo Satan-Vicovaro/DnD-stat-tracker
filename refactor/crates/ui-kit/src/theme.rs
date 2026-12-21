@@ -113,6 +113,7 @@ pub struct Theme {
     pub stepper_btn_md: f32,
     pub stepper_val_min_w: f32,
     pub select_menu_z: i16,
+    pub modal_select_z: i16,
     pub select_max_h: f32,
 
     pub progress_h_sm: f32,
@@ -219,6 +220,7 @@ impl Default for Theme {
             stepper_btn_md: 34.0,
             stepper_val_min_w: 48.0,
             select_menu_z: 60,
+            modal_select_z: 140,
             select_max_h: 240.0,
 
             progress_h_sm: 6.0,

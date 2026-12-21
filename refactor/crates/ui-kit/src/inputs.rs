@@ -10,6 +10,7 @@ use clay_layout::{
 use crate::{
     context::{ElementMeta, OverlayKind, UiContext},
     controls::ChoiceOption,
+    layout::{ScrollAreaConfig, ScrollRegionIds, ScrollState, render_scroll_region},
     primitives::{
         align_center, align_left_center, grow_box, render_icon_dismiss_btn, style_surface, text,
         text_nowrap,
@@ -20,6 +21,13 @@ use crate::{
 const MAX_PASSWORD_MASK_CHARS: usize = 48;
 const PASSWORD_MASK_BULLETS: &str = "••••••••••••••••••••••••••••••••••••••••••••••••";
 const MIN_TEXTAREA_ROWS: u16 = 2;
+
+const SELECT_MENU_ID_OFFSET: u32 = 1;
+const SELECT_VP_ID_OFFSET: u32 = 2;
+const SELECT_TRACK_ID_OFFSET: u32 = 3;
+const SELECT_THUMB_ID_OFFSET: u32 = 4;
+const SELECT_OPTION_ID_BASE: u32 = 100;
+const SELECT_FOCUS_VIEWPORT_BIAS: f32 = 0.35;
 
 fn bullet_slice(char_count: usize) -> &'static str {
     let clamped = char_count.min(MAX_PASSWORD_MASK_CHARS);
@@ -582,10 +590,11 @@ pub fn ui_stepper<'clay: 'render, 'render>(
     action
 }
 
-/// Persistent open/closed state for [`ui_select`].
+/// Persistent open/closed and scroll state for [`ui_select`].
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SelectState {
     pub open: bool,
+    pub scroll: ScrollState,
 }
 
 /// Configuration for [`ui_select`].
@@ -599,17 +608,41 @@ pub struct SelectConfig<'cfg, 'render> {
     pub meta: Option<ElementMeta>,
 }
 
+struct SelectMenuMetrics {
+    row_stride: f32,
+    content_h: f32,
+    viewport_h: f32,
+    menu_h: f32,
+    needs_scroll: bool,
+}
+
+fn select_menu_metrics(t: &Theme, option_count: usize) -> SelectMenuMetrics {
+    let row_h = (f32::from(t.font_sm) * t.line_height_mult).ceil() + f32::from(t.space_xs * 2);
+    let gap_h = f32::from(t.space_2xs);
+    let content_h = option_count as f32 * row_h + option_count.saturating_sub(1) as f32 * gap_h;
+    let pad_v = f32::from(t.space_2xs * 2);
+    let total_h = content_h + pad_v;
+    let needs_scroll = total_h > t.select_max_h;
+    let menu_h = total_h.min(t.select_max_h);
+    let viewport_h = (menu_h - pad_v).max(1.0);
+    SelectMenuMetrics {
+        row_stride: row_h + gap_h,
+        content_h,
+        viewport_h,
+        menu_h,
+        needs_scroll,
+    }
+}
+
 fn compute_select_menu_placement(
     clay: &ClayLayoutScope<'_, '_, (), ()>,
     t: &Theme,
     trigger_id: Id,
-    option_count: usize,
+    menu_h: f32,
     viewport_h: f32,
 ) -> ((FloatingAttachPointType, FloatingAttachPointType), Vector2) {
-    let est_menu_h = option_count as f32 * f32::from(t.font_sm + t.space_xs * 2 + t.space_2xs)
-        + f32::from(t.space_2xs * 2);
     let open_upward = clay.bounding_box(trigger_id).is_some_and(|b| {
-        viewport_h > 0.0 && b.y + b.height + est_menu_h > viewport_h && b.y > est_menu_h
+        viewport_h > 0.0 && b.y + b.height + menu_h > viewport_h && b.y > menu_h
     });
     if open_upward {
         (
@@ -665,7 +698,7 @@ fn render_select_option<'clay: 'render, 'render>(
         } else {
             t.text_primary
         };
-        text(
+        text_nowrap(
             clay,
             opt.label,
             if is_sel { FONT_SANS_BOLD } else { FONT_SANS },
@@ -676,16 +709,67 @@ fn render_select_option<'clay: 'render, 'render>(
     clicked
 }
 
+fn render_select_options<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    cfg: &SelectConfig<'_, 'render>,
+) -> Option<usize> {
+    let mut picked = None;
+    for (i, opt) in cfg.options.iter().enumerate() {
+        let opt_id = clay.id_index(cfg.id, SELECT_OPTION_ID_BASE + i as u32);
+        if render_select_option(clay, ctx, opt_id, opt, cfg.selected == i) {
+            picked = Some(i);
+        }
+    }
+    picked
+}
+
+fn sync_select_scroll(
+    scroll: &mut ScrollState,
+    metrics: &SelectMenuMetrics,
+    selected: usize,
+    just_opened: bool,
+    menu_hovered: bool,
+    scroll_dy: f32,
+) {
+    if !metrics.needs_scroll {
+        if just_opened {
+            scroll.offset_y = 0.0;
+        }
+        return;
+    }
+
+    scroll.viewport_h = metrics.viewport_h;
+    scroll.content_h = metrics.content_h;
+    let max_scroll = scroll.max_scroll();
+    if just_opened {
+        scroll.offset_y = (selected as f32 * metrics.row_stride
+            - metrics.viewport_h * SELECT_FOCUS_VIEWPORT_BIAS)
+            .clamp(0.0, max_scroll);
+    } else if menu_hovered && scroll_dy.abs() > f32::EPSILON {
+        scroll.offset_y = (scroll.offset_y + scroll_dy).clamp(0.0, max_scroll);
+    } else {
+        scroll.offset_y = scroll.offset_y.clamp(0.0, max_scroll);
+    }
+}
+
 fn render_select_menu<'clay: 'render, 'render>(
     clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
     ctx: &mut UiContext<'render>,
     cfg: &SelectConfig<'_, 'render>,
     trigger_id: Id,
     menu_id: Id,
+    metrics: &SelectMenuMetrics,
+    scroll: &mut ScrollState,
 ) -> Option<usize> {
     let t = ctx.theme;
     let (attach_pts, menu_offset) =
-        compute_select_menu_placement(clay, t, trigger_id, cfg.options.len(), ctx.input.height);
+        compute_select_menu_placement(clay, t, trigger_id, metrics.menu_h, ctx.input.height);
+    let menu_z = if ctx.in_overlay_layer {
+        t.modal_select_z
+    } else {
+        t.select_menu_z
+    };
 
     let mut menu_decl = Declaration::new();
     menu_decl
@@ -700,7 +784,7 @@ fn render_select_menu<'clay: 'render, 'render>(
         .attach_to(FloatingAttachToElement::Parent)
         .attach_points(attach_pts.0, attach_pts.1)
         .offset(menu_offset)
-        .z_index(t.select_menu_z)
+        .z_index(menu_z)
         .pointer_capture_mode(PointerCaptureMode::Capture)
         .end();
     style_surface(
@@ -712,17 +796,28 @@ fn render_select_menu<'clay: 'render, 'render>(
 
     let mut picked = None;
     clay.with(&menu_decl, |clay| {
-        for (i, opt) in cfg.options.iter().enumerate() {
-            let opt_id = clay.id_index(cfg.id, 100 + i as u32);
-            if render_select_option(clay, ctx, opt_id, opt, cfg.selected == i) {
-                picked = Some(i);
-            }
+        if metrics.needs_scroll {
+            let ids = ScrollRegionIds {
+                viewport: clay.id_index(cfg.id, SELECT_VP_ID_OFFSET),
+                track: clay.id_index(cfg.id, SELECT_TRACK_ID_OFFSET),
+                thumb: clay.id_index(cfg.id, SELECT_THUMB_ID_OFFSET),
+            };
+            let scroll_cfg = ScrollAreaConfig {
+                gap: t.space_2xs,
+                ..ScrollAreaConfig::new(cfg.id, fixed!(metrics.viewport_h))
+            };
+            render_scroll_region(clay, ctx, &scroll_cfg, ids, scroll, |clay, ctx| {
+                picked = render_select_options(clay, ctx, cfg);
+            });
+        } else {
+            picked = render_select_options(clay, ctx, cfg);
         }
     });
     picked
 }
 
 /// Floating select dropdown (`role="combobox"` + `role="option"` list).
+/// Automatically layers above enclosing modals and scrolls when taller than `Theme::select_max_h`.
 /// Returns `Some(index)` when the user selects a new option.
 pub fn ui_select<'clay: 'render, 'render>(
     clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
@@ -734,19 +829,41 @@ pub fn ui_select<'clay: 'render, 'render>(
     let interactive = ctx.is_interactive(cfg.disabled, false);
     if !interactive {
         state.open = false;
+        state.scroll.dragging = false;
     }
 
     let trigger_id = clay.id(cfg.id);
-    let menu_id = clay.id_index(cfg.id, 1);
+    let menu_id = clay.id_index(cfg.id, SELECT_MENU_ID_OFFSET);
     ctx.register_meta(trigger_id, cfg.meta);
 
+    let metrics = select_menu_metrics(t, cfg.options.len());
+    let was_open = state.open;
     let trigger_hovered = interactive && clay.pointer_over(trigger_id);
     let menu_hovered = state.open && clay.pointer_over(menu_id);
 
+    if was_open && (ctx.input.pressed || ctx.input.key_escape || state.scroll.dragging) {
+        ctx.overlay_child_consumed = true;
+    }
+
+    let mut just_opened = false;
     if interactive && trigger_hovered && ctx.input.pressed {
         state.open = !state.open;
-    } else if state.open && ((ctx.input.pressed && !menu_hovered) || ctx.input.key_escape) {
+        just_opened = state.open;
+    } else if state.open
+        && ((ctx.input.pressed && !menu_hovered && !state.scroll.dragging) || ctx.input.key_escape)
+    {
         state.open = false;
+    }
+
+    if state.open {
+        sync_select_scroll(
+            &mut state.scroll,
+            &metrics,
+            cfg.selected,
+            just_opened,
+            menu_hovered,
+            ctx.input.scroll_dy,
+        );
     }
 
     let selected_label = cfg.options.get(cfg.selected).map_or("—", |o| o.label);
@@ -781,7 +898,15 @@ pub fn ui_select<'clay: 'render, 'render>(
         text(clay, if state.open { "▲" } else { "▼" }, FONT_SANS_BOLD, t.font_2xs, t.text_muted);
 
         if state.open
-            && let Some(idx) = render_select_menu(clay, ctx, cfg, trigger_id, menu_id)
+            && let Some(idx) = render_select_menu(
+                clay,
+                ctx,
+                cfg,
+                trigger_id,
+                menu_id,
+                &metrics,
+                &mut state.scroll,
+            )
         {
             picked = Some(idx);
             state.open = false;

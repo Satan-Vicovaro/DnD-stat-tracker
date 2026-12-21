@@ -392,6 +392,10 @@ pub fn ui_accordion<'clay: 'render, 'render, F>(
 pub enum TooltipPlacement {
     Below,
     Above,
+    /// Below host, aligned to the host's left edge (prevents left-viewport clipping).
+    BelowStart,
+    /// Above host, aligned to the host's left edge (prevents left-viewport clipping).
+    AboveStart,
 }
 
 /// Key/value entry inside [`TooltipBoxConfig`].
@@ -431,6 +435,16 @@ fn render_tooltip_popup<'clay: 'render, 'render>(
         TooltipPlacement::Above => (
             FloatingAttachPointType::CenterBottom,
             FloatingAttachPointType::CenterTop,
+            -f32::from(t.space_xs),
+        ),
+        TooltipPlacement::BelowStart => (
+            FloatingAttachPointType::LeftTop,
+            FloatingAttachPointType::LeftBottom,
+            f32::from(t.space_xs),
+        ),
+        TooltipPlacement::AboveStart => (
+            FloatingAttachPointType::LeftBottom,
+            FloatingAttachPointType::LeftTop,
             -f32::from(t.space_xs),
         ),
     };
@@ -605,12 +619,11 @@ where
     }
     .min((ctx.input.width - f32::from(t.space_xl)).max(t.modal_min_w));
 
-    let mut close_requested = ctx.input.key_escape;
-    if ctx.input.pressed && !clay.pointer_over(dialog_id) {
-        close_requested = true;
-    }
+    let mut close_requested = false;
+    let outside_dialog_pressed = ctx.input.pressed && !clay.pointer_over(dialog_id);
 
     ctx.with_overlay_layer(|ctx| {
+        ctx.overlay_child_consumed = false;
         let mut backdrop_decl = Declaration::new();
         backdrop_decl
             .id(backdrop_id)
@@ -671,6 +684,10 @@ where
                 clay.with(&footer_decl, |clay| footer(clay, ctx));
             });
         });
+
+        if !ctx.overlay_child_consumed && (ctx.input.key_escape || outside_dialog_pressed) {
+            close_requested = true;
+        }
     });
 
     close_requested
