@@ -48,7 +48,7 @@ fn status_effect_can_modify_any_stat_core_derived_capacity_and_custom() {
     assert_eq!(engine.stat_total(&StatKey::Movement), 40); // 30 + 10
     assert_eq!(engine.stat_total(&StatKey::MaxArmorSlots), 8); // 6 + 2
     assert_eq!(engine.stat_total(&StatKey::MaxMana), 6); // 1 (level) + 5
-    assert_eq!(engine.stat_total(&StatKey::BackpackSpace), 15);
+    assert_eq!(engine.stat_total(&StatKey::BackpackSpace), 29); // 10 base + 4 * 1 Stamina + 15 status
     assert_eq!(engine.stat_total(&luck), 7);
 }
 

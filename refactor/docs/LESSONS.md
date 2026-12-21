@@ -88,3 +88,7 @@ Format: **Symptom** → **Root cause** → **Fix / Rule**.
 * **Orphaned zombie DOM nodes when closing a modal with an open dropdown (or any 2-pass frame)**
   * *Root cause:* `ShowcaseApp::update_frame` calls `render_pass` twice (action pass + settle pass) inside a single `wasmExports.update()`. `js_clear()` in `web/index.html` reassigned `prevNodes = activeNodes` before `sweepUnusedNodes()` ran at end-of-frame, permanently leaking any DOM nodes removed during Pass 1 (such as an open `ui_select` menu).
   * *Fix / Rule:* Always call `sweepUnusedNodes()` at the start of `js_clear()` before swapping `prevNodes = activeNodes`.
+
+* **`Clay Error: (type: DuplicateId)` when multiple expandable cards share a static child-button ID table**
+  * *Root cause:* Inside `render_item_card`, custom-category move buttons used a per-category static ID (`CUSTOM_CAT_MV_IDS[cidx]`) rather than a per-(card, category) ID, and custom-category progress bars fell back to `"inv-bar-custom"`. Expanding 2+ cards simultaneously (or setting limits on 2+ custom categories) emitted duplicate Clay IDs in the same frame.
+  * *Fix / Rule:* Any widget rendered inside a nested `(row, col)` loop must key its Clay ID on BOTH loop indices (e.g. `clay.id_index("inv-mvcat", (card_idx + 1) * 32 + (cat_idx + 1))`), and per-section `ui_progress_bar` widgets must use a dedicated per-slot ID table (`CUSTOM_CAT_BAR_IDS[ci]`).

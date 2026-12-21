@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::economy::CoinWeights;
 use crate::stats::StatKey;
 
 /// Character level & stat-point progression rules.
@@ -123,6 +124,8 @@ impl StatScalingRule {
 pub struct Ruleset {
     pub progression: ProgressionRules,
     pub stat_scaling: BTreeMap<StatKey, StatScalingRule>,
+    #[serde(default)]
+    pub coin_weights: CoinWeights,
 }
 
 impl Ruleset {
@@ -220,9 +223,39 @@ impl Default for Ruleset {
         // Armor Slots = 6 (modifiable via modifiers or Ruleset, per ADR-007)
         stat_scaling.insert(StatKey::MaxArmorSlots, StatScalingRule::flat(6.0));
 
+        // Inventory capacities (GAME_RULES_REFERENCE §8):
+        // Quick (Podręczne) = 20 + 2 * STR
+        stat_scaling.insert(
+            StatKey::QuickSpace,
+            StatScalingRule::new(
+                20.0,
+                vec![ScalingTerm::from_stat("Siła", StatKey::Str, 2.0)],
+            ),
+        );
+
+        // Backpack (Plecak) = 10 + 4 * MaxStamina
+        stat_scaling.insert(
+            StatKey::BackpackSpace,
+            StatScalingRule::new(
+                10.0,
+                vec![ScalingTerm::from_stat(
+                    "Wytrwałość",
+                    StatKey::MaxStamina,
+                    4.0,
+                )],
+            ),
+        );
+
+        // Back (Plecy) = 20
+        stat_scaling.insert(StatKey::BackSpace, StatScalingRule::flat(20.0));
+
+        // Quiver (Kołczan) = 0 (requires worn quiver / modifiers)
+        stat_scaling.insert(StatKey::QuiverSpace, StatScalingRule::flat(0.0));
+
         Self {
             progression: ProgressionRules::default(),
             stat_scaling,
+            coin_weights: CoinWeights::default(),
         }
     }
 }

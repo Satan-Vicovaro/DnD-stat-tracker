@@ -39,3 +39,13 @@ Why key choices were made and what cross-crate contracts look like. (Rules live 
 ## ADR-008: Headless CLI Crate (`crates/app-cli`) Sharing `GameEngine`
 * **Date:** 2026-12-21
 * **Why:** Added `crates/app-cli` as a native binary crate depending only on `game-core` (+ `serde`/`serde_json`), giving fast interactive playtesting (REPL), reproducible batch scripts with assertions, and machine-readable NDJSON (`--json`) over the exact same `GameEngine::apply(GameCommand) -> Result<Vec<DomainEvent>, GameError>` API that `app-web` will use — adding 0 bytes to `web/app.wasm`.
+
+## ADR-009: Reworked Shop, Unified Worn Gear, Pocketed Clothing Fallback, Stacking/Splitting & Custom Inventory Categories
+* **Date:** 2026-12-21
+* **Why:** Replaced legacy `client/` shop & inventory quirks with a clean domain model shared across `game-core`, `app-cli`, and `app-web`:
+  * **5-Tab Shop + Subcategories:** Organized the 59-item catalog into 5 top-level tabs (`Wszystkie`, `Broń`, `Ochrona`, `Ekwipunek`, `Zużywalne i Magia`) with grouped subcategory headers inside each tab and a mutable `Vec<ItemTemplate>` catalog on `GameEngine` (ready for a future catalog-editor panel).
+  * **Unified `ItemLocation::Worn` (`Na sobie`):** Eliminated legacy's separate `is_equipped` flag. Worn armor, clothing, and exclusive containers (`Plecak`, `Kołczan`, `Pasek` — max 1 each) reside in `Worn` (weight-exempt, active modifiers); extra owned containers stay weighed in storage; equipping from a stack auto-splits 1 unit and swaps any existing exclusive container back to `Backpack`.
+  * **Pocketed Clothing (`has_pockets`):** Merged legacy `Ubranie z kieszeniami` into a `+20%` modifier on any `Clothing` item. When worn: grants `+5 QuickSpace` if unarmored, and falls back to `+5 BackpackSpace` (additive on top of worn backpack) when any armor fragment is worn.
+  * **Same-Section Splitting & Explicit Button Merging:** Normal stacks split by `quantity` (preserving partial `current_uses` on multi-use consumables); unified Repair Kits split and merge by `repair_kit_silver` (`0.05 * remaining_silver` space). Splitting always stays in the same section (no destination selector); merging is explicit via a per-card `Połącz` button or section-level `Połącz duplikaty`, gated by structural compatibility so customized items are never silently fused.
+  * **Custom Categories & Stash Limit:** `Schowek` (`Stash`) remains permanent and unlimited by default with a user-configurable optional space limit. Players can create/rename/limit/delete custom inventory categories (unlimited by default); deleting a non-empty custom category is blocked until emptied.
+  * **Zero AP Cost:** Inventory moves and item uses cost `0 AP` for now.

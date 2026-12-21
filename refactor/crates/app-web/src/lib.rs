@@ -1,7 +1,10 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
 mod character_screen;
+mod economy_bar;
 mod gallery;
+mod inventory_screen;
+mod shop_screen;
 
 #[cfg(target_arch = "wasm32")]
 mod wasm_bridge;
@@ -17,7 +20,9 @@ use ui_kit::{
         ElementMeta, FocusState, InputState, MetaRegistry, RenderSink, UiContext,
         emit_render_commands, emit_text_overlay,
     },
-    controls::{ButtonConfig, ButtonSize, ButtonStyle, ToggleConfig, ui_button, ui_toggle},
+    controls::{
+        ButtonConfig, ButtonSize, ButtonStyle, SliderState, ToggleConfig, ui_button, ui_toggle,
+    },
     layout::{ScrollAreaConfig, ui_grow, ui_scroll_area, ui_text},
     overlays::{TabItem, TabStyle, TabsConfig, ToastView, ui_tabs, ui_toast_viewport},
     theme::{FONT_SANS_BOLD, Theme, Tone},
@@ -28,9 +33,18 @@ use crate::{
         CharacterScreenState, CharacterScreenStrings, CharacterUiAction, StatusModalControls,
         render_character_screen, render_status_modal,
     },
+    economy_bar::handle_economy_text_input,
     gallery::{
         GalleryAction, GalleryState, GalleryStrings, GalleryWidgets, render_demo_modal,
         render_gallery,
+    },
+    inventory_screen::{
+        InventoryScreenState, InventoryScreenStrings, InventoryUiAction, ItemModalControls,
+        render_inventory_modals, render_inventory_screen,
+    },
+    shop_screen::{
+        ShopScreenState, ShopScreenStrings, ShopUiAction, render_shop_payment_modal,
+        render_shop_screen,
     },
 };
 
@@ -47,15 +61,29 @@ const TOAST_DISMISS_IDS: [&str; 4] = [
     "toast-dismiss-3",
 ];
 
-const APP_TABS: [TabItem<'static>; 1] = [TabItem::new(
-    "Postać",
-    Tone::Amber,
-    Some(ElementMeta::new("nav-tab-character", "tab")),
-)];
+const APP_TABS: [TabItem<'static>; 3] = [
+    TabItem::new(
+        "Postać",
+        Tone::Amber,
+        Some(ElementMeta::new("nav-tab-character", "tab")),
+    ),
+    TabItem::new(
+        "Przedmioty",
+        Tone::Sky,
+        Some(ElementMeta::new("nav-tab-inventory", "tab")),
+    ),
+    TabItem::new(
+        "Sklep",
+        Tone::Emerald,
+        Some(ElementMeta::new("nav-tab-shop", "tab")),
+    ),
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppView {
     Character,
+    Inventory,
+    Shop,
     Gallery,
 }
 
@@ -75,10 +103,14 @@ pub struct ShowcaseApp {
     pub engine: GameEngine,
     pub char_ui: CharacterScreenState,
     pub char_strings: CharacterScreenStrings,
+    pub inv_ui: InventoryScreenState,
+    pub inv_strings: InventoryScreenStrings,
+    pub shop_ui: ShopScreenState,
+    pub shop_strings: ShopScreenStrings,
     pub state: GalleryState,
     pub widgets: GalleryWidgets,
     pub strings: GalleryStrings,
-    pending_view_toggle: bool,
+    pending_view: Option<AppView>,
 }
 
 impl ShowcaseApp {
@@ -105,6 +137,14 @@ impl ShowcaseApp {
         let mut char_strings = CharacterScreenStrings::default();
         char_strings.rebuild(&engine, &char_ui);
 
+        let inv_ui = InventoryScreenState::default();
+        let mut inv_strings = InventoryScreenStrings::default();
+        inv_strings.rebuild(&engine, &inv_ui);
+
+        let shop_ui = ShopScreenState::default();
+        let mut shop_strings = ShopScreenStrings::default();
+        shop_strings.rebuild(&engine, &shop_ui);
+
         let state = GalleryState::default();
         let widgets = GalleryWidgets::default();
         let mut strings = GalleryStrings::default();
@@ -125,18 +165,31 @@ impl ShowcaseApp {
             engine,
             char_ui,
             char_strings,
+            inv_ui,
+            inv_strings,
+            shop_ui,
+            shop_strings,
             state,
             widgets,
             strings,
-            pending_view_toggle: false,
+            pending_view: None,
         }
     }
 
     pub fn on_text_input(&mut self, field_id: &str, text: &str) {
+        if handle_economy_text_input(&mut self.engine, field_id, text) {
+            return;
+        }
         if self
             .char_ui
             .handle_text_input(&mut self.engine, field_id, text)
         {
+            return;
+        }
+        if self.inv_ui.handle_text_input(field_id, text) {
+            return;
+        }
+        if self.shop_ui.handle_text_input(field_id, text) {
             return;
         }
         match field_id {
@@ -169,12 +222,16 @@ impl ShowcaseApp {
     fn clear_pending_actions(&mut self) {
         self.widgets.actions.clear();
         self.char_ui.actions.clear();
-        self.pending_view_toggle = false;
+        self.inv_ui.actions.clear();
+        self.shop_ui.actions.clear();
+        self.pending_view = None;
     }
 
     fn is_modal_open(&self) -> bool {
         (self.view == AppView::Gallery && self.state.modal_open)
             || (self.view == AppView::Character && self.char_ui.status_modal.open)
+            || (self.view == AppView::Inventory && self.inv_ui.any_modal_open())
+            || (self.view == AppView::Shop && self.shop_ui.payment_modal.open)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -254,19 +311,26 @@ impl ShowcaseApp {
 
         let gallery_actions = std::mem::take(&mut self.widgets.actions);
         let char_actions = std::mem::take(&mut self.char_ui.actions);
-        let view_toggled = std::mem::take(&mut self.pending_view_toggle);
+        let inv_actions = std::mem::take(&mut self.inv_ui.actions);
+        let shop_actions = std::mem::take(&mut self.shop_ui.actions);
+        let next_view = self.pending_view.take();
 
-        if !gallery_actions.is_empty() || !char_actions.is_empty() || view_toggled {
-            if view_toggled {
-                self.view = match self.view {
-                    AppView::Character => AppView::Gallery,
-                    AppView::Gallery => AppView::Character,
-                };
+        if !gallery_actions.is_empty()
+            || !char_actions.is_empty()
+            || !inv_actions.is_empty()
+            || !shop_actions.is_empty()
+            || next_view.is_some()
+        {
+            if let Some(target_view) = next_view {
+                self.view = target_view;
                 self.widgets.page_scroll.offset_y = 0.0;
+                self.inv_ui.drag = None;
                 self.focus.blur();
             }
             self.apply_actions(gallery_actions);
             self.apply_character_actions(char_actions);
+            self.apply_inventory_actions(inv_actions);
+            self.apply_shop_actions(shop_actions);
             let settle_input = InputState {
                 pressed: false,
                 scroll_dx: 0.0,
@@ -288,6 +352,8 @@ impl ShowcaseApp {
 
         match self.view {
             AppView::Character => self.char_strings.rebuild(&self.engine, &self.char_ui),
+            AppView::Inventory => self.inv_strings.rebuild(&self.engine, &self.inv_ui),
+            AppView::Shop => self.shop_strings.rebuild(&self.engine, &self.shop_ui),
             AppView::Gallery => self.strings.rebuild(&self.state, &self.widgets),
         }
 
@@ -295,7 +361,11 @@ impl ShowcaseApp {
         let overlay_blocking = self.is_modal_open();
         let mut status_controls = self.char_ui.status_modal.controls;
         let mut char_actions = Vec::new();
-        let mut toggle_view = false;
+        let mut split_slider = self.inv_ui.split_modal.slider;
+        let mut item_controls = self.inv_ui.item_modal.controls;
+        let mut inv_actions = Vec::new();
+        let mut shop_actions = Vec::new();
+        let mut next_view: Option<AppView> = None;
 
         let pending_ov = {
             let mut ctx = UiContext::new(input, &self.theme, &mut self.meta, &mut self.focus);
@@ -310,10 +380,18 @@ impl ShowcaseApp {
                 status_controls: &mut status_controls,
                 char_strings: &self.char_strings,
                 char_actions: &mut char_actions,
+                inv_ui: &self.inv_ui,
+                inv_strings: &self.inv_strings,
+                split_slider: &mut split_slider,
+                item_controls: &mut item_controls,
+                inv_actions: &mut inv_actions,
+                shop_ui: &self.shop_ui,
+                shop_strings: &self.shop_strings,
+                shop_actions: &mut shop_actions,
                 state: &self.state,
                 strings: &self.strings,
                 widgets: &mut self.widgets,
-                toggle_view: &mut toggle_view,
+                next_view: &mut next_view,
             };
 
             let mut clay = self.clay.begin::<(), ()>();
@@ -326,14 +404,18 @@ impl ShowcaseApp {
 
         self.char_ui.status_modal.controls = status_controls;
         self.char_ui.actions = char_actions;
-        self.pending_view_toggle = toggle_view;
+        self.inv_ui.split_modal.slider = split_slider;
+        self.inv_ui.item_modal.controls = item_controls;
+        self.inv_ui.actions = inv_actions;
+        self.shop_ui.actions = shop_actions;
+        self.pending_view = next_view;
 
         emit_text_overlay(&self.clay, pending_ov.as_ref(), sink);
         self.focus.end_frame(input.pressed);
         self.widgets.page_scroll.sync_metrics(&self.clay);
         if self.view == AppView::Gallery {
             self.widgets.table_scroll.sync_metrics(&self.clay);
-        } else if self.char_ui.status_modal.open {
+        } else if self.view == AppView::Character && self.char_ui.status_modal.open {
             self.char_ui
                 .status_modal
                 .controls
@@ -403,6 +485,310 @@ impl ShowcaseApp {
         }
     }
 
+    fn apply_inventory_actions(&mut self, actions: Vec<InventoryUiAction>) {
+        for action in actions {
+            match action {
+                InventoryUiAction::Command(cmd) => {
+                    if let Err(err) = self.engine.apply(cmd) {
+                        self.state
+                            .toasts
+                            .push(err.to_string(), Tone::Rose, TOAST_DURATION_SECS);
+                    }
+                }
+                InventoryUiAction::ToggleExpand(id) => {
+                    if !self.inv_ui.expanded_item_ids.remove(&id) {
+                        self.inv_ui.expanded_item_ids.insert(id);
+                    }
+                }
+                InventoryUiAction::StartDrag {
+                    item_id,
+                    from_location,
+                    is_wearable,
+                    start_x,
+                    start_y,
+                } => {
+                    self.inv_ui.drag = Some(inventory_screen::InventoryDragState {
+                        item_id,
+                        from_location,
+                        is_wearable,
+                        start_x,
+                        start_y,
+                        active: false,
+                    });
+                }
+                InventoryUiAction::ActivateDrag => {
+                    if let Some(drag) = &mut self.inv_ui.drag {
+                        drag.active = true;
+                    }
+                }
+                InventoryUiAction::FinishClick(id) => {
+                    self.inv_ui.drag = None;
+                    if !self.inv_ui.expanded_item_ids.remove(&id) {
+                        self.inv_ui.expanded_item_ids.insert(id);
+                    }
+                }
+                InventoryUiAction::FinishDrop {
+                    dragged_id,
+                    from_location,
+                    target_item,
+                    target_section,
+                } => {
+                    self.inv_ui.drag = None;
+                    let cmd = if let Some(other_id) = target_item {
+                        Some(game_core::GameCommand::SwapItems {
+                            first_id: dragged_id,
+                            second_id: other_id,
+                        })
+                    } else if let Some(dest) = target_section
+                        && dest != from_location
+                    {
+                        Some(game_core::GameCommand::MoveItem {
+                            id: dragged_id,
+                            destination: dest,
+                        })
+                    } else {
+                        None
+                    };
+                    if let Some(cmd) = cmd
+                        && let Err(err) = self.engine.apply(cmd)
+                    {
+                        self.state
+                            .toasts
+                            .push(err.to_string(), Tone::Rose, TOAST_DURATION_SECS);
+                    }
+                }
+                InventoryUiAction::CancelDrag => {
+                    self.inv_ui.drag = None;
+                }
+                InventoryUiAction::OpenSplitModal(id) => {
+                    if let Some(item) = self.engine.inventory.iter().find(|i| i.id == id) {
+                        self.focus.blur();
+                        self.inv_ui.split_modal.open_for(item);
+                    }
+                }
+                InventoryUiAction::CloseSplitModal => {
+                    self.inv_ui.split_modal.close();
+                    self.focus.blur();
+                }
+                InventoryUiAction::SetSplitAmount(amount) => {
+                    self.inv_ui.split_modal.set_amount(amount);
+                }
+                InventoryUiAction::ConfirmSplit => {
+                    let cmd = game_core::GameCommand::SplitItem {
+                        id: self.inv_ui.split_modal.item_id,
+                        split_amount: self.inv_ui.split_modal.split_amount,
+                    };
+                    match self.engine.apply(cmd) {
+                        Ok(_) => {
+                            self.inv_ui.split_modal.close();
+                            self.focus.blur();
+                        }
+                        Err(err) => {
+                            self.state
+                                .toasts
+                                .push(err.to_string(), Tone::Rose, TOAST_DURATION_SECS);
+                        }
+                    }
+                }
+                InventoryUiAction::OpenCreateCategoryModal => {
+                    self.focus.blur();
+                    self.inv_ui.cat_modal.open_create();
+                }
+                InventoryUiAction::OpenRenameCategoryModal(id) => {
+                    if let Some(cat) = self.engine.custom_categories.iter().find(|c| c.id == id) {
+                        self.focus.blur();
+                        self.inv_ui.cat_modal.open_rename(id, &cat.name);
+                    }
+                }
+                InventoryUiAction::OpenLimitModal(loc) => {
+                    let current = match loc {
+                        game_core::ItemLocation::Stash => self.engine.stash_max_space,
+                        game_core::ItemLocation::Custom { id } => self
+                            .engine
+                            .custom_categories
+                            .iter()
+                            .find(|c| c.id == id)
+                            .and_then(|c| c.max_space),
+                        _ => None,
+                    };
+                    self.focus.blur();
+                    self.inv_ui.cat_modal.open_limit(loc, current);
+                }
+                InventoryUiAction::CloseCategoryModal => {
+                    self.inv_ui.cat_modal.close();
+                    self.focus.blur();
+                }
+                InventoryUiAction::ToggleCategoryUnlimited => {
+                    self.inv_ui.cat_modal.unlimited = !self.inv_ui.cat_modal.unlimited;
+                }
+                InventoryUiAction::ConfirmCategoryModal => {
+                    match self.inv_ui.cat_modal.build_command() {
+                        Ok(cmd) => match self.engine.apply(cmd) {
+                            Ok(_) => {
+                                self.inv_ui.cat_modal.close();
+                                self.focus.blur();
+                            }
+                            Err(err) => {
+                                self.state.toasts.push(
+                                    err.to_string(),
+                                    Tone::Rose,
+                                    TOAST_DURATION_SECS,
+                                );
+                            }
+                        },
+                        Err(msg) => {
+                            self.state.toasts.push(msg, Tone::Rose, TOAST_DURATION_SECS);
+                        }
+                    }
+                }
+                InventoryUiAction::OpenNewItemModal => {
+                    self.focus.blur();
+                    self.inv_ui.item_modal.open_new();
+                }
+                InventoryUiAction::OpenEditItemModal(id) => {
+                    if let Some(item) = self.engine.inventory.iter().find(|i| i.id == id) {
+                        self.focus.blur();
+                        self.inv_ui.item_modal.open_edit(item);
+                    }
+                }
+                InventoryUiAction::CloseItemModal => {
+                    self.inv_ui.item_modal.close();
+                    self.focus.blur();
+                }
+                InventoryUiAction::SetItemCategory(idx) => {
+                    self.inv_ui.item_modal.category_idx = idx;
+                }
+                InventoryUiAction::SetItemArmorTier(idx) => {
+                    self.inv_ui.item_modal.armor_tier_idx = idx;
+                }
+                InventoryUiAction::SetItemContainerKind(idx) => {
+                    self.inv_ui.item_modal.container_kind_idx = idx;
+                }
+                InventoryUiAction::SetItemModStat(idx) => {
+                    self.inv_ui.item_modal.mod_stat_idx = idx;
+                }
+                InventoryUiAction::ToggleItemPockets => {
+                    self.inv_ui.item_modal.has_pockets = !self.inv_ui.item_modal.has_pockets;
+                }
+                InventoryUiAction::ToggleItemWillPay => {
+                    self.inv_ui.item_modal.will_pay = !self.inv_ui.item_modal.will_pay;
+                }
+                InventoryUiAction::AddItemDraftModifier => {
+                    if let Err(msg) = self.inv_ui.item_modal.try_add_modifier() {
+                        self.state.toasts.push(msg, Tone::Rose, TOAST_DURATION_SECS);
+                    }
+                }
+                InventoryUiAction::RemoveItemDraftModifier(idx) => {
+                    if idx < self.inv_ui.item_modal.modifiers.len() {
+                        self.inv_ui.item_modal.modifiers.remove(idx);
+                    }
+                }
+                InventoryUiAction::ConfirmItemModal => {
+                    match self.inv_ui.item_modal.build_command() {
+                        Ok(cmd) => match self.engine.apply(cmd) {
+                            Ok(_) => {
+                                self.inv_ui.item_modal.close();
+                                self.focus.blur();
+                            }
+                            Err(err) => {
+                                self.state.toasts.push(
+                                    err.to_string(),
+                                    Tone::Rose,
+                                    TOAST_DURATION_SECS,
+                                );
+                            }
+                        },
+                        Err(msg) => {
+                            self.state.toasts.push(msg, Tone::Rose, TOAST_DURATION_SECS);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn apply_shop_actions(&mut self, actions: Vec<ShopUiAction>) {
+        for action in actions {
+            match action {
+                ShopUiAction::Command(cmd) => {
+                    if let Err(err) = self.engine.apply(cmd) {
+                        self.state
+                            .toasts
+                            .push(err.to_string(), Tone::Rose, TOAST_DURATION_SECS);
+                    }
+                }
+                ShopUiAction::SelectTab(tab) => {
+                    self.shop_ui.active_tab = tab;
+                    self.widgets.page_scroll.offset_y = 0.0;
+                }
+                ShopUiAction::ClearSearch => {
+                    self.shop_ui.search_query.clear();
+                }
+                ShopUiAction::ToggleExpand(id) => {
+                    if !self.shop_ui.expanded_ids.remove(&id) {
+                        self.shop_ui.expanded_ids.insert(id);
+                    }
+                }
+                ShopUiAction::OpenBuyModal(template_id) => {
+                    if let Some(tpl) = self
+                        .engine
+                        .shop_catalog
+                        .iter()
+                        .find(|t| t.id == template_id)
+                        .cloned()
+                    {
+                        self.focus.blur();
+                        self.shop_ui.payment_modal.open_for(&tpl);
+                    }
+                }
+                ShopUiAction::CloseBuyModal => {
+                    self.shop_ui.payment_modal.close();
+                    self.focus.blur();
+                }
+                ShopUiAction::PaymentQtyDelta(delta) => {
+                    let next = (self.shop_ui.payment_modal.quantity as i32 + delta).clamp(1, 999);
+                    self.shop_ui.payment_modal.quantity = next as u32;
+                    self.shop_ui.payment_modal.recalculate_suggested_silver();
+                }
+                ShopUiAction::PaymentTogglePockets => {
+                    self.shop_ui.payment_modal.with_pockets =
+                        !self.shop_ui.payment_modal.with_pockets;
+                    self.shop_ui.payment_modal.recalculate_suggested_silver();
+                }
+                ShopUiAction::PaymentBudgetDelta(delta) => {
+                    let next =
+                        (self.shop_ui.payment_modal.repair_budget as i32 + delta).clamp(1, 100_000);
+                    self.shop_ui.payment_modal.repair_budget = next as u32;
+                    self.shop_ui.payment_modal.repair_budget_input = next.to_string();
+                    self.shop_ui.payment_modal.recalculate_suggested_silver();
+                }
+                ShopUiAction::ConfirmBuy => {
+                    if let Some(cmd) = self.shop_ui.payment_modal.build_command() {
+                        match self.engine.apply(cmd) {
+                            Ok(_) => {
+                                let name = self.shop_ui.payment_modal.item_name.clone();
+                                self.shop_ui.payment_modal.close();
+                                self.focus.blur();
+                                self.state.toasts.push(
+                                    format!("Dodano do ekwipunku: {name}"),
+                                    Tone::Emerald,
+                                    TOAST_DURATION_SECS,
+                                );
+                            }
+                            Err(err) => {
+                                self.state.toasts.push(
+                                    err.to_string(),
+                                    Tone::Rose,
+                                    TOAST_DURATION_SECS,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fn apply_actions(&mut self, actions: Vec<GalleryAction>) {
         for action in actions {
             match action {
@@ -453,10 +839,18 @@ struct RootRenderCtx<'render, 'frame> {
     status_controls: &'frame mut StatusModalControls,
     char_strings: &'render CharacterScreenStrings,
     char_actions: &'frame mut Vec<CharacterUiAction>,
+    inv_ui: &'render InventoryScreenState,
+    inv_strings: &'render InventoryScreenStrings,
+    split_slider: &'frame mut SliderState,
+    item_controls: &'frame mut ItemModalControls,
+    inv_actions: &'frame mut Vec<InventoryUiAction>,
+    shop_ui: &'render ShopScreenState,
+    shop_strings: &'render ShopScreenStrings,
+    shop_actions: &'frame mut Vec<ShopUiAction>,
     state: &'render GalleryState,
     strings: &'render GalleryStrings,
     widgets: &'frame mut GalleryWidgets,
-    toggle_view: &'frame mut bool,
+    next_view: &'frame mut Option<AppView>,
 }
 
 fn render_top_toolbar<'clay: 'render, 'render>(
@@ -464,7 +858,7 @@ fn render_top_toolbar<'clay: 'render, 'render>(
     ctx: &mut UiContext<'render>,
     view: AppView,
     widgets: &mut GalleryWidgets,
-    toggle_view: &mut bool,
+    next_view: &mut Option<AppView>,
 ) {
     let t = ctx.theme;
     let mut header = Declaration::new();
@@ -498,28 +892,35 @@ fn render_top_toolbar<'clay: 'render, 'render>(
             t.text_primary,
         );
 
+        let selected_tab = match view {
+            AppView::Character => 0,
+            AppView::Inventory => 1,
+            AppView::Shop => 2,
+            AppView::Gallery => usize::MAX,
+        };
+
         let mut tab_slot = Declaration::new();
         tab_slot.layout().end();
         clay.with(&tab_slot, |clay| {
-            if ui_tabs(
+            if let Some(picked) = ui_tabs(
                 clay,
                 ctx,
                 &TabsConfig {
                     id: "app-nav-tabs",
                     items: &APP_TABS,
-                    selected: if view == AppView::Character {
-                        0
-                    } else {
-                        usize::MAX
-                    },
+                    selected: selected_tab,
                     style: TabStyle::Underline,
                     bypass_readonly: true,
                 },
-            )
-            .is_some()
-                && view != AppView::Character
-            {
-                *toggle_view = true;
+            ) {
+                let target = match picked {
+                    0 => AppView::Character,
+                    1 => AppView::Inventory,
+                    _ => AppView::Shop,
+                };
+                if target != view {
+                    *next_view = Some(target);
+                }
             }
         });
 
@@ -543,9 +944,10 @@ fn render_top_toolbar<'clay: 'render, 'render>(
                 .push(GalleryAction::ToggleReadOnly(widgets.ro_toggle.on));
         }
 
-        let gal_label = match view {
-            AppView::Character => "Galeria UI",
-            AppView::Gallery => "Karta Postaci",
+        let gal_label = if view == AppView::Gallery {
+            "Karta Postaci"
+        } else {
+            "Galeria UI"
         };
         if ui_button(
             clay,
@@ -558,7 +960,11 @@ fn render_top_toolbar<'clay: 'render, 'render>(
                 ..ButtonConfig::new("tb-toggle-gallery", gal_label)
             },
         ) {
-            *toggle_view = true;
+            *next_view = Some(if view == AppView::Gallery {
+                AppView::Character
+            } else {
+                AppView::Gallery
+            });
         }
     });
 }
@@ -611,7 +1017,7 @@ fn render_root<'clay: 'render, 'render>(
         .background_color(t.bg_canvas);
 
     clay.with(&root_decl, |clay| {
-        render_top_toolbar(clay, ctx, root.view, root.widgets, root.toggle_view);
+        render_top_toolbar(clay, ctx, root.view, root.widgets, root.next_view);
 
         let mut page_scroll = root.widgets.page_scroll;
         ui_scroll_area(
@@ -636,6 +1042,26 @@ fn render_root<'clay: 'render, 'render>(
                         root.char_actions,
                     );
                 }
+                AppView::Inventory => {
+                    render_inventory_screen(
+                        clay,
+                        ctx,
+                        root.engine,
+                        root.inv_ui,
+                        root.inv_strings,
+                        root.inv_actions,
+                    );
+                }
+                AppView::Shop => {
+                    render_shop_screen(
+                        clay,
+                        ctx,
+                        root.engine,
+                        root.shop_ui,
+                        root.shop_strings,
+                        root.shop_actions,
+                    );
+                }
                 AppView::Gallery => {
                     render_gallery(clay, ctx, root.state, root.strings, root.widgets);
                 }
@@ -653,6 +1079,22 @@ fn render_root<'clay: 'render, 'render>(
             root.char_strings,
             root.char_actions,
         );
+    }
+
+    if root.view == AppView::Inventory && root.inv_ui.any_modal_open() {
+        render_inventory_modals(
+            clay,
+            ctx,
+            root.inv_ui,
+            root.inv_strings,
+            root.split_slider,
+            root.item_controls,
+            root.inv_actions,
+        );
+    }
+
+    if root.view == AppView::Shop && root.shop_ui.payment_modal.open {
+        render_shop_payment_modal(clay, ctx, root.shop_ui, root.shop_strings, root.shop_actions);
     }
 
     if root.view == AppView::Gallery && root.state.modal_open {
@@ -1037,5 +1479,363 @@ mod tests {
         app.update(TEST_W, COMPACT_H, ptx, page_top_y, true, TEST_DT, &mut sink);
         app.update(TEST_W, COMPACT_H, ptx, page_top_y, false, TEST_DT, &mut sink);
         assert!(app.widgets.page_scroll.offset_y < 1.0);
+    }
+
+    // ------------------------------------------------------------------
+    // Shop ("Sklep") & Inventory ("Przedmioty") Headless Clay UI Tests
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn shop_tab_filters_buys_pocketed_clothing_and_repair_kit_via_payment_modal() {
+        let (mut app, mut sink) = new_test_app();
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+
+        // Navigate to Sklep tab
+        click_test_id(&mut app, &mut sink, "nav-tab-shop");
+        assert_eq!(app.view, AppView::Shop);
+        assert!(sink.has_test_id("economy-bar"));
+        assert!(sink.has_test_id("shop-tab-all"));
+        assert!(sink.has_test_id("shop-tab-weapons"));
+        assert!(sink.has_test_id("shop-tab-protection"));
+        assert!(sink.has_test_id("shop-tab-gear"));
+        assert!(sink.has_test_id("shop-tab-consumables"));
+
+        // Set 500 silver via Economy bar
+        app.on_text_input("eco-silver", "500");
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+        assert_eq!(app.engine.wallet.silver, 500);
+
+        // Filter to Ekwipunek tab + search "mieszczan" -> expand & buy with pockets (+20%: 50 -> 60 Ag)
+        click_test_id(&mut app, &mut sink, "shop-tab-gear");
+        app.on_text_input("shop-search-input", "mieszczan");
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+        assert!(sink.has_text("Ubrania mieszczańskie"));
+
+        click_test_id(&mut app, &mut sink, "shop-item-0");
+        click_test_id(&mut app, &mut sink, "shop-buy-0");
+        assert!(app.shop_ui.payment_modal.open);
+        assert_eq!(app.shop_ui.payment_modal.silver_input, "50");
+
+        // Toggle "Z kieszeniami (+20%)" -> suggested silver updates to 60
+        click_test_id(&mut app, &mut sink, "shop-pay-pockets");
+        assert!(app.shop_ui.payment_modal.with_pockets);
+        assert_eq!(app.shop_ui.payment_modal.silver_input, "60");
+
+        click_test_id(&mut app, &mut sink, "shop-pay-confirm");
+        assert!(!app.shop_ui.payment_modal.open);
+        assert_eq!(app.engine.wallet.silver, 440);
+        assert_eq!(app.engine.inventory.len(), 1);
+        assert!(app.engine.inventory[0].has_pockets);
+
+        // Search "zestaw naprawczy", open modal, bump budget +10 (100 -> 110 Ag -> cost 165 Ag), confirm
+        app.on_text_input("shop-search-input", "zestaw naprawczy");
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+        click_test_id(&mut app, &mut sink, "shop-item-0");
+        click_test_id(&mut app, &mut sink, "shop-buy-0");
+        assert!(app.shop_ui.payment_modal.is_repair_kit);
+        assert_eq!(app.shop_ui.payment_modal.repair_budget, 100);
+        assert_eq!(app.shop_ui.payment_modal.silver_input, "150");
+
+        click_test_id(&mut app, &mut sink, "shop-pay-budget-inc");
+        assert_eq!(app.shop_ui.payment_modal.repair_budget, 110);
+        assert_eq!(app.shop_ui.payment_modal.silver_input, "165");
+
+        click_test_id(&mut app, &mut sink, "shop-pay-confirm");
+        assert!(!app.shop_ui.payment_modal.open);
+        assert_eq!(app.engine.wallet.silver, 275);
+        assert_eq!(app.engine.inventory.len(), 2);
+        assert_eq!(app.engine.inventory[1].repair_kit_silver, Some(110));
+    }
+
+    #[test]
+    fn inventory_tab_equips_splits_merges_repair_kits_and_manages_custom_categories() {
+        use game_core::{GameCommand, ItemLocation, Payment};
+
+        let (mut app, mut sink) = new_test_app();
+        // Seed inventory cleanly via engine commands
+        app.engine
+            .apply(GameCommand::BuyCatalogItem {
+                template_id: "cons-mikstura-mala".to_string(),
+                quantity: 5,
+                payment: Payment::ZERO,
+                with_pockets: false,
+                repair_budget_silver: None,
+            })
+            .expect("buy 5 potions");
+        app.engine
+            .apply(GameCommand::BuyCatalogItem {
+                template_id: "cloth-mieszczanskie".to_string(),
+                quantity: 1,
+                payment: Payment::ZERO,
+                with_pockets: true,
+                repair_budget_silver: None,
+            })
+            .expect("buy pocketed outfit");
+        app.engine
+            .apply(GameCommand::BuyCatalogItem {
+                template_id: "armor-skorzana".to_string(),
+                quantity: 1,
+                payment: Payment::ZERO,
+                with_pockets: false,
+                repair_budget_silver: None,
+            })
+            .expect("buy leather armor");
+        app.engine
+            .apply(GameCommand::BuyCatalogItem {
+                template_id: "repair-kit".to_string(),
+                quantity: 1,
+                payment: Payment::ZERO,
+                with_pockets: false,
+                repair_budget_silver: Some(100),
+            })
+            .expect("buy repair kit");
+
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+        click_test_id(&mut app, &mut sink, "nav-tab-inventory");
+        assert_eq!(app.view, AppView::Inventory);
+
+        // 1) Split 5x Mała mikstura (slot 0) via Split Modal -> stays in Backpack (3x + 2x)
+        click_test_id(&mut app, &mut sink, "inv-item-0");
+        click_test_id(&mut app, &mut sink, "inv-split-0");
+        assert!(app.inv_ui.split_modal.open);
+        assert_eq!(app.inv_ui.split_modal.split_amount, 2); // half of 5
+        click_test_id(&mut app, &mut sink, "inv-split-confirm");
+        assert!(!app.inv_ui.split_modal.open);
+        let potions: Vec<_> = app
+            .engine
+            .inventory
+            .iter()
+            .filter(|i| i.name == "Mała mikstura")
+            .collect();
+        assert_eq!(potions.len(), 2);
+        assert_eq!(potions[0].quantity, 3);
+        assert_eq!(potions[1].quantity, 2);
+        assert_eq!(potions[0].location, ItemLocation::Backpack);
+        assert_eq!(potions[1].location, ItemLocation::Backpack);
+
+        // 2) Merge back to 5x via the dedicated Merge button on card 0
+        click_test_id(&mut app, &mut sink, "inv-merge-0");
+        let merged_potions: Vec<_> = app
+            .engine
+            .inventory
+            .iter()
+            .filter(|i| i.name == "Mała mikstura")
+            .collect();
+        assert_eq!(merged_potions.len(), 1);
+        assert_eq!(merged_potions[0].quantity, 5);
+
+        // 3) Equip pocketed outfit (slot 1) -> QuickSpace +5 (20 -> 25), then equip armor (slot 2) -> falls back to Backpack (+5)
+        click_test_id(&mut app, &mut sink, "inv-item-1");
+        click_test_id(&mut app, &mut sink, "inv-equip-1");
+        assert_eq!(app.engine.stat_total(&StatKey::QuickSpace), 25);
+        assert!(sink.has_text("Kieszenie: +5 Podręczne"));
+
+        // After equipping outfit, outfit is now slot 0 (in Worn), potions=slot 1, leather=slot 2
+        click_test_id(&mut app, &mut sink, "inv-item-2");
+        click_test_id(&mut app, &mut sink, "inv-equip-2");
+        assert_eq!(app.engine.stat_total(&StatKey::QuickSpace), 20);
+        assert_eq!(app.engine.stat_total(&StatKey::BackpackSpace), 19); // 14 + 5 fallback
+        assert!(sink.has_text("Kieszenie: +5 Plecak (w zbroi)"));
+
+        // Verify Postać -> ZBROJA panel reflects the worn Leather armor (1 / 6, HP: 5 / 5)
+        click_test_id(&mut app, &mut sink, "nav-tab-character");
+        assert!(sink.has_text("1 / 6"));
+        assert!(sink.has_text("HP: 5 / 5"));
+
+        // 4) Back to Przedmioty: create custom category, set Stash limit, block deleting non-empty custom category
+        click_test_id(&mut app, &mut sink, "nav-tab-inventory");
+        click_test_id(&mut app, &mut sink, "inv-add-cat-btn");
+        assert!(app.inv_ui.cat_modal.open);
+        app.on_text_input("inv-cat-name", "Juki konia");
+        click_test_id(&mut app, &mut sink, "inv-cat-save");
+        assert_eq!(app.engine.custom_categories.len(), 1);
+        assert_eq!(app.engine.custom_categories[0].name, "Juki konia");
+        assert_eq!(app.engine.custom_categories[0].max_space, None);
+
+        // Move potions into custom category via engine, then attempt to click Usuń -> blocked!
+        let potion_id = app
+            .engine
+            .inventory
+            .iter()
+            .find(|i| i.name == "Mała mikstura")
+            .expect("potion")
+            .id;
+        let cat_id = app.engine.custom_categories[0].id;
+        app.engine
+            .apply(GameCommand::MoveItem {
+                id: potion_id,
+                destination: ItemLocation::Custom { id: cat_id },
+            })
+            .expect("move potion");
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+
+        click_test_id(&mut app, &mut sink, "inv-cat-del-0");
+        assert_eq!(
+            app.engine.custom_categories.len(),
+            1,
+            "non-empty custom category must not be deleted"
+        );
+
+        // Customize Stash space limit (unlimited -> 40)
+        click_test_id(&mut app, &mut sink, "inv-stash-limit-btn");
+        click_test_id(&mut app, &mut sink, "inv-cat-unlimited");
+        app.on_text_input("inv-cat-limit", "40");
+        click_test_id(&mut app, &mut sink, "inv-cat-save");
+        assert_eq!(app.engine.stash_max_space, Some(40.0));
+
+        // 5) Split Repair Kit by remaining_silver via UI Split Modal (100 Ag -> 50 + 50) & merge back
+        // Current slot order: Worn (0=outfit, 1=leather), Backpack (2=repair kit), Custom (3=potions)
+        click_test_id(&mut app, &mut sink, "inv-item-2");
+        click_test_id(&mut app, &mut sink, "inv-split-2");
+        assert!(app.inv_ui.split_modal.open);
+        assert!(app.inv_ui.split_modal.is_repair_kit);
+        assert_eq!(app.inv_ui.split_modal.split_amount, 50);
+        click_test_id(&mut app, &mut sink, "inv-split-confirm");
+        let kits: Vec<_> = app
+            .engine
+            .inventory
+            .iter()
+            .filter(|i| i.is_repair_kit())
+            .collect();
+        assert_eq!(kits.len(), 2);
+        assert_eq!(kits[0].repair_kit_silver, Some(50));
+        assert_eq!(kits[1].repair_kit_silver, Some(50));
+        assert_eq!(kits[0].location, ItemLocation::Backpack);
+        assert_eq!(kits[1].location, ItemLocation::Backpack);
+
+        // Merge the two 50 Ag Repair Kits back into one 100 Ag kit via Merge button
+        click_test_id(&mut app, &mut sink, "inv-merge-2");
+        let merged_kits: Vec<_> = app
+            .engine
+            .inventory
+            .iter()
+            .filter(|i| i.is_repair_kit())
+            .collect();
+        assert_eq!(merged_kits.len(), 1);
+        assert_eq!(merged_kits[0].repair_kit_silver, Some(100));
+    }
+
+    fn drag_test_id(
+        app: &mut ShowcaseApp,
+        sink: &mut HeadlessSink,
+        from_id: &str,
+        to_id: &str,
+    ) {
+        let (x1, y1) = sink.center_of(from_id);
+        let (x2, y2) = sink.center_of(to_id);
+        // Hover start, press down
+        app.update(TEST_W, TEST_H, x1, y1, false, TEST_DT, sink);
+        app.update(TEST_W, TEST_H, x1, y1, true, TEST_DT, sink);
+        // Drag over target (activates drag ghost + drop highlight)
+        app.update(TEST_W, TEST_H, x2, y2, true, TEST_DT, sink);
+        assert!(
+            sink.has_test_id("inv-drag-ghost"),
+            "drag ghost must render while dragging {from_id} -> {to_id}"
+        );
+        // Release on target
+        app.update(TEST_W, TEST_H, x2, y2, false, TEST_DT, sink);
+        assert!(app.inv_ui.drag.is_none());
+    }
+
+    #[test]
+    fn inventory_drag_and_drop_moves_between_sections_equips_to_worn_and_swaps_items() {
+        use game_core::{GameCommand, ItemLocation, Payment};
+
+        let (mut app, mut sink) = new_test_app();
+        // Seed 3 items in Backpack: Miecz długi, Sztylet, Zbroja skórzana
+        for tpl in ["melee-miecz-dlugi", "melee-topor", "armor-skorzana"] {
+            app.engine
+                .apply(GameCommand::BuyCatalogItem {
+                    template_id: tpl.to_string(),
+                    quantity: 1,
+                    payment: Payment::ZERO,
+                    with_pockets: false,
+                    repair_budget_silver: None,
+                })
+                .expect("buy item");
+        }
+        let sword_id = app.engine.inventory[0].id;
+        let dagger_id = app.engine.inventory[1].id;
+        let leather_id = app.engine.inventory[2].id;
+
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+        click_test_id(&mut app, &mut sink, "nav-tab-inventory");
+        assert_eq!(app.view, AppView::Inventory);
+
+        // 1) Drag Miecz długi (inv-item-0 in Plecak) -> Podręczne (inv-sec-eq)
+        drag_test_id(&mut app, &mut sink, "inv-item-0", "inv-sec-eq");
+        assert_eq!(
+            app.engine
+                .inventory
+                .iter()
+                .find(|i| i.id == sword_id)
+                .unwrap()
+                .location,
+            ItemLocation::Equipped
+        );
+
+        // 2) Cross-section swap: drag Miecz długi (now inv-item-0 in Podręczne) onto Sztylet (inv-item-1 in Plecak)
+        drag_test_id(&mut app, &mut sink, "inv-item-0", "inv-item-1");
+        assert_eq!(
+            app.engine
+                .inventory
+                .iter()
+                .find(|i| i.id == dagger_id)
+                .unwrap()
+                .location,
+            ItemLocation::Equipped
+        );
+        assert_eq!(
+            app.engine
+                .inventory
+                .iter()
+                .find(|i| i.id == sword_id)
+                .unwrap()
+                .location,
+            ItemLocation::Backpack
+        );
+
+        // 3) Same-section swap: drag Miecz długi (inv-item-1 in Plecak) onto Zbroja skórzana (inv-item-2 in Plecak)
+        let pos_sword_before = app
+            .engine
+            .inventory
+            .iter()
+            .position(|i| i.id == sword_id)
+            .unwrap();
+        let pos_leather_before = app
+            .engine
+            .inventory
+            .iter()
+            .position(|i| i.id == leather_id)
+            .unwrap();
+        drag_test_id(&mut app, &mut sink, "inv-item-1", "inv-item-2");
+        assert_eq!(
+            app.engine
+                .inventory
+                .iter()
+                .position(|i| i.id == sword_id)
+                .unwrap(),
+            pos_leather_before
+        );
+        assert_eq!(
+            app.engine
+                .inventory
+                .iter()
+                .position(|i| i.id == leather_id)
+                .unwrap(),
+            pos_sword_before
+        );
+
+        // 4) Drag wearable Zbroja skórzana (now inv-item-1 in Plecak) -> Na sobie (inv-sec-worn) equips it!
+        drag_test_id(&mut app, &mut sink, "inv-item-1", "inv-sec-worn");
+        assert_eq!(
+            app.engine
+                .inventory
+                .iter()
+                .find(|i| i.id == leather_id)
+                .unwrap()
+                .location,
+            ItemLocation::Worn
+        );
     }
 }

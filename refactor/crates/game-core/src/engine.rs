@@ -2,7 +2,16 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::catalog::default_shop_catalog;
 use crate::character::{Character, CharacterError, CoreStat};
+use crate::economy::{CoinType, Payment, Wallet};
+use crate::inventory::{
+    ArmorSnapshot, CustomCategory, EquipmentModifierProvider, InventorySpaceSnapshot,
+    compute_armor_snapshot, compute_inventory_spaces, count_worn_armor_fragments,
+};
+use crate::items::{
+    InventoryItem, ItemCategory, ItemDraft, ItemLocation, ItemTemplate, ShopTab,
+};
 use crate::rules::Ruleset;
 use crate::stats::{
     BonusScope, CharacterStatsSnapshot, Modifier, ModifierProvider, StatBreakdown, StatCalculator,
@@ -70,6 +79,100 @@ pub enum GameCommand {
     RemoveStatusEffect {
         id: u64,
     },
+    // --- Economy ---
+    SetCoin {
+        coin: CoinType,
+        amount: u32,
+    },
+    ModifyCoin {
+        coin: CoinType,
+        delta: i32,
+    },
+    // --- Shop & Inventory ---
+    BuyCatalogItem {
+        template_id: String,
+        #[serde(default = "default_qty")]
+        quantity: u32,
+        #[serde(default)]
+        payment: Payment,
+        #[serde(default)]
+        with_pockets: bool,
+        #[serde(default)]
+        repair_budget_silver: Option<u32>,
+    },
+    AddCustomItem {
+        draft: ItemDraft,
+        #[serde(default = "default_backpack")]
+        location: ItemLocation,
+        #[serde(default)]
+        payment: Payment,
+    },
+    UpdateItem {
+        id: u64,
+        draft: ItemDraft,
+    },
+    RemoveItem {
+        id: u64,
+    },
+    MoveItem {
+        id: u64,
+        destination: ItemLocation,
+    },
+    EquipItem {
+        id: u64,
+    },
+    UnequipItem {
+        id: u64,
+    },
+    SwapItems {
+        first_id: u64,
+        second_id: u64,
+    },
+    SplitItem {
+        id: u64,
+        split_amount: u32,
+    },
+    MergeItems {
+        target_id: u64,
+        source_id: u64,
+    },
+    MergeAllDuplicates {
+        location: ItemLocation,
+    },
+    UseItem {
+        id: u64,
+        #[serde(default)]
+        heal_override: Option<i32>,
+    },
+    // --- Armor damage & repair (ADR-007) ---
+    AdjustArmorDamage {
+        delta: i32,
+    },
+    RepairFullArmorWithCoins,
+    RepairFullArmorWithKit {
+        kit_id: u64,
+    },
+    // --- Custom inventory categories & Stash limit ---
+    CreateCustomCategory {
+        name: String,
+        #[serde(default)]
+        max_space: Option<f64>,
+    },
+    RenameCustomCategory {
+        id: u64,
+        name: String,
+    },
+    SetCategorySpaceLimit {
+        location: ItemLocation,
+        max_space: Option<f64>,
+    },
+    ReorderCustomCategory {
+        id: u64,
+        delta: i32,
+    },
+    DeleteCustomCategory {
+        id: u64,
+    },
     Reset {
         #[serde(default)]
         name: Option<String>,
@@ -78,6 +181,14 @@ pub enum GameCommand {
 
 fn default_active() -> bool {
     true
+}
+
+fn default_qty() -> u32 {
+    1
+}
+
+fn default_backpack() -> ItemLocation {
+    ItemLocation::Backpack
 }
 
 /// Structured domain events emitted whenever a [`GameCommand`] mutates state.
@@ -126,18 +237,110 @@ pub enum DomainEvent {
     StatusEffectRemoved {
         id: u64,
     },
+    WalletChanged {
+        wallet: Wallet,
+    },
+    ItemAdded {
+        item: InventoryItem,
+        stacked: bool,
+    },
+    ItemUpdated {
+        item: InventoryItem,
+    },
+    ItemRemoved {
+        id: u64,
+    },
+    ItemMoved {
+        id: u64,
+        from: ItemLocation,
+        to: ItemLocation,
+    },
+    ItemEquipped {
+        id: u64,
+        displaced_id: Option<u64>,
+    },
+    ItemUnequipped {
+        id: u64,
+    },
+    ItemsSwapped {
+        first_id: u64,
+        second_id: u64,
+    },
+    ItemSplit {
+        original_id: u64,
+        new_item: InventoryItem,
+    },
+    ItemsMerged {
+        target_id: u64,
+        removed_ids: Vec<u64>,
+    },
+    ItemUsed {
+        id: u64,
+        remaining_uses: u32,
+        remaining_quantity: u32,
+        removed: bool,
+        heal_amount: Option<i32>,
+    },
+    ArmorDamageChanged {
+        armor_current_hp: i32,
+        armor_max_hp: i32,
+    },
+    ArmorRepaired {
+        silver_cost: u32,
+        kit_id: Option<u64>,
+    },
+    CustomCategoryCreated {
+        category: CustomCategory,
+    },
+    CustomCategoryRenamed {
+        id: u64,
+        name: String,
+    },
+    CategorySpaceLimitChanged {
+        location: ItemLocation,
+        max_space: Option<f64>,
+    },
+    CustomCategoryReordered {
+        id: u64,
+        new_index: usize,
+    },
+    CustomCategoryDeleted {
+        id: u64,
+    },
     EngineReset {
         name: String,
     },
 }
 
 /// Errors returned when a [`GameCommand`] fails domain validation.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum GameError {
     Character(CharacterError),
     EmptyName,
     EmptyStatusTitle,
     StatusNotFound { id: u64 },
+    InsufficientFunds { wallet: Wallet, required: Payment },
+    NegativeCoinBalance { coin: CoinType },
+    CatalogItemNotFound { template_id: String },
+    InvalidQuantity,
+    InvalidRepairBudget,
+    EmptyItemName,
+    InvalidSpaceValue,
+    ItemNotFound { id: u64 },
+    ItemNotWearable { id: u64 },
+    ItemNotWorn { id: u64 },
+    ArmorSlotsFull { used: u32, max: u32 },
+    CannotSplit { id: u64, amount: u32, available: u32 },
+    CannotMerge { target_id: u64, source_id: u64 },
+    SwapRequiresSameLocation,
+    ItemNotConsumable { id: u64 },
+    ArmorNotDamaged,
+    NotARepairKit { id: u64 },
+    InsufficientRepairKitSilver { available: u32, required: u32 },
+    EmptyCategoryName,
+    CategoryNotFound { id: u64 },
+    CategoryNotEmpty { id: u64, item_count: usize },
+    CategoryLimitNotEditable,
 }
 
 impl From<CharacterError> for GameError {
@@ -153,6 +356,79 @@ impl fmt::Display for GameError {
             GameError::EmptyName => write!(f, "character name cannot be empty"),
             GameError::EmptyStatusTitle => write!(f, "status title cannot be empty"),
             GameError::StatusNotFound { id } => write!(f, "status effect #{id} not found"),
+            GameError::InsufficientFunds { wallet, required } => write!(
+                f,
+                "niewystarczające środki: masz {}Au {}Ag {}Cu, potrzeba {}Au {}Ag {}Cu",
+                wallet.gold,
+                wallet.silver,
+                wallet.copper,
+                required.gold,
+                required.silver,
+                required.copper
+            ),
+            GameError::NegativeCoinBalance { coin } => {
+                write!(f, "saldo {} nie może być ujemne", coin.display_name())
+            }
+            GameError::CatalogItemNotFound { template_id } => {
+                write!(f, "nie znaleziono przedmiotu w sklepie: '{template_id}'")
+            }
+            GameError::InvalidQuantity => write!(f, "ilość musi być większa od 0"),
+            GameError::InvalidRepairBudget => {
+                write!(f, "budżet zestawu naprawczego musi wynosić co najmniej 1 Ag")
+            }
+            GameError::EmptyItemName => write!(f, "nazwa przedmiotu nie może być pusta"),
+            GameError::InvalidSpaceValue => write!(f, "wartość miejsca musi być nieujemna"),
+            GameError::ItemNotFound { id } => write!(f, "przedmiot #{id} nie istnieje"),
+            GameError::ItemNotWearable { id } => {
+                write!(f, "przedmiotu #{id} nie można założyć w 'Na sobie'")
+            }
+            GameError::ItemNotWorn { id } => {
+                write!(f, "przedmiot #{id} nie jest aktualnie założony")
+            }
+            GameError::ArmorSlotsFull { used, max } => {
+                write!(f, "brak wolnych slotów zbroi ({used}/{max})")
+            }
+            GameError::CannotSplit {
+                id,
+                amount,
+                available,
+            } => write!(
+                f,
+                "nie można podzielić przedmiotu #{id} o {amount} (dostępne: {available})"
+            ),
+            GameError::CannotMerge {
+                target_id,
+                source_id,
+            } => write!(
+                f,
+                "nie można połączyć przedmiotów #{target_id} i #{source_id} (różne właściwości, sekcje lub oba częściowo zużyte)"
+            ),
+            GameError::SwapRequiresSameLocation => {
+                write!(f, "zamiana kolejności wymaga tej samej sekcji ekwipunku")
+            }
+            GameError::ItemNotConsumable { id } => {
+                write!(f, "przedmiot #{id} nie jest przedmiotem zużywalnym")
+            }
+            GameError::ArmorNotDamaged => write!(f, "zbroja nie wymaga naprawy"),
+            GameError::NotARepairKit { id } => {
+                write!(f, "przedmiot #{id} nie jest zestawem naprawczym")
+            }
+            GameError::InsufficientRepairKitSilver {
+                available,
+                required,
+            } => write!(
+                f,
+                "zestaw naprawczy ma za mało srebra ({available} Ag < {required} Ag)"
+            ),
+            GameError::EmptyCategoryName => write!(f, "nazwa kategorii nie może być pusta"),
+            GameError::CategoryNotFound { id } => write!(f, "kategoria #{id} nie istnieje"),
+            GameError::CategoryNotEmpty { id, item_count } => write!(
+                f,
+                "nie można usunąć kategorii #{id}: najpierw ją opróżnij ({item_count} przedm.)"
+            ),
+            GameError::CategoryLimitNotEditable => {
+                write!(f, "limit tej kategorii jest wyliczany automatycznie ze statystyk")
+            }
         }
     }
 }
@@ -196,6 +472,14 @@ fn normalize_status_modifiers(title: &str, modifiers: Vec<Modifier>) -> Vec<Modi
         .collect()
 }
 
+fn validate_optional_space(max_space: Option<f64>) -> Result<Option<f64>, GameError> {
+    match max_space {
+        None => Ok(None),
+        Some(v) if !v.is_finite() || v < 0.0 => Err(GameError::InvalidSpaceValue),
+        Some(v) => Ok(Some(v)),
+    }
+}
+
 /// Stateful, pure-Rust headless game engine shared by CLI and GUI frontends.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GameEngine {
@@ -203,19 +487,27 @@ pub struct GameEngine {
     pub rules: Ruleset,
     pub status_effects: Vec<StatusEffect>,
     pub custom_modifiers: Vec<Modifier>,
+    #[serde(default)]
+    pub wallet: Wallet,
+    #[serde(default = "default_shop_catalog")]
+    pub shop_catalog: Vec<ItemTemplate>,
+    #[serde(default)]
+    pub inventory: Vec<InventoryItem>,
+    #[serde(default)]
+    pub custom_categories: Vec<CustomCategory>,
+    #[serde(default)]
+    pub stash_max_space: Option<f64>,
+    #[serde(default)]
+    pub armor_damage_taken: i32,
     next_status_id: u64,
+    next_item_id: u64,
+    next_category_id: u64,
 }
 
 impl GameEngine {
-    /// Start a new session with default [`Ruleset`] and a fresh Level-1 character.
+    /// Start a new session with default [`Ruleset`], default shop catalog, and a fresh Level-1 character.
     pub fn new(name: impl Into<String>) -> Self {
-        Self {
-            character: Character::new(name),
-            rules: Ruleset::default(),
-            status_effects: Vec::new(),
-            custom_modifiers: Vec::new(),
-            next_status_id: 1,
-        }
+        Self::with_rules(name, Ruleset::default())
     }
 
     /// Start a new session with a custom [`Ruleset`].
@@ -225,8 +517,42 @@ impl GameEngine {
             rules,
             status_effects: Vec::new(),
             custom_modifiers: Vec::new(),
+            wallet: Wallet::default(),
+            shop_catalog: default_shop_catalog(),
+            inventory: Vec::new(),
+            custom_categories: Vec::new(),
+            stash_max_space: None,
+            armor_damage_taken: 0,
             next_status_id: 1,
+            next_item_id: 1,
+            next_category_id: 1,
         }
+    }
+
+    fn alloc_item_id(&mut self) -> u64 {
+        let id = self.next_item_id;
+        self.next_item_id = self.next_item_id.saturating_add(1);
+        id
+    }
+
+    fn alloc_category_id(&mut self) -> u64 {
+        let id = self.next_category_id;
+        self.next_category_id = self.next_category_id.saturating_add(1);
+        id
+    }
+
+    fn ensure_location_exists(&self, loc: ItemLocation) -> Result<(), GameError> {
+        if let ItemLocation::Custom { id } = loc
+            && !self.custom_categories.iter().any(|c| c.id == id)
+        {
+            return Err(GameError::CategoryNotFound { id });
+        }
+        Ok(())
+    }
+
+    fn clamp_armor_damage(&mut self) {
+        let max_hp = self.armor_snapshot().armor_max_hp;
+        self.armor_damage_taken = self.armor_damage_taken.clamp(0, max_hp);
     }
 
     /// Validate and apply a [`GameCommand`], returning emitted [`DomainEvent`]s.
@@ -354,6 +680,231 @@ impl GameEngine {
                 self.status_effects.remove(pos);
                 Ok(vec![DomainEvent::StatusEffectRemoved { id }])
             }
+            // --- Economy ---
+            GameCommand::SetCoin { coin, amount } => {
+                self.wallet.set(coin, amount);
+                Ok(vec![DomainEvent::WalletChanged {
+                    wallet: self.wallet,
+                }])
+            }
+            GameCommand::ModifyCoin { coin, delta } => {
+                if !self.wallet.try_modify(coin, delta) {
+                    return Err(GameError::NegativeCoinBalance { coin });
+                }
+                Ok(vec![DomainEvent::WalletChanged {
+                    wallet: self.wallet,
+                }])
+            }
+            // --- Shop & Inventory ---
+            GameCommand::BuyCatalogItem {
+                template_id,
+                quantity,
+                payment,
+                with_pockets,
+                repair_budget_silver,
+            } => self.buy_catalog_item(
+                &template_id,
+                quantity,
+                payment,
+                with_pockets,
+                repair_budget_silver,
+            ),
+            GameCommand::AddCustomItem {
+                draft,
+                location,
+                payment,
+            } => self.add_custom_item(draft, location, payment),
+            GameCommand::UpdateItem { id, draft } => self.update_item(id, draft),
+            GameCommand::RemoveItem { id } => {
+                let Some(pos) = self.inventory.iter().position(|i| i.id == id) else {
+                    return Err(GameError::ItemNotFound { id });
+                };
+                let was_worn_armor = self.inventory[pos].location == ItemLocation::Worn
+                    && self.inventory[pos].armor_tier.is_some();
+                self.inventory.remove(pos);
+                if was_worn_armor {
+                    self.clamp_armor_damage();
+                }
+                Ok(vec![DomainEvent::ItemRemoved { id }])
+            }
+            GameCommand::MoveItem { id, destination } => self.move_item(id, destination),
+            GameCommand::EquipItem { id } => self.equip_item(id),
+            GameCommand::UnequipItem { id } => self.unequip_item(id),
+            GameCommand::SwapItems { first_id, second_id } => self.swap_items(first_id, second_id),
+            GameCommand::SplitItem { id, split_amount } => self.split_item(id, split_amount),
+            GameCommand::MergeItems {
+                target_id,
+                source_id,
+            } => self.merge_items(target_id, source_id),
+            GameCommand::MergeAllDuplicates { location } => self.merge_all_duplicates(location),
+            GameCommand::UseItem { id, heal_override } => self.use_item(id, heal_override),
+            // --- Armor damage & repair ---
+            GameCommand::AdjustArmorDamage { delta } => {
+                let max_hp = self.armor_snapshot().armor_max_hp;
+                self.armor_damage_taken = self
+                    .armor_damage_taken
+                    .saturating_add(delta)
+                    .clamp(0, max_hp);
+                let snap = self.armor_snapshot();
+                Ok(vec![DomainEvent::ArmorDamageChanged {
+                    armor_current_hp: snap.armor_current_hp,
+                    armor_max_hp: snap.armor_max_hp,
+                }])
+            }
+            GameCommand::RepairFullArmorWithCoins => {
+                let snap = self.armor_snapshot();
+                if snap.armor_damage_taken <= 0 || snap.armor_max_hp <= 0 {
+                    return Err(GameError::ArmorNotDamaged);
+                }
+                let cost = snap.full_repair_cost_silver.max(0) as u32;
+                let payment = Payment::silver(cost);
+                if !self.wallet.try_pay(payment) {
+                    return Err(GameError::InsufficientFunds {
+                        wallet: self.wallet,
+                        required: payment,
+                    });
+                }
+                self.armor_damage_taken = 0;
+                Ok(vec![
+                    DomainEvent::WalletChanged {
+                        wallet: self.wallet,
+                    },
+                    DomainEvent::ArmorRepaired {
+                        silver_cost: cost,
+                        kit_id: None,
+                    },
+                ])
+            }
+            GameCommand::RepairFullArmorWithKit { kit_id } => {
+                let snap = self.armor_snapshot();
+                if snap.armor_damage_taken <= 0 || snap.armor_max_hp <= 0 {
+                    return Err(GameError::ArmorNotDamaged);
+                }
+                let cost = snap.full_repair_cost_silver.max(0) as u32;
+                let Some(pos) = self.inventory.iter().position(|i| i.id == kit_id) else {
+                    return Err(GameError::ItemNotFound { id: kit_id });
+                };
+                let Some(available) = self.inventory[pos].repair_kit_silver else {
+                    return Err(GameError::NotARepairKit { id: kit_id });
+                };
+                if available < cost {
+                    return Err(GameError::InsufficientRepairKitSilver {
+                        available,
+                        required: cost,
+                    });
+                }
+                let remaining = available - cost;
+                let mut events = Vec::new();
+                if remaining == 0 {
+                    self.inventory.remove(pos);
+                    events.push(DomainEvent::ItemRemoved { id: kit_id });
+                } else {
+                    self.inventory[pos].repair_kit_silver = Some(remaining);
+                    events.push(DomainEvent::ItemUpdated {
+                        item: self.inventory[pos].clone(),
+                    });
+                }
+                self.armor_damage_taken = 0;
+                events.push(DomainEvent::ArmorRepaired {
+                    silver_cost: cost,
+                    kit_id: Some(kit_id),
+                });
+                Ok(events)
+            }
+            // --- Custom categories & Stash limit ---
+            GameCommand::CreateCustomCategory { name, max_space } => {
+                let trimmed = name.trim();
+                if trimmed.is_empty() {
+                    return Err(GameError::EmptyCategoryName);
+                }
+                let validated_limit = validate_optional_space(max_space)?;
+                let id = self.alloc_category_id();
+                let category = CustomCategory {
+                    id,
+                    name: trimmed.to_string(),
+                    max_space: validated_limit,
+                };
+                self.custom_categories.push(category.clone());
+                Ok(vec![DomainEvent::CustomCategoryCreated { category }])
+            }
+            GameCommand::RenameCustomCategory { id, name } => {
+                let trimmed = name.trim();
+                if trimmed.is_empty() {
+                    return Err(GameError::EmptyCategoryName);
+                }
+                let Some(cat) = self.custom_categories.iter_mut().find(|c| c.id == id) else {
+                    return Err(GameError::CategoryNotFound { id });
+                };
+                cat.name = trimmed.to_string();
+                Ok(vec![DomainEvent::CustomCategoryRenamed {
+                    id,
+                    name: cat.name.clone(),
+                }])
+            }
+            GameCommand::SetCategorySpaceLimit {
+                location,
+                max_space,
+            } => {
+                let validated = validate_optional_space(max_space)?;
+                match location {
+                    ItemLocation::Stash => {
+                        self.stash_max_space = validated;
+                        Ok(vec![DomainEvent::CategorySpaceLimitChanged {
+                            location,
+                            max_space: validated,
+                        }])
+                    }
+                    ItemLocation::Custom { id } => {
+                        let Some(cat) = self.custom_categories.iter_mut().find(|c| c.id == id)
+                        else {
+                            return Err(GameError::CategoryNotFound { id });
+                        };
+                        cat.max_space = validated;
+                        Ok(vec![DomainEvent::CategorySpaceLimitChanged {
+                            location,
+                            max_space: validated,
+                        }])
+                    }
+                    _ => Err(GameError::CategoryLimitNotEditable),
+                }
+            }
+            GameCommand::ReorderCustomCategory { id, delta } => {
+                let Some(pos) = self.custom_categories.iter().position(|c| c.id == id) else {
+                    return Err(GameError::CategoryNotFound { id });
+                };
+                if self.custom_categories.len() <= 1 || delta == 0 {
+                    return Ok(vec![DomainEvent::CustomCategoryReordered {
+                        id,
+                        new_index: pos,
+                    }]);
+                }
+                let max_idx = (self.custom_categories.len() - 1) as isize;
+                let new_idx = (pos as isize + delta as isize).clamp(0, max_idx) as usize;
+                let cat = self.custom_categories.remove(pos);
+                self.custom_categories.insert(new_idx, cat);
+                Ok(vec![DomainEvent::CustomCategoryReordered {
+                    id,
+                    new_index: new_idx,
+                }])
+            }
+            GameCommand::DeleteCustomCategory { id } => {
+                let Some(pos) = self.custom_categories.iter().position(|c| c.id == id) else {
+                    return Err(GameError::CategoryNotFound { id });
+                };
+                let count = self
+                    .inventory
+                    .iter()
+                    .filter(|i| i.location == ItemLocation::Custom { id })
+                    .count();
+                if count > 0 {
+                    return Err(GameError::CategoryNotEmpty {
+                        id,
+                        item_count: count,
+                    });
+                }
+                self.custom_categories.remove(pos);
+                Ok(vec![DomainEvent::CustomCategoryDeleted { id }])
+            }
             GameCommand::Reset { name } => {
                 let next_name = match name {
                     Some(n) => {
@@ -368,9 +919,707 @@ impl GameEngine {
                 self.character = Character::new(next_name.clone());
                 self.status_effects.clear();
                 self.custom_modifiers.clear();
+                self.wallet = Wallet::default();
+                self.inventory.clear();
+                self.custom_categories.clear();
+                self.stash_max_space = None;
+                self.armor_damage_taken = 0;
                 Ok(vec![DomainEvent::EngineReset { name: next_name }])
             }
         }
+    }
+
+    fn buy_catalog_item(
+        &mut self,
+        template_id: &str,
+        quantity: u32,
+        payment: Payment,
+        with_pockets: bool,
+        repair_budget_silver: Option<u32>,
+    ) -> Result<Vec<DomainEvent>, GameError> {
+        if quantity == 0 {
+            return Err(GameError::InvalidQuantity);
+        }
+        let Some(template) = self
+            .shop_catalog
+            .iter()
+            .find(|t| t.id == template_id)
+            .cloned()
+        else {
+            return Err(GameError::CatalogItemNotFound {
+                template_id: template_id.to_string(),
+            });
+        };
+
+        let repair_silver = if template.is_repair_kit {
+            let budget = repair_budget_silver.unwrap_or(0);
+            if budget == 0 {
+                return Err(GameError::InvalidRepairBudget);
+            }
+            Some(budget.saturating_mul(quantity))
+        } else {
+            None
+        };
+
+        if !self.wallet.can_afford(payment) {
+            return Err(GameError::InsufficientFunds {
+                wallet: self.wallet,
+                required: payment,
+            });
+        }
+
+        // Default destination: Quiver for ammo if character has an active quiver, else Backpack.
+        let has_quiver = self.stat_total(&StatKey::QuiverSpace) > 0;
+        let destination = if template.category == ItemCategory::Ammo && has_quiver {
+            ItemLocation::Quiver
+        } else {
+            ItemLocation::Backpack
+        };
+
+        let has_pockets = template.supports_pockets && with_pockets;
+        let item_name = if has_pockets {
+            format!("{} (z kieszeniami)", template.name)
+        } else {
+            template.name.clone()
+        };
+
+        let max_uses = template.consumable.map_or(1, |c| c.max_uses.max(1));
+        let candidate = InventoryItem {
+            id: 0,
+            template_id: Some(template.id.clone()),
+            name: item_name,
+            category: template.category,
+            description: template.description.clone(),
+            space_taken: template.space_taken,
+            quantity: if repair_silver.is_some() { 1 } else { quantity },
+            location: destination,
+            modifiers: normalize_status_modifiers(&template.name, template.modifiers),
+            actions: template.actions,
+            armor_tier: template.armor_tier,
+            has_pockets,
+            container: template.container,
+            consumable: template.consumable,
+            current_uses: max_uses,
+            repair_kit_silver: repair_silver,
+            magic_capacity: template.magic_capacity,
+        };
+
+        // Deduct exact payment now that validation succeeded.
+        self.wallet.try_pay(payment);
+        let mut events = Vec::new();
+        if !payment.is_zero() {
+            events.push(DomainEvent::WalletChanged {
+                wallet: self.wallet,
+            });
+        }
+
+        // Auto-stack ONLY into a compatible item already inside the same destination slot.
+        if let Some(existing) = self
+            .inventory
+            .iter_mut()
+            .find(|i| i.location == destination && i.is_merge_compatible_with(&candidate))
+        {
+            if let (Some(cur), Some(add)) = (existing.repair_kit_silver, candidate.repair_kit_silver)
+            {
+                existing.repair_kit_silver = Some(cur.saturating_add(add));
+            } else {
+                existing.quantity = existing.quantity.saturating_add(candidate.quantity);
+            }
+            events.push(DomainEvent::ItemAdded {
+                item: existing.clone(),
+                stacked: true,
+            });
+            return Ok(events);
+        }
+
+        let id = self.alloc_item_id();
+        let mut created = candidate;
+        created.id = id;
+        self.inventory.push(created.clone());
+        events.push(DomainEvent::ItemAdded {
+            item: created,
+            stacked: false,
+        });
+        Ok(events)
+    }
+
+    fn add_custom_item(
+        &mut self,
+        draft: ItemDraft,
+        location: ItemLocation,
+        payment: Payment,
+    ) -> Result<Vec<DomainEvent>, GameError> {
+        let trimmed = draft.name.trim();
+        if trimmed.is_empty() {
+            return Err(GameError::EmptyItemName);
+        }
+        if draft.quantity == 0 {
+            return Err(GameError::InvalidQuantity);
+        }
+        if !draft.space_taken.is_finite() || draft.space_taken < 0.0 {
+            return Err(GameError::InvalidSpaceValue);
+        }
+        self.ensure_location_exists(location)?;
+        if let Some(silver) = draft.repair_kit_silver
+            && silver == 0
+        {
+            return Err(GameError::InvalidRepairBudget);
+        }
+        if !self.wallet.can_afford(payment) {
+            return Err(GameError::InsufficientFunds {
+                wallet: self.wallet,
+                required: payment,
+            });
+        }
+
+        let max_uses = draft.consumable.map_or(1, |c| c.max_uses.max(1));
+        let is_repair_kit = draft.repair_kit_silver.is_some();
+        let initial_location = if location == ItemLocation::Worn {
+            ItemLocation::Backpack
+        } else {
+            location
+        };
+        let id = self.alloc_item_id();
+        let item = InventoryItem {
+            id,
+            template_id: None,
+            name: trimmed.to_string(),
+            category: draft.category,
+            description: draft.description.trim().to_string(),
+            space_taken: draft.space_taken,
+            quantity: if is_repair_kit { 1 } else { draft.quantity },
+            location: initial_location,
+            modifiers: normalize_status_modifiers(trimmed, draft.modifiers),
+            actions: draft.actions,
+            armor_tier: draft.armor_tier,
+            has_pockets: draft.category == ItemCategory::Clothing && draft.has_pockets,
+            container: draft.container,
+            consumable: draft.consumable,
+            current_uses: max_uses,
+            repair_kit_silver: draft.repair_kit_silver,
+            magic_capacity: draft.magic_capacity,
+        };
+
+        if location == ItemLocation::Worn && !item.is_wearable() {
+            return Err(GameError::ItemNotWearable { id });
+        }
+
+        self.wallet.try_pay(payment);
+        let mut events = Vec::new();
+        if !payment.is_zero() {
+            events.push(DomainEvent::WalletChanged {
+                wallet: self.wallet,
+            });
+        }
+
+        self.inventory.push(item.clone());
+        events.push(DomainEvent::ItemAdded {
+            item,
+            stacked: false,
+        });
+
+        if location == ItemLocation::Worn {
+            match self.equip_item(id) {
+                Ok(equip_events) => events.extend(equip_events),
+                Err(err) => {
+                    // Roll back item + wallet if wearing directly failed (e.g. armor slots full)
+                    self.inventory.retain(|i| i.id != id);
+                    self.wallet.gold = self.wallet.gold.saturating_add(payment.gold);
+                    self.wallet.silver = self.wallet.silver.saturating_add(payment.silver);
+                    self.wallet.copper = self.wallet.copper.saturating_add(payment.copper);
+                    return Err(err);
+                }
+            }
+        }
+
+        Ok(events)
+    }
+
+    fn update_item(&mut self, id: u64, draft: ItemDraft) -> Result<Vec<DomainEvent>, GameError> {
+        let trimmed = draft.name.trim();
+        if trimmed.is_empty() {
+            return Err(GameError::EmptyItemName);
+        }
+        if draft.quantity == 0 {
+            return Err(GameError::InvalidQuantity);
+        }
+        if !draft.space_taken.is_finite() || draft.space_taken < 0.0 {
+            return Err(GameError::InvalidSpaceValue);
+        }
+        if let Some(silver) = draft.repair_kit_silver
+            && silver == 0
+        {
+            return Err(GameError::InvalidRepairBudget);
+        }
+
+        let Some(pos) = self.inventory.iter().position(|i| i.id == id) else {
+            return Err(GameError::ItemNotFound { id });
+        };
+
+        let existing_loc = self.inventory[pos].location;
+        let is_repair_kit = draft.repair_kit_silver.is_some();
+        let max_uses = draft.consumable.map_or(1, |c| c.max_uses.max(1));
+
+        let item = &mut self.inventory[pos];
+        item.name = trimmed.to_string();
+        item.category = draft.category;
+        item.description = draft.description.trim().to_string();
+        item.space_taken = draft.space_taken;
+        item.quantity = if is_repair_kit || existing_loc == ItemLocation::Worn {
+            1
+        } else {
+            draft.quantity
+        };
+        item.modifiers = normalize_status_modifiers(trimmed, draft.modifiers);
+        item.actions = draft.actions;
+        item.armor_tier = draft.armor_tier;
+        item.has_pockets = draft.category == ItemCategory::Clothing && draft.has_pockets;
+        item.container = draft.container;
+        item.consumable = draft.consumable;
+        item.current_uses = item.current_uses.clamp(1, max_uses);
+        item.repair_kit_silver = draft.repair_kit_silver;
+        item.magic_capacity = draft.magic_capacity;
+
+        // If a worn item is edited to no longer be wearable, return it to Backpack.
+        if item.location == ItemLocation::Worn && !item.is_wearable() {
+            item.location = ItemLocation::Backpack;
+        }
+        let updated = item.clone();
+        self.clamp_armor_damage();
+
+        Ok(vec![DomainEvent::ItemUpdated { item: updated }])
+    }
+
+    fn move_item(
+        &mut self,
+        id: u64,
+        destination: ItemLocation,
+    ) -> Result<Vec<DomainEvent>, GameError> {
+        self.ensure_location_exists(destination)?;
+        let Some(pos) = self.inventory.iter().position(|i| i.id == id) else {
+            return Err(GameError::ItemNotFound { id });
+        };
+        let from = self.inventory[pos].location;
+        if from == destination {
+            return Ok(Vec::new());
+        }
+        if destination == ItemLocation::Worn {
+            return self.equip_item(id);
+        }
+        let was_worn_armor = from == ItemLocation::Worn && self.inventory[pos].armor_tier.is_some();
+        self.inventory[pos].location = destination;
+        if was_worn_armor {
+            self.clamp_armor_damage();
+        }
+        Ok(vec![DomainEvent::ItemMoved {
+            id,
+            from,
+            to: destination,
+        }])
+    }
+
+    fn equip_item(&mut self, id: u64) -> Result<Vec<DomainEvent>, GameError> {
+        let Some(pos) = self.inventory.iter().position(|i| i.id == id) else {
+            return Err(GameError::ItemNotFound { id });
+        };
+        if !self.inventory[pos].is_wearable() {
+            return Err(GameError::ItemNotWearable { id });
+        }
+        if self.inventory[pos].location == ItemLocation::Worn {
+            return Ok(Vec::new());
+        }
+
+        let armor_tier = self.inventory[pos].armor_tier;
+        let category = self.inventory[pos].category;
+        let container = self.inventory[pos].container;
+
+        // Armor slot cap check (ADR-007)
+        if armor_tier.is_some() {
+            let used = count_worn_armor_fragments(&self.inventory);
+            let max = self.stat_total(&StatKey::MaxArmorSlots).max(0) as u32;
+            if used >= max {
+                return Err(GameError::ArmorSlotsFull { used, max });
+            }
+        }
+
+        let mut events = Vec::new();
+        let mut displaced_id = None;
+
+        // Exclusive worn slots: max 1 Clothing outfit, max 1 Backpack, max 1 Quiver, max 1 Belt.
+        if category == ItemCategory::Clothing
+            && let Some(prev) = self
+                .inventory
+                .iter_mut()
+                .find(|i| i.location == ItemLocation::Worn && i.category == ItemCategory::Clothing)
+        {
+            prev.location = ItemLocation::Backpack;
+            displaced_id = Some(prev.id);
+            events.push(DomainEvent::ItemUnequipped { id: prev.id });
+        }
+
+        if let Some(c) = container
+            && let Some(prev) = self.inventory.iter_mut().find(|i| {
+                i.location == ItemLocation::Worn
+                    && i.container.is_some_and(|other| other.kind == c.kind)
+            })
+        {
+            prev.location = ItemLocation::Backpack;
+            displaced_id = Some(prev.id);
+            events.push(DomainEvent::ItemUnequipped { id: prev.id });
+        }
+
+        // If equipping from a stack (quantity > 1), auto-split 1 unit into `Worn`.
+        if self.inventory[pos].quantity > 1 {
+            self.inventory[pos].quantity -= 1;
+            let mut single = self.inventory[pos].clone();
+            let new_id = self.alloc_item_id();
+            single.id = new_id;
+            single.quantity = 1;
+            single.location = ItemLocation::Worn;
+            self.inventory.push(single.clone());
+            events.push(DomainEvent::ItemSplit {
+                original_id: id,
+                new_item: single,
+            });
+            events.push(DomainEvent::ItemEquipped {
+                id: new_id,
+                displaced_id,
+            });
+        } else {
+            self.inventory[pos].location = ItemLocation::Worn;
+            events.push(DomainEvent::ItemEquipped { id, displaced_id });
+        }
+
+        Ok(events)
+    }
+
+    fn unequip_item(&mut self, id: u64) -> Result<Vec<DomainEvent>, GameError> {
+        let Some(pos) = self.inventory.iter().position(|i| i.id == id) else {
+            return Err(GameError::ItemNotFound { id });
+        };
+        if self.inventory[pos].location != ItemLocation::Worn {
+            return Err(GameError::ItemNotWorn { id });
+        }
+        let was_armor = self.inventory[pos].armor_tier.is_some();
+        self.inventory[pos].location = ItemLocation::Backpack;
+        if was_armor {
+            self.clamp_armor_damage();
+        }
+        Ok(vec![DomainEvent::ItemUnequipped { id }])
+    }
+
+    fn swap_items(&mut self, first_id: u64, second_id: u64) -> Result<Vec<DomainEvent>, GameError> {
+        let Some(idx1) = self.inventory.iter().position(|i| i.id == first_id) else {
+            return Err(GameError::ItemNotFound { id: first_id });
+        };
+        let Some(idx2) = self.inventory.iter().position(|i| i.id == second_id) else {
+            return Err(GameError::ItemNotFound { id: second_id });
+        };
+        if idx1 == idx2 {
+            return Ok(Vec::new());
+        }
+
+        let loc1 = self.inventory[idx1].location;
+        let loc2 = self.inventory[idx2].location;
+
+        if loc1 == loc2 {
+            self.inventory.swap(idx1, idx2);
+            return Ok(vec![DomainEvent::ItemsSwapped {
+                first_id,
+                second_id,
+            }]);
+        }
+
+        // Cross-section swap. If neither item is in `Worn`, simply swap locations & positions.
+        if loc1 != ItemLocation::Worn && loc2 != ItemLocation::Worn {
+            self.inventory[idx1].location = loc2;
+            self.inventory[idx2].location = loc1;
+            self.inventory.swap(idx1, idx2);
+            return Ok(vec![DomainEvent::ItemsSwapped {
+                first_id,
+                second_id,
+            }]);
+        }
+
+        // One item is currently `Worn` and the other is in `other_loc`.
+        let (worn_idx, other_idx, other_loc) = if loc1 == ItemLocation::Worn {
+            (idx1, idx2, loc2)
+        } else {
+            (idx2, idx1, loc1)
+        };
+        let worn_id = self.inventory[worn_idx].id;
+        let other_id = self.inventory[other_idx].id;
+
+        if !self.inventory[other_idx].is_wearable() {
+            return Err(GameError::ItemNotWearable { id: other_id });
+        }
+
+        let worn_is_armor = self.inventory[worn_idx].armor_tier.is_some();
+        let other_is_armor = self.inventory[other_idx].armor_tier.is_some();
+        if other_is_armor && !worn_is_armor {
+            let used = count_worn_armor_fragments(&self.inventory);
+            let max = self.stat_total(&StatKey::MaxArmorSlots).max(0) as u32;
+            if used >= max {
+                return Err(GameError::ArmorSlotsFull { used, max });
+            }
+        }
+
+        let other_cat = self.inventory[other_idx].category;
+        let other_container = self.inventory[other_idx].container;
+        let mut events = Vec::new();
+
+        // Displace any *other* worn item occupying the same exclusive slot as `other`.
+        if other_cat == ItemCategory::Clothing {
+            for item in &mut self.inventory {
+                if item.id != worn_id
+                    && item.location == ItemLocation::Worn
+                    && item.category == ItemCategory::Clothing
+                {
+                    item.location = ItemLocation::Backpack;
+                    events.push(DomainEvent::ItemUnequipped { id: item.id });
+                }
+            }
+        }
+        if let Some(c) = other_container {
+            for item in &mut self.inventory {
+                if item.id != worn_id
+                    && item.location == ItemLocation::Worn
+                    && item.container.is_some_and(|w| w.kind == c.kind)
+                {
+                    item.location = ItemLocation::Backpack;
+                    events.push(DomainEvent::ItemUnequipped { id: item.id });
+                }
+            }
+        }
+
+        // Move `worn` into `other_loc` and equip `other` (splitting 1 unit if stacked).
+        if self.inventory[other_idx].quantity > 1 {
+            self.inventory[other_idx].quantity -= 1;
+            let mut single = self.inventory[other_idx].clone();
+            let new_id = self.alloc_item_id();
+            single.id = new_id;
+            single.quantity = 1;
+            single.location = ItemLocation::Worn;
+            self.inventory[worn_idx].location = other_loc;
+            self.inventory.push(single.clone());
+            events.push(DomainEvent::ItemSplit {
+                original_id: other_id,
+                new_item: single,
+            });
+        } else {
+            self.inventory[worn_idx].location = other_loc;
+            self.inventory[other_idx].location = ItemLocation::Worn;
+            self.inventory.swap(worn_idx, other_idx);
+        }
+
+        if worn_is_armor && !other_is_armor {
+            self.clamp_armor_damage();
+        }
+
+        events.push(DomainEvent::ItemsSwapped {
+            first_id,
+            second_id,
+        });
+        Ok(events)
+    }
+
+    fn split_item(&mut self, id: u64, split_amount: u32) -> Result<Vec<DomainEvent>, GameError> {
+        let Some(pos) = self.inventory.iter().position(|i| i.id == id) else {
+            return Err(GameError::ItemNotFound { id });
+        };
+        let available = self.inventory[pos].splittable_amount();
+        if self.inventory[pos].location == ItemLocation::Worn
+            || split_amount == 0
+            || split_amount >= available
+        {
+            return Err(GameError::CannotSplit {
+                id,
+                amount: split_amount,
+                available,
+            });
+        }
+
+        let new_id = self.alloc_item_id();
+        let mut new_item = self.inventory[pos].clone();
+        new_item.id = new_id;
+
+        if let Some(rem_silver) = self.inventory[pos].repair_kit_silver {
+            // Unified Repair Kit splits by remaining_silver, staying in the same section.
+            self.inventory[pos].repair_kit_silver = Some(rem_silver - split_amount);
+            new_item.repair_kit_silver = Some(split_amount);
+            new_item.quantity = 1;
+        } else {
+            self.inventory[pos].quantity -= split_amount;
+            new_item.quantity = split_amount;
+            // Any partial uses on an opened consumable stay on the original stack;
+            // the split-off stack gets full uses.
+            if let Some(spec) = new_item.consumable {
+                new_item.current_uses = spec.max_uses.max(1);
+            }
+        }
+
+        // Insert right after the original card so both stacks stay adjacent in the same section.
+        self.inventory.insert(pos + 1, new_item.clone());
+        Ok(vec![DomainEvent::ItemSplit {
+            original_id: id,
+            new_item,
+        }])
+    }
+
+    fn merge_items(
+        &mut self,
+        target_id: u64,
+        source_id: u64,
+    ) -> Result<Vec<DomainEvent>, GameError> {
+        if target_id == source_id {
+            return Err(GameError::CannotMerge {
+                target_id,
+                source_id,
+            });
+        }
+        let Some(target_pos) = self.inventory.iter().position(|i| i.id == target_id) else {
+            return Err(GameError::ItemNotFound { id: target_id });
+        };
+        let Some(source_pos) = self.inventory.iter().position(|i| i.id == source_id) else {
+            return Err(GameError::ItemNotFound { id: source_id });
+        };
+
+        let same_location = self.inventory[target_pos].location == self.inventory[source_pos].location;
+        if !same_location
+            || !self.inventory[target_pos].is_merge_compatible_with(&self.inventory[source_pos])
+        {
+            return Err(GameError::CannotMerge {
+                target_id,
+                source_id,
+            });
+        }
+
+        let source = self.inventory.remove(source_pos);
+        let adjusted_target = if source_pos < target_pos {
+            target_pos - 1
+        } else {
+            target_pos
+        };
+        let target = &mut self.inventory[adjusted_target];
+
+        if let (Some(t_silver), Some(s_silver)) =
+            (target.repair_kit_silver, source.repair_kit_silver)
+        {
+            target.repair_kit_silver = Some(t_silver.saturating_add(s_silver));
+        } else {
+            target.quantity = target.quantity.saturating_add(source.quantity);
+            if let Some(spec) = target.consumable {
+                let max_uses = spec.max_uses.max(1);
+                if target.current_uses == max_uses && source.current_uses < max_uses {
+                    target.current_uses = source.current_uses;
+                }
+            }
+        }
+
+        Ok(vec![DomainEvent::ItemsMerged {
+            target_id,
+            removed_ids: vec![source_id],
+        }])
+    }
+
+    fn merge_all_duplicates(&mut self, location: ItemLocation) -> Result<Vec<DomainEvent>, GameError> {
+        self.ensure_location_exists(location)?;
+        if location == ItemLocation::Worn {
+            return Ok(Vec::new());
+        }
+
+        let mut events = Vec::new();
+        let mut i = 0;
+        while i < self.inventory.len() {
+            if self.inventory[i].location != location {
+                i += 1;
+                continue;
+            }
+            let target_id = self.inventory[i].id;
+            let mut removed_ids = Vec::new();
+            let mut j = i + 1;
+            while j < self.inventory.len() {
+                if self.inventory[j].location == location
+                    && self.inventory[i].is_merge_compatible_with(&self.inventory[j])
+                {
+                    let src = self.inventory.remove(j);
+                    removed_ids.push(src.id);
+                    if let (Some(t_silver), Some(s_silver)) =
+                        (self.inventory[i].repair_kit_silver, src.repair_kit_silver)
+                    {
+                        self.inventory[i].repair_kit_silver =
+                            Some(t_silver.saturating_add(s_silver));
+                    } else {
+                        self.inventory[i].quantity =
+                            self.inventory[i].quantity.saturating_add(src.quantity);
+                        if let Some(spec) = self.inventory[i].consumable {
+                            let max_uses = spec.max_uses.max(1);
+                            if self.inventory[i].current_uses == max_uses
+                                && src.current_uses < max_uses
+                            {
+                                self.inventory[i].current_uses = src.current_uses;
+                            }
+                        }
+                    }
+                } else {
+                    j += 1;
+                }
+            }
+            if !removed_ids.is_empty() {
+                events.push(DomainEvent::ItemsMerged {
+                    target_id,
+                    removed_ids,
+                });
+            }
+            i += 1;
+        }
+        Ok(events)
+    }
+
+    fn use_item(
+        &mut self,
+        id: u64,
+        heal_override: Option<i32>,
+    ) -> Result<Vec<DomainEvent>, GameError> {
+        let Some(pos) = self.inventory.iter().position(|i| i.id == id) else {
+            return Err(GameError::ItemNotFound { id });
+        };
+        let Some(spec) = self.inventory[pos].consumable else {
+            return Err(GameError::ItemNotConsumable { id });
+        };
+
+        let heal_amount = match spec.effect {
+            crate::items::ConsumableEffect::FixedHeal { amount } => Some(amount.max(0)),
+            crate::items::ConsumableEffect::DynamicHeal => heal_override.map(|v| v.max(0)),
+            crate::items::ConsumableEffect::GenericUse => None,
+        };
+
+        let max_uses = spec.max_uses.max(1);
+        let item = &mut self.inventory[pos];
+        let mut removed = false;
+        if item.current_uses > 1 {
+            item.current_uses -= 1;
+        } else if item.quantity > 1 {
+            item.quantity -= 1;
+            item.current_uses = max_uses;
+        } else {
+            removed = true;
+        }
+
+        let (remaining_uses, remaining_quantity) = if removed {
+            self.inventory.remove(pos);
+            (0, 0)
+        } else {
+            (self.inventory[pos].current_uses, self.inventory[pos].quantity)
+        };
+
+        Ok(vec![DomainEvent::ItemUsed {
+            id,
+            remaining_uses,
+            remaining_quantity,
+            removed,
+            heal_amount,
+        }])
     }
 
     fn status_effect_mut(&mut self, id: u64) -> Result<&mut StatusEffect, GameError> {
@@ -382,8 +1631,10 @@ impl GameEngine {
 
     fn with_calculator<T>(&self, f: impl FnOnce(&StatCalculator<'_>) -> T) -> T {
         let statuses = StatusEffectProvider(&self.status_effects);
+        let equipment = EquipmentModifierProvider(&self.inventory);
         let custom = SliceModifierProvider(&self.custom_modifiers);
         let mut calc = StatCalculator::with_base_scaling(&self.rules);
+        calc.add_provider(&equipment);
         calc.add_provider(&statuses);
         calc.add_provider(&custom);
         f(&calc)
@@ -412,6 +1663,81 @@ impl GameEngine {
     /// Shorthand for `self.stat_breakdown_for_derivatives(stat).total`.
     pub fn stat_total_for_derivatives(&self, stat: &StatKey) -> i32 {
         self.stat_breakdown_for_derivatives(stat).total
+    }
+
+    /// Reworked pooled armor snapshot (`ADR-007`).
+    pub fn armor_snapshot(&self) -> ArmorSnapshot {
+        let max_slots = self.stat_total(&StatKey::MaxArmorSlots);
+        compute_armor_snapshot(&self.inventory, max_slots, self.armor_damage_taken)
+    }
+
+    /// Used vs. maximum space across all built-in and custom inventory sections.
+    pub fn inventory_spaces(&self) -> InventorySpaceSnapshot {
+        let max_quick = self.stat_breakdown(&StatKey::QuickSpace).raw_total;
+        let max_backpack = self.stat_breakdown(&StatKey::BackpackSpace).raw_total;
+        let max_back = self.stat_breakdown(&StatKey::BackSpace).raw_total;
+        let max_quiver = self.stat_breakdown(&StatKey::QuiverSpace).raw_total;
+        compute_inventory_spaces(
+            &self.inventory,
+            &self.custom_categories,
+            self.wallet,
+            self.rules.coin_weights,
+            max_quick,
+            max_backpack,
+            max_back,
+            max_quiver,
+            self.stash_max_space,
+        )
+    }
+
+    /// IDs of items in the same section that can be losslessly merged into `item_id`.
+    pub fn mergeable_peer_ids(&self, item_id: u64) -> Vec<u64> {
+        let Some(target) = self.inventory.iter().find(|i| i.id == item_id) else {
+            return Vec::new();
+        };
+        if target.location == ItemLocation::Worn {
+            return Vec::new();
+        }
+        self.inventory
+            .iter()
+            .filter(|other| {
+                other.id != item_id
+                    && other.location == target.location
+                    && target.is_merge_compatible_with(other)
+            })
+            .map(|other| other.id)
+            .collect()
+    }
+
+    /// True if `location` contains at least one pair of merge-compatible stacks.
+    pub fn section_has_mergeable_duplicates(&self, location: ItemLocation) -> bool {
+        if location == ItemLocation::Worn {
+            return false;
+        }
+        let in_loc: Vec<&InventoryItem> = self
+            .inventory
+            .iter()
+            .filter(|i| i.location == location)
+            .collect();
+        for (idx, a) in in_loc.iter().enumerate() {
+            for b in in_loc.iter().skip(idx + 1) {
+                if a.is_merge_compatible_with(b) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Filter the mutable shop catalog by top-level [`ShopTab`] and accent-insensitive query.
+    pub fn shop_items(&self, tab: ShopTab, query: &str) -> Vec<&ItemTemplate> {
+        self.shop_catalog
+            .iter()
+            .filter(|item| {
+                (tab == ShopTab::All || item.category.shop_tab() == tab)
+                    && item.matches_query(query)
+            })
+            .collect()
     }
 }
 

@@ -1,6 +1,7 @@
 use game_core::{
-    Character, CharacterStatsSnapshot, DomainEvent, GameCommand, GameEngine, Modifier,
-    StatBreakdown, StatKey,
+    ArmorSnapshot, Character, CharacterStatsSnapshot, DomainEvent, GameCommand, GameEngine,
+    InventoryItem, InventorySpaceSnapshot, ItemTemplate, Modifier, ShopTab, StatBreakdown,
+    StatKey, Wallet,
 };
 use serde::{Deserialize, Serialize};
 
@@ -9,6 +10,14 @@ use serde::{Deserialize, Serialize};
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum JsonQuery {
     Snapshot,
+    Inventory,
+    Armor,
+    Shop {
+        #[serde(default = "default_shop_tab")]
+        tab: ShopTab,
+        #[serde(default)]
+        query: String,
+    },
     Explain {
         stat: StatKey,
         #[serde(default)]
@@ -26,6 +35,10 @@ pub enum JsonQuery {
     ListModifiers,
 }
 
+fn default_shop_tab() -> ShopTab {
+    ShopTab::All
+}
+
 /// Any single NDJSON line accepted in `--json` mode: either a query or a [`GameCommand`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -35,7 +48,7 @@ pub enum JsonRequest {
 }
 
 /// Structured NDJSON response emitted for each input line in `--json` mode.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct JsonResponse {
     pub ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -51,23 +64,34 @@ pub struct JsonResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub modifiers: Option<Vec<Modifier>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub wallet: Option<Wallet>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inventory: Option<Vec<InventoryItem>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spaces: Option<InventorySpaceSnapshot>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub armor: Option<ArmorSnapshot>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shop: Option<Vec<ItemTemplate>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub actual: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expected: Option<i32>,
 }
 
 impl JsonResponse {
+    fn ok_empty() -> Self {
+        Self {
+            ok: true,
+            ..Self::default()
+        }
+    }
+
     fn err(msg: impl Into<String>) -> Self {
         Self {
             ok: false,
             error: Some(msg.into()),
-            events: None,
-            character: None,
-            snapshot: None,
-            breakdown: None,
-            modifiers: None,
-            actual: None,
-            expected: None,
+            ..Self::default()
         }
     }
 }
@@ -82,15 +106,32 @@ pub fn execute_json_line(engine: &mut GameEngine, line: &str) -> JsonResponse {
     match request {
         JsonRequest::Query(query) => match query {
             JsonQuery::Snapshot => JsonResponse {
-                ok: true,
-                error: None,
-                events: None,
                 character: Some(engine.character.clone()),
                 snapshot: Some(engine.snapshot()),
-                breakdown: None,
-                modifiers: None,
-                actual: None,
-                expected: None,
+                wallet: Some(engine.wallet),
+                armor: Some(engine.armor_snapshot()),
+                ..JsonResponse::ok_empty()
+            },
+            JsonQuery::Inventory => JsonResponse {
+                wallet: Some(engine.wallet),
+                inventory: Some(engine.inventory.clone()),
+                spaces: Some(engine.inventory_spaces()),
+                armor: Some(engine.armor_snapshot()),
+                ..JsonResponse::ok_empty()
+            },
+            JsonQuery::Armor => JsonResponse {
+                armor: Some(engine.armor_snapshot()),
+                ..JsonResponse::ok_empty()
+            },
+            JsonQuery::Shop { tab, query } => JsonResponse {
+                shop: Some(
+                    engine
+                        .shop_items(tab, &query)
+                        .into_iter()
+                        .cloned()
+                        .collect(),
+                ),
+                ..JsonResponse::ok_empty()
             },
             JsonQuery::Explain {
                 stat,
@@ -102,15 +143,8 @@ pub fn execute_json_line(engine: &mut GameEngine, line: &str) -> JsonResponse {
                     engine.stat_breakdown(&stat)
                 };
                 JsonResponse {
-                    ok: true,
-                    error: None,
-                    events: None,
-                    character: None,
-                    snapshot: None,
                     breakdown: Some(breakdown),
-                    modifiers: None,
-                    actual: None,
-                    expected: None,
+                    ..JsonResponse::ok_empty()
                 }
             }
             JsonQuery::Assert {
@@ -125,29 +159,17 @@ pub fn execute_json_line(engine: &mut GameEngine, line: &str) -> JsonResponse {
                 };
                 if actual == expected {
                     JsonResponse {
-                        ok: true,
-                        error: None,
-                        events: None,
-                        character: None,
-                        snapshot: None,
-                        breakdown: None,
-                        modifiers: None,
                         actual: Some(actual),
                         expected: Some(expected),
+                        ..JsonResponse::ok_empty()
                     }
                 } else {
                     JsonResponse {
-                        ok: false,
-                        error: Some(format!(
-                            "assertion failed for {stat:?}: expected {expected}, got {actual}"
-                        )),
-                        events: None,
-                        character: None,
-                        snapshot: None,
-                        breakdown: None,
-                        modifiers: None,
                         actual: Some(actual),
                         expected: Some(expected),
+                        ..JsonResponse::err(format!(
+                            "assertion failed for {stat:?}: expected {expected}, got {actual}"
+                        ))
                     }
                 }
             }
@@ -155,55 +177,30 @@ pub fn execute_json_line(engine: &mut GameEngine, line: &str) -> JsonResponse {
                 let actual = engine.character.unspent_stat_points(&engine.rules);
                 if actual == expected {
                     JsonResponse {
-                        ok: true,
-                        error: None,
-                        events: None,
-                        character: None,
-                        snapshot: None,
-                        breakdown: None,
-                        modifiers: None,
                         actual: Some(actual),
                         expected: Some(expected),
+                        ..JsonResponse::ok_empty()
                     }
                 } else {
                     JsonResponse {
-                        ok: false,
-                        error: Some(format!(
-                            "assertion failed for unspent_stat_points: expected {expected}, got {actual}"
-                        )),
-                        events: None,
-                        character: None,
-                        snapshot: None,
-                        breakdown: None,
-                        modifiers: None,
                         actual: Some(actual),
                         expected: Some(expected),
+                        ..JsonResponse::err(format!(
+                            "assertion failed for unspent_stat_points: expected {expected}, got {actual}"
+                        ))
                     }
                 }
             }
             JsonQuery::ListModifiers => JsonResponse {
-                ok: true,
-                error: None,
-                events: None,
-                character: None,
-                snapshot: None,
-                breakdown: None,
                 modifiers: Some(engine.custom_modifiers.clone()),
-                actual: None,
-                expected: None,
+                ..JsonResponse::ok_empty()
             },
         },
         JsonRequest::Command(cmd) => match engine.apply(cmd) {
             Ok(events) => JsonResponse {
-                ok: true,
-                error: None,
                 events: Some(events),
-                character: None,
                 snapshot: Some(engine.snapshot()),
-                breakdown: None,
-                modifiers: None,
-                actual: None,
-                expected: None,
+                ..JsonResponse::ok_empty()
             },
             Err(err) => JsonResponse::err(err.to_string()),
         },

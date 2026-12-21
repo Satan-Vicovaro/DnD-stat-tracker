@@ -163,3 +163,100 @@ fn json_stream_reports_domain_errors_and_marks_batch_not_ok() {
             .contains("cannot be below 1")
     );
 }
+
+#[test]
+fn text_script_exercises_shop_equipment_split_merge_repair_kit_and_custom_categories() {
+    let mut engine = GameEngine::default();
+    let script = r#"
+coin silver 500
+shop gear
+buy gear-plecak 2
+equip 1
+# 1 Plecak worn (+10 -> 24), 2nd stays in Backpack
+assert backpack_space == 24
+
+buy cloth-mieszczanskie pockets
+equip 3
+# Unarmored pocketed outfit -> +5 QuickSpace (20 -> 25)
+assert quick_space == 25
+
+buy armor-skorzana 1
+equip 4
+# Wearing armor -> pocketed outfit falls back to +5 BackpackSpace (24 -> 29), Quick returns to 20
+assert quick_space == 20
+assert backpack_space == 29
+
+# Split & merge 5 potions in Backpack
+buy cons-mikstura-mala 5 pay=0
+split 5 2
+merge 5 6
+
+# Buy Repair Kit (budget 100s -> cost 150s), split by silver (60 + 40), merge back, repair damaged armor
+buy repair-kit budget=100
+split 7 40
+merge 7 8
+armor dmg +3
+repair kit 7
+armor
+
+# Custom category & customizable Stash limit
+cat limit stash 40
+cat add "Juki konia"
+move 5 custom:1
+inv
+move 5 backpack
+cat rm 1
+"#;
+    let mut out = Vec::new();
+    run_text_script(&mut engine, Cursor::new(script), &mut out)
+        .expect("full shop & inventory CLI script should pass");
+
+    let text = String::from_utf8(out).expect("valid UTF-8");
+    assert!(text.contains("OK: QuickSpace == 25"));
+    assert!(text.contains("OK: BackpackSpace == 29"));
+    assert!(text.contains("Repaired full armor (5 Ag via kit #7)"));
+    assert!(text.contains("Armor: 1/6 slots | HP 5/5 | Red 0"));
+    assert!(text.contains("[Schowek] (0.00/40.00)"));
+    assert!(text.contains("[Juki konia (custom:1)]"));
+    assert!(text.contains("Deleted category #1"));
+}
+
+#[test]
+fn json_stream_handles_shop_inventory_and_armor_queries() {
+    let mut engine = GameEngine::default();
+    let ndjson = r#"
+{"cmd": "set_coin", "coin": "silver", "amount": 200}
+{"cmd": "shop", "tab": "protection", "query": "plytowa"}
+{"cmd": "buy_catalog_item", "template_id": "armor-plytowa", "quantity": 2, "payment": {"silver": 100}}
+{"cmd": "equip_item", "id": 1}
+{"cmd": "armor"}
+{"cmd": "inventory"}
+"#;
+    let mut out = Vec::new();
+    let all_ok = run_json_stream(&mut engine, Cursor::new(ndjson), &mut out)
+        .expect("JSON stream executes");
+    assert!(all_ok);
+
+    let raw = String::from_utf8(out).expect("valid UTF-8");
+    let responses: Vec<JsonResponse> = raw
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("valid JSON"))
+        .collect();
+    assert_eq!(responses.len(), 6);
+
+    // Shop query matched Półpłytowa & Płytowa
+    let shop = responses[1].shop.as_ref().expect("shop list");
+    assert_eq!(shop.len(), 2);
+
+    // Armor snapshot shows 1 worn Plate fragment: 5/5 HP, 3 Red, C_full = (1+3)*5 = 20 Ag
+    let armor = responses[4].armor.as_ref().expect("armor snapshot");
+    assert_eq!(armor.worn_slots, 1);
+    assert_eq!(armor.armor_max_hp, 5);
+    assert_eq!(armor.total_reduction, 3);
+    assert_eq!(armor.full_repair_cost_silver, 20);
+
+    // Inventory query returns wallet (100 Ag left) + 2 items (1 worn + 1 still in backpack)
+    let inv = responses[5].inventory.as_ref().expect("inventory");
+    assert_eq!(inv.len(), 2);
+    assert_eq!(responses[5].wallet.expect("wallet").silver, 100);
+}
