@@ -128,6 +128,12 @@ pub enum GameCommand {
         first_id: u64,
         second_id: u64,
     },
+    /// Move and position an item directly before (`after: false`) or after (`after: true`) `anchor_id`.
+    MoveItemRelative {
+        id: u64,
+        anchor_id: u64,
+        after: bool,
+    },
     SplitItem {
         id: u64,
         split_amount: u32,
@@ -265,6 +271,10 @@ pub enum DomainEvent {
     ItemsSwapped {
         first_id: u64,
         second_id: u64,
+    },
+    ItemReordered {
+        id: u64,
+        location: ItemLocation,
     },
     ItemSplit {
         original_id: u64,
@@ -731,6 +741,11 @@ impl GameEngine {
             GameCommand::EquipItem { id } => self.equip_item(id),
             GameCommand::UnequipItem { id } => self.unequip_item(id),
             GameCommand::SwapItems { first_id, second_id } => self.swap_items(first_id, second_id),
+            GameCommand::MoveItemRelative {
+                id,
+                anchor_id,
+                after,
+            } => self.move_item_relative(id, anchor_id, after),
             GameCommand::SplitItem { id, split_amount } => self.split_item(id, split_amount),
             GameCommand::MergeItems {
                 target_id,
@@ -1419,6 +1434,96 @@ impl GameEngine {
         events.push(DomainEvent::ItemsSwapped {
             first_id,
             second_id,
+        });
+        Ok(events)
+    }
+
+    fn move_item_relative(
+        &mut self,
+        id: u64,
+        anchor_id: u64,
+        after: bool,
+    ) -> Result<Vec<DomainEvent>, GameError> {
+        let Some(src_pos) = self.inventory.iter().position(|i| i.id == id) else {
+            return Err(GameError::ItemNotFound { id });
+        };
+        let Some(anchor_pos) = self.inventory.iter().position(|i| i.id == anchor_id) else {
+            return Err(GameError::ItemNotFound { id: anchor_id });
+        };
+        if id == anchor_id {
+            return Ok(Vec::new());
+        }
+
+        let from = self.inventory[src_pos].location;
+        let destination = self.inventory[anchor_pos].location;
+
+        // If moving into `Worn` from another section, delegate equip validation/splitting first,
+        // then reposition the newly worn item relative to `anchor_id`.
+        if destination == ItemLocation::Worn && from != ItemLocation::Worn {
+            let mut events = self.equip_item(id)?;
+            let worn_id = events
+                .iter()
+                .rev()
+                .find_map(|e| match e {
+                    DomainEvent::ItemEquipped { id: eq_id, .. } => Some(*eq_id),
+                    _ => None,
+                })
+                .unwrap_or(id);
+            if let Some(cur_pos) = self.inventory.iter().position(|i| i.id == worn_id) {
+                let item = self.inventory.remove(cur_pos);
+                if let Some(new_anchor_pos) =
+                    self.inventory.iter().position(|i| i.id == anchor_id)
+                {
+                    let insert_idx = if after {
+                        new_anchor_pos + 1
+                    } else {
+                        new_anchor_pos
+                    };
+                    self.inventory.insert(insert_idx, item);
+                } else {
+                    self.inventory.push(item);
+                }
+            }
+            events.push(DomainEvent::ItemReordered {
+                id: worn_id,
+                location: ItemLocation::Worn,
+            });
+            return Ok(events);
+        }
+
+        let mut item = self.inventory.remove(src_pos);
+        let was_worn_armor = from == ItemLocation::Worn
+            && destination != ItemLocation::Worn
+            && item.armor_tier.is_some();
+        item.location = destination;
+
+        let new_anchor_pos = self
+            .inventory
+            .iter()
+            .position(|i| i.id == anchor_id)
+            .unwrap_or(self.inventory.len());
+        let insert_idx = if after {
+            (new_anchor_pos + 1).min(self.inventory.len())
+        } else {
+            new_anchor_pos
+        };
+        self.inventory.insert(insert_idx, item);
+
+        if was_worn_armor {
+            self.clamp_armor_damage();
+        }
+
+        let mut events = Vec::new();
+        if from != destination {
+            events.push(DomainEvent::ItemMoved {
+                id,
+                from,
+                to: destination,
+            });
+        }
+        events.push(DomainEvent::ItemReordered {
+            id,
+            location: destination,
         });
         Ok(events)
     }

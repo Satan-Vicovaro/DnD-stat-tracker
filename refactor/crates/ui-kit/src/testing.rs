@@ -8,6 +8,7 @@ use crate::{
         BorderSpec, CornerRadiiSpec, ElementMeta, FocusState, InputState, MetaRegistry,
         OverlayKind, PendingOverlayOwned, RenderSink, TextOverlaySpec, emit_text_overlay,
     },
+    icons::IconId,
     theme::Theme,
 };
 
@@ -55,18 +56,31 @@ pub struct RecordedOverlay {
     pub just_focused: bool,
 }
 
+#[derive(Debug, Clone)]
+pub struct RecordedIcon {
+    pub id: u32,
+    pub z_index: i16,
+    pub bbox: BoundingBox,
+    pub icon: IconId,
+    pub color: Color,
+}
+
 /// In-memory [`RenderSink`] for deterministic Rust unit tests of Clay UI trees.
 #[derive(Debug, Default)]
 pub struct HeadlessSink {
     pub rects: Vec<RecordedRect>,
     pub borders: Vec<RecordedBorder>,
     pub texts: Vec<RecordedText>,
+    pub icons: Vec<RecordedIcon>,
     pub clip_pushes: Vec<BoundingBox>,
     pub clip_depth: i32,
     pub overlay: Option<RecordedOverlay>,
 }
 
 impl HeadlessSink {
+    pub fn has_icon(&self, icon: IconId) -> bool {
+        self.icons.iter().any(|i| i.icon == icon)
+    }
     pub fn find_rect(&self, test_id: &str) -> Option<&RecordedRect> {
         self.rects
             .iter()
@@ -111,6 +125,7 @@ impl RenderSink for HeadlessSink {
         self.rects.clear();
         self.borders.clear();
         self.texts.clear();
+        self.icons.clear();
         self.clip_pushes.clear();
         self.clip_depth = 0;
         self.overlay = None;
@@ -161,6 +176,23 @@ impl RenderSink for HeadlessSink {
             text: text.to_string(),
             font_id,
             font_size,
+            color,
+        });
+    }
+
+    fn draw_icon(
+        &mut self,
+        id: u32,
+        z_index: i16,
+        bbox: BoundingBox,
+        icon: IconId,
+        color: Color,
+    ) {
+        self.icons.push(RecordedIcon {
+            id,
+            z_index,
+            bbox,
+            icon,
             color,
         });
     }

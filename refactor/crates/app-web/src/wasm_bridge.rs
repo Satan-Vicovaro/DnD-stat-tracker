@@ -1,8 +1,11 @@
 use std::cell::RefCell;
 
 use clay_layout::{Color, math::BoundingBox};
-use ui_kit::context::{
-    BorderSpec, CornerRadiiSpec, ElementMeta, OverlayKind, RenderSink, TextOverlaySpec,
+use ui_kit::{
+    context::{
+        BorderSpec, CornerRadiiSpec, ElementMeta, OverlayKind, RenderSink, TextOverlaySpec,
+    },
+    icons::IconId,
 };
 
 use crate::ShowcaseApp;
@@ -75,6 +78,20 @@ unsafe extern "C" {
         len: i32,
         font_id: u16,
         font_size: u16,
+        r: f32,
+        g: f32,
+        b: f32,
+        a: f32,
+    );
+    #[allow(clippy::too_many_arguments)]
+    fn js_draw_icon(
+        id: u32,
+        z_index: i16,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        icon_id: u16,
         r: f32,
         g: f32,
         b: f32,
@@ -203,6 +220,32 @@ impl RenderSink for JsSink {
                 len,
                 font_id,
                 font_size,
+                color.r,
+                color.g,
+                color.b,
+                color.a,
+            );
+        }
+    }
+
+    fn draw_icon(
+        &mut self,
+        id: u32,
+        z_index: i16,
+        bbox: BoundingBox,
+        icon: IconId,
+        color: Color,
+    ) {
+        // SAFETY: `js_draw_icon` takes only scalar coordinates, icon ID, and RGBA channels.
+        unsafe {
+            js_draw_icon(
+                id,
+                z_index,
+                bbox.x,
+                bbox.y,
+                bbox.width,
+                bbox.height,
+                icon.as_u16(),
                 color.r,
                 color.g,
                 color.b,

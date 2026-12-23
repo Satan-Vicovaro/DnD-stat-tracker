@@ -4,6 +4,7 @@
 pub mod context;
 pub mod controls;
 pub mod display;
+pub mod icons;
 pub mod inputs;
 pub mod layout;
 pub mod overlays;

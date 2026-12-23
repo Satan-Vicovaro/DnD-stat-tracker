@@ -795,4 +795,28 @@ fn swapping_items_works_within_section_across_sections_and_with_worn_gear() {
         }),
         Err(GameError::ItemNotWearable { id: sword_id })
     );
+
+    // 5) MoveItemRelative: insert dagger between sword and leather in Backpack
+    // Currently Backpack has [leather, sword] (in some order); place sword before leather, then dagger after sword -> [sword, dagger, leather]
+    engine
+        .apply(GameCommand::MoveItemRelative {
+            id: sword_id,
+            anchor_id: leather_id,
+            after: false,
+        })
+        .expect("sword before leather");
+    engine
+        .apply(GameCommand::MoveItemRelative {
+            id: dagger_id,
+            anchor_id: sword_id,
+            after: true,
+        })
+        .expect("dagger after sword");
+    let bp_ids: Vec<u64> = engine
+        .inventory
+        .iter()
+        .filter(|i| i.location == ItemLocation::Backpack)
+        .map(|i| i.id)
+        .collect();
+    assert_eq!(bp_ids, vec![sword_id, dagger_id, leather_id]);
 }

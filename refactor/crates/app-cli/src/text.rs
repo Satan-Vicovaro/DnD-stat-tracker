@@ -385,14 +385,32 @@ pub fn execute_statement(engine: &mut GameEngine, statement: &str) -> Result<Tex
             Ok(TextAction::Output(format_events(&events)))
         }
         "move" => {
-            let id = parse_id(tokens.get(1), "usage: move <item_id> <slot>")?;
-            let dest_raw = tokens
-                .get(2)
-                .ok_or_else(|| "usage: move <item_id> <slot>".to_string())?;
-            let destination = parse_location(dest_raw)?;
-            let events = engine
-                .apply(GameCommand::MoveItem { id, destination })
-                .map_err(|e| e.to_string())?;
+            let id = parse_id(
+                tokens.get(1),
+                "usage: move <item_id> <slot> | move <item_id> <before|after> <anchor_id>",
+            )?;
+            let dest_raw = tokens.get(2).ok_or_else(|| {
+                "usage: move <item_id> <slot> | move <item_id> <before|after> <anchor_id>"
+                    .to_string()
+            })?;
+            let cmd = match dest_raw.to_ascii_lowercase().as_str() {
+                "before" | "after" => {
+                    let anchor_id = parse_id(
+                        tokens.get(3),
+                        "usage: move <item_id> <before|after> <anchor_id>",
+                    )?;
+                    GameCommand::MoveItemRelative {
+                        id,
+                        anchor_id,
+                        after: dest_raw.eq_ignore_ascii_case("after"),
+                    }
+                }
+                _ => {
+                    let destination = parse_location(dest_raw)?;
+                    GameCommand::MoveItem { id, destination }
+                }
+            };
+            let events = engine.apply(cmd).map_err(|e| e.to_string())?;
             Ok(TextAction::Output(format_events(&events)))
         }
         "split" => {
@@ -1146,6 +1164,9 @@ fn format_events(events: &[DomainEvent]) -> String {
             DomainEvent::ItemUnequipped { id } => format!("Unequipped item #{id}"),
             DomainEvent::ItemsSwapped { first_id, second_id } => {
                 format!("Swapped items #{first_id} <-> #{second_id}")
+            }
+            DomainEvent::ItemReordered { id, location } => {
+                format!("Reordered item #{id} in {location:?}")
             }
             DomainEvent::ItemSplit { original_id, new_item } => {
                 format!("Split item #{original_id} -> created #{} '{}'", new_item.id, new_item.name)

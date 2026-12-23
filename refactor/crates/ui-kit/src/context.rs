@@ -5,7 +5,7 @@ use clay_layout::{
     render_commands::{CornerRadii, RenderCommand, RenderCommandConfig},
 };
 
-use crate::theme::Theme;
+use crate::{icons::IconId, theme::Theme};
 
 /// Metadata attached to Clay layout rectangles for DOM accessibility and Playwright selectors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,15 +20,17 @@ impl ElementMeta {
     }
 }
 
-/// Per-frame mapping from Clay element IDs to [`ElementMeta`].
+/// Per-frame mapping from Clay element IDs to [`ElementMeta`] and [`IconId`].
 #[derive(Debug, Default)]
 pub struct MetaRegistry {
     entries: Vec<(u32, ElementMeta)>,
+    icons: Vec<(u32, IconId)>,
 }
 
 impl MetaRegistry {
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.icons.clear();
     }
 
     pub fn register(&mut self, id: u32, meta: ElementMeta) {
@@ -37,6 +39,14 @@ impl MetaRegistry {
 
     pub fn get(&self, id: u32) -> Option<ElementMeta> {
         self.entries.iter().find(|(k, _)| *k == id).map(|(_, v)| *v)
+    }
+
+    pub fn register_icon(&mut self, id: u32, icon: IconId) {
+        self.icons.push((id, icon));
+    }
+
+    pub fn get_icon(&self, id: u32) -> Option<IconId> {
+        self.icons.iter().find(|(k, _)| *k == id).map(|(_, v)| *v)
     }
 }
 
@@ -154,6 +164,15 @@ pub trait RenderSink {
         text: &str,
         font_id: u16,
         font_size: u16,
+        color: Color,
+    );
+
+    fn draw_icon(
+        &mut self,
+        id: u32,
+        z_index: i16,
+        bbox: BoundingBox,
+        icon: IconId,
         color: Color,
     );
 
@@ -289,6 +308,11 @@ impl<'a> UiContext<'a> {
         }
     }
 
+    /// Registers a vector SVG icon to be rendered in place of a Clay element's rectangle.
+    pub fn register_icon(&mut self, id: Id, icon: IconId) {
+        self.meta.register_icon(id.id.id, icon);
+    }
+
     /// Stores a pending native HTML input overlay to be resolved after Clay layout ends.
     pub fn set_pending_overlay(&mut self, overlay: PendingOverlay<'a>) {
         self.pending_overlay = Some(overlay);
@@ -353,14 +377,18 @@ pub fn emit_render_commands<'a>(
     for cmd in commands {
         match cmd.config {
             RenderCommandConfig::Rectangle(r) => {
-                sink.draw_rect(
-                    cmd.id,
-                    cmd.z_index,
-                    cmd.bounding_box,
-                    r.color,
-                    r.corner_radii.into(),
-                    meta.get(cmd.id),
-                );
+                if let Some(icon) = meta.get_icon(cmd.id) {
+                    sink.draw_icon(cmd.id, cmd.z_index, cmd.bounding_box, icon, r.color);
+                } else {
+                    sink.draw_rect(
+                        cmd.id,
+                        cmd.z_index,
+                        cmd.bounding_box,
+                        r.color,
+                        r.corner_radii.into(),
+                        meta.get(cmd.id),
+                    );
+                }
             }
             RenderCommandConfig::Border(b) => {
                 sink.draw_border(

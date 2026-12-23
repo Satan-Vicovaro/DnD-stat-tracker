@@ -123,6 +123,40 @@ pub fn ui_col_fit<'clay: 'render, 'render, F>(
     clay.with(&decl, body);
 }
 
+/// Crisp 1px vertical hairline divider for structured multi-column rows and ledgers.
+pub fn ui_vdivider<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &UiContext<'render>,
+    height: f32,
+) {
+    let t = ctx.theme;
+    let mut decl = Declaration::new();
+    decl.layout()
+        .width(fixed!(t.divider_h))
+        .height(fixed!(height))
+        .end()
+        .background_color(t.border_subtle);
+    clay.with(&decl, |_| {});
+}
+
+/// Fixed-width horizontal container with explicit X alignment (ideal for tabular/ledger columns).
+pub fn ui_fixed_box<'clay: 'render, 'render, F>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    width: f32,
+    align_x: LayoutAlignmentX,
+    body: F,
+) where
+    F: FnOnce(&mut ClayLayoutScope<'clay, 'render, (), ()>),
+{
+    let mut decl = Declaration::new();
+    decl.layout()
+        .width(fixed!(width))
+        .child_alignment(Alignment::new(align_x, LayoutAlignmentY::Center))
+        .direction(LayoutDirection::LeftToRight)
+        .end();
+    clay.with(&decl, body);
+}
+
 /// Flex-growing wrapper (`width: grow!()`), useful for pushing trailing items right in a row.
 pub fn ui_grow<'clay: 'render, 'render, F>(
     clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,

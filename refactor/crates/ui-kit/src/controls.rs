@@ -6,6 +6,7 @@ use clay_layout::{
 
 use crate::{
     context::{ElementMeta, InputState, UiContext},
+    icons::{IconId, ui_icon},
     primitives::{ANIM_SNAP_EPSILON, align_center, align_left_center, style_surface, text},
     theme::{FONT_SANS, FONT_SANS_BOLD, Theme, Tone},
 };
@@ -175,6 +176,79 @@ pub fn ui_button<'clay: 'render, 'render>(
             clicked = true;
         }
         text(clay, cfg.label, FONT_SANS_BOLD, font_size, text_color);
+    });
+    clicked
+}
+
+/// Configuration for [`ui_inline_action`]: a compact, loop-safe inline action button for list rows.
+#[derive(Debug, Clone, Copy)]
+pub struct InlineActionConfig<'render> {
+    pub id_prefix: &'static str,
+    pub index: u32,
+    pub icon: Option<IconId>,
+    pub label: &'render str,
+    pub style: ButtonStyle,
+    pub disabled: bool,
+    pub bypass_readonly: bool,
+    pub meta: Option<ElementMeta>,
+}
+
+/// Compact, loop-safe (`clay.id_index`) inline action button designed for item strips & toolbars.
+/// Returns `true` when clicked.
+pub fn ui_inline_action<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    cfg: &InlineActionConfig<'render>,
+) -> bool {
+    const INLINE_ICON_SIZE: f32 = 13.0;
+    let t = ctx.theme;
+    let id = clay.id_index(cfg.id_prefix, cfg.index);
+    ctx.register_meta(id, cfg.meta);
+
+    let interactive = ctx.can_interact(!cfg.disabled && (cfg.bypass_readonly || !ctx.read_only));
+    let hovered = interactive && clay.pointer_over(id);
+    let (bg, border, text_color) = resolve_button_colors(t, cfg.style, interactive, hovered);
+
+    let mut decl = Declaration::new();
+    decl.id(id)
+        .layout()
+        .height(fixed!(t.inline_action_h))
+        .padding(Padding::new(
+            t.inline_action_pad_x,
+            t.inline_action_pad_x,
+            0,
+            0,
+        ))
+        .child_gap(t.space_2xs)
+        .child_alignment(align_center())
+        .direction(LayoutDirection::LeftToRight)
+        .end();
+    style_surface(
+        &mut decl,
+        bg,
+        border.map(|c| (c, t.border_thin)),
+        t.radius_sm,
+    );
+
+    let mut clicked = false;
+    clay.with(&decl, |clay| {
+        if interactive && clay.hovered() && ctx.input.pressed {
+            clicked = true;
+        }
+        if let Some(icon) = cfg.icon {
+            ui_icon(
+                clay,
+                ctx,
+                cfg.id_prefix,
+                cfg.index + 100_000,
+                icon,
+                INLINE_ICON_SIZE,
+                text_color,
+            );
+        }
+        if !cfg.label.is_empty() {
+            crate::primitives::text_nowrap(clay, cfg.label, FONT_SANS_BOLD, t.font_2xs, text_color);
+        }
     });
     clicked
 }

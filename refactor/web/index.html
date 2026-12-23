@@ -112,6 +112,54 @@
       const FONT_MONO_FAMILY = 'ui-monospace, "JetBrains Mono", "Fira Code", monospace';
       const FONT_ID = { SANS: 0, SANS_BOLD: 1, MONO: 2 };
       const OVERLAY_KIND = { TEXT: 0, PASSWORD: 1, SEARCH: 2, NUMBER: 3, MULTILINE: 4 };
+      const SVG_ICONS = {
+        // 1: Sword (Melee)
+        1: '<path d="M14.5 17.5 3 6V3h3l11.5 11.5"/><path d="M13 19l6-6"/><path d="M16 16l4 4"/><path d="M19 21l2-2"/>',
+        // 2: Bow (Ranged)
+        2: '<path d="M5 19c2-7 7-12 14-14"/><path d="M5 19L19 5"/><path d="M15 5h4v4"/><path d="M9 15l-4 4"/>',
+        // 3: Arrow (Ammo)
+        3: '<path d="M5 19L19 5"/><path d="M13 5h6v6"/><path d="M5 15v4h4"/>',
+        // 4: Shield
+        4: '<path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z"/>',
+        // 5: Armor (Cuirass / Plate)
+        5: '<path d="M7 4l5 2 5-2 3 4-2 3v8l-6 2-6-2v-8L4 8l3-4z"/><path d="M12 6v15"/><path d="M7 11h10"/>',
+        // 6: Shirt (Clothing)
+        6: '<path d="M20.4 6.6L16 3h-2a2 2 0 0 1-4 0H8L3.6 6.6a1 1 0 0 0-.2 1.3l2 3a1 1 0 0 0 1.4.3L8 10.5V20a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-9.5l1.2.7a1 1 0 0 0 1.4-.3l2-3a1 1 0 0 0-.2-1.3z"/>',
+        // 7: Backpack (Container)
+        7: '<path d="M4 10a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-9z"/><path d="M9 6V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"/><path d="M8 14h8v5H8z"/><path d="M8 10h8"/>',
+        // 8: Wrench (Repair Kit)
+        8: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.7-3.7a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9l-3.7 3.7z"/>',
+        // 9: Flask (Consumable / Potion)
+        9: '<path d="M9 3h6"/><path d="M10 3v5.2L5.2 17a2.5 2.5 0 0 0 2.2 3.7h9.2a2.5 2.5 0 0 0 2.2-3.7L14 8.2V3"/><path d="M7.5 14.5h9"/>',
+        // 10: Gem (Magic Stone)
+        10: '<path d="M6 3h12l4 6-10 12L2 9l4-6z"/><path d="M2 9h20"/><path d="M12 21L8 9l4-6 4 6-4 12z"/>',
+        // 11: Package (Supply / Misc)
+        11: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5"/><path d="M12 12v9"/><path d="M12 12L4 7.5"/>',
+        // 12: Grip (6-dot drag handle)
+        12: '<circle cx="9" cy="6" r="1.2" fill="currentColor"/><circle cx="15" cy="6" r="1.2" fill="currentColor"/><circle cx="9" cy="12" r="1.2" fill="currentColor"/><circle cx="15" cy="12" r="1.2" fill="currentColor"/><circle cx="9" cy="18" r="1.2" fill="currentColor"/><circle cx="15" cy="18" r="1.2" fill="currentColor"/>',
+        // 13: ChevronRight
+        13: '<path d="M9 6l6 6-6 6"/>',
+        // 14: ChevronDown
+        14: '<path d="M6 9l6 6 6-6"/>',
+        // 15: Split
+        15: '<path d="M16 3h5v5"/><path d="M8 3H3v5"/><path d="M12 22v-8.3a4 4 0 0 0-1.2-2.8L3 3"/><path d="M15 9l6-6"/>',
+        // 16: Merge
+        16: '<path d="M8 6l4-4 4 4"/><path d="M12 2v10.3a4 4 0 0 1-1.2 2.8L4 22"/><path d="M20 22l-5-5"/>',
+        // 17: Edit
+        17: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/>',
+        // 18: Trash
+        18: '<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>',
+        // 19: Coins
+        19: '<circle cx="9" cy="9" r="6"/><path d="M18.1 10.4a6 6 0 1 1-7.7 7.7"/>',
+        // 20: Sparkles
+        20: '<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8L12 3z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z"/>',
+        // 21: Check
+        21: '<path d="M5 13l4 4L19 7"/>',
+        // 22: Plus
+        22: '<path d="M12 5v14"/><path d="M5 12h14"/>',
+        // 23: Swap
+        23: '<path d="M17 3l4 4-4 4"/><path d="M3 7h18"/><path d="M7 21l-4-4 4-4"/><path d="M21 17H3"/>',
+      };
       const KEY_CODE = { ESCAPE: 1, ENTER: 2, UNDO: 3, REDO: 4 };
       const Z_INDEX_STRIDE = 10000;
       const TEXT_BBOX_PAD = 2;
@@ -494,6 +542,28 @@
           }
 
           applyClip(el, x, y, w + TEXT_BBOX_PAD, h + TEXT_BBOX_PAD);
+        },
+
+        js_draw_icon(id, zIndex, x, y, w, h, iconId, r, g, b, a) {
+          const order = ++drawOrder;
+          const el = acquireNode(`svg:${id}`);
+          clearMetaAttrs(el);
+          positionNode(el, x, y, w, h, zIndex, order);
+          el.style.backgroundColor = "transparent";
+          el.style.borderWidth = "0px";
+          el.style.borderStyle = "none";
+          el.style.borderRadius = "0px";
+          el.style.color = rgbaCss(r, g, b, a);
+          el.style.pointerEvents = "none";
+          el.style.cursor = "default";
+
+          const key = String(iconId);
+          if (el.dataset.iconId !== key) {
+            el.dataset.iconId = key;
+            const paths = SVG_ICONS[iconId] || SVG_ICONS[11];
+            el.innerHTML = `<svg viewBox="0 0 24 24" width="100%" height="100%" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" style="display:block">${paths}</svg>`;
+          }
+          applyClip(el, x, y, w, h);
         },
 
         js_push_clip(x, y, w, h) {

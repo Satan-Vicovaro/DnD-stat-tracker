@@ -5,7 +5,7 @@ use clay_layout::{
     layout::{Alignment, LayoutAlignmentX, LayoutAlignmentY, LayoutDirection, Padding, Sizing},
 };
 use game_core::{
-    ActionCard, GameCommand, GameEngine, ItemCategory, ItemTemplate, Payment, ShopTab,
+    GameCommand, GameEngine, ItemCategory, ItemTemplate, Payment, ShopTab,
     clothing_suggested_unit_cost, repair_kit_suggested_cost,
 };
 use ui_kit::{
@@ -13,16 +13,26 @@ use ui_kit::{
     controls::{
         ButtonConfig, ButtonSize, ButtonStyle, CheckboxConfig, ui_button, ui_checkbox,
     },
+    icons::{IconId, ui_icon},
     inputs::{StepperAction, StepperConfig, StepperSize, TextInputConfig, ui_stepper, ui_text_input},
     layout::{
-        CardConfig, SectionHeaderConfig, ui_card, ui_col, ui_divider, ui_grow, ui_row,
-        ui_row_center, ui_section_header, ui_text, ui_text_nowrap,
+        CardConfig, SectionHeaderConfig, ui_card, ui_col, ui_divider, ui_grow, ui_row_center,
+        ui_section_header, ui_text, ui_text_nowrap,
     },
     overlays::{ModalConfig, ModalSize, TabItem, TabStyle, TabsConfig, ui_modal, ui_tabs},
-    theme::{FONT_MONO, FONT_SANS, FONT_SANS_BOLD, Tone},
+    theme::{FONT_MONO, FONT_SANS, FONT_SANS_BOLD, ItemTone, Tone},
 };
 
-use crate::economy_bar::{EconomyBarStrings, render_economy_bar, render_tag_pill};
+use crate::{
+    economy_bar::{EconomyBarStrings, render_economy_bar, render_tag_pill},
+    item_components::{
+        FormattedActionCard, format_cards_count, item_category_visual, render_action_card_grid,
+    },
+};
+
+const SHOP_ROW_MIN_H: f32 = 42.0;
+const SHOP_ICON_SM: f32 = 14.0;
+const SHOP_ICON_MD: f32 = 16.0;
 
 const WIDE_LAYOUT_THRESHOLD: f32 = 1220.0;
 const CENTERED_CONTENT_FRAC: f32 = 0.88;
@@ -31,6 +41,7 @@ const COIN_INPUT_W: f32 = 110.0;
 const DEFAULT_REPAIR_BUDGET: u32 = 100;
 
 pub const FIELD_SHOP_SEARCH: &str = "shop-search-input";
+pub const FIELD_PAY_QTY: &str = "shop-pay-qty";
 pub const FIELD_PAY_GOLD: &str = "shop-pay-gold";
 pub const FIELD_PAY_SILVER: &str = "shop-pay-silver";
 pub const FIELD_PAY_COPPER: &str = "shop-pay-copper";
@@ -87,6 +98,7 @@ pub struct PaymentModalState {
     pub supports_pockets: bool,
     pub is_repair_kit: bool,
     pub quantity: u32,
+    pub qty_input: String,
     pub with_pockets: bool,
     pub repair_budget: u32,
     pub repair_budget_input: String,
@@ -105,6 +117,7 @@ impl PaymentModalState {
         self.supports_pockets = tpl.supports_pockets;
         self.is_repair_kit = tpl.is_repair_kit;
         self.quantity = 1;
+        self.qty_input = "1".to_string();
         self.with_pockets = false;
         self.repair_budget = DEFAULT_REPAIR_BUDGET;
         self.repair_budget_input = DEFAULT_REPAIR_BUDGET.to_string();
@@ -192,6 +205,15 @@ impl ShopScreenState {
             FIELD_SHOP_SEARCH => {
                 self.search_query = text.to_string();
             }
+            FIELD_PAY_QTY => {
+                self.payment_modal.qty_input = text.to_string();
+                if let Ok(q) = text.trim().parse::<u32>()
+                    && q >= 1
+                {
+                    self.payment_modal.quantity = q.min(999);
+                    self.payment_modal.recalculate_suggested_silver();
+                }
+            }
             FIELD_PAY_GOLD => {
                 self.payment_modal.gold_input = text.to_string();
             }
@@ -235,24 +257,14 @@ struct FormattedShopItem {
     slot_idx: usize,
     id: String,
     name: String,
-    category_label: &'static str,
+    icon: IconId,
+    item_tone: ItemTone,
+    cards_count_label: String,
     price_badge: String,
     space_label: String,
     description_bullets: Vec<String>,
     action_cost_note: String,
     actions: Vec<FormattedActionCard>,
-}
-
-struct FormattedActionCard {
-    name: String,
-    cost_badge: String,
-    card_val: String,
-    range: String,
-    hit: String,
-    dmg: String,
-    targets: String,
-    turn: String,
-    desc: String,
 }
 
 struct FormattedSubgroup {
@@ -276,40 +288,6 @@ pub struct ShopScreenStrings {
     pay_wallet_copper: String,
     pay_can_confirm: bool,
     pay_error: Option<String>,
-}
-
-fn format_action(a: &ActionCard) -> FormattedActionCard {
-    FormattedActionCard {
-        name: a.action_name.clone(),
-        cost_badge: format!("PA: {}", format_compact_f64(a.action_cost)),
-        card_val: format!("Odp: {}", a.card_value),
-        range: if a.range.is_empty() {
-            String::new()
-        } else {
-            format!("Zas: {}", a.range)
-        },
-        hit: if a.hit_roll.is_empty() {
-            String::new()
-        } else {
-            format!("Traf: {}", a.hit_roll)
-        },
-        dmg: if a.damage_roll.is_empty() {
-            String::new()
-        } else {
-            format!("Obr: {}", a.damage_roll)
-        },
-        targets: if a.targets.is_empty() {
-            String::new()
-        } else {
-            format!("Cel: {}", a.targets)
-        },
-        turn: if a.turn_execution.is_empty() {
-            String::new()
-        } else {
-            format!("Tura: {}", a.turn_execution)
-        },
-        desc: a.description.replace("||", " · "),
-    }
 }
 
 fn format_compact_f64(v: f64) -> String {
@@ -367,16 +345,25 @@ impl ShopScreenStrings {
                     .map(|s| s.trim().to_string())
                     .filter(|s| !s.is_empty())
                     .collect();
+                let (icon, item_tone) = item_category_visual(tpl.category, tpl.space_taken);
+                let actions: Vec<FormattedActionCard> = tpl
+                    .actions
+                    .iter()
+                    .map(FormattedActionCard::from_action)
+                    .collect();
+                let cards_count_label = format_cards_count(actions.len());
                 items.push(FormattedShopItem {
                     slot_idx,
                     id: tpl.id.clone(),
                     name: tpl.name.clone(),
-                    category_label: tpl.category.display_name(),
+                    icon,
+                    item_tone,
+                    cards_count_label,
                     price_badge: tpl.price.display_badge(),
                     space_label,
                     description_bullets,
                     action_cost_note: tpl.action_cost_note.clone(),
-                    actions: tpl.actions.iter().map(format_action).collect(),
+                    actions,
                 });
                 slot_idx += 1;
             }
@@ -391,7 +378,7 @@ impl ShopScreenStrings {
 
         // Payment modal strings
         let pm = &ui.payment_modal;
-        self.pay_qty_text = pm.quantity.to_string();
+        self.pay_qty_text = pm.qty_input.clone();
         let est_space = f64::from(pm.repair_budget) * game_core::REPAIR_KIT_SPACE_PER_SILVER;
         self.pay_budget_preview = format!(
             "Budżet napraw: {} Ag · sugerowana cena: {} Ag · waga: {:.2}",
@@ -633,7 +620,7 @@ fn render_shop_subgroup<'clay: 'render, 'render>(
 
         for item in &group.items {
             let expanded = ui.expanded_ids.contains(&item.id);
-            render_shop_item_card(clay, ctx, item, tone, expanded, actions_out);
+            render_shop_item_card(clay, ctx, item, expanded, actions_out);
         }
     });
 }
@@ -642,13 +629,13 @@ fn render_shop_item_card<'clay: 'render, 'render>(
     clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
     ctx: &mut UiContext<'render>,
     item: &'render FormattedShopItem,
-    tone: Tone,
     expanded: bool,
     actions_out: &mut Vec<ShopUiAction>,
 ) {
     let t = ctx.theme;
     let hdr_str = SHOP_ITEM_HDR_IDS[item.slot_idx];
     let buy_str = SHOP_BUY_BTN_IDS[item.slot_idx];
+    let shade = t.item_shade(item.item_tone);
 
     let mut card = Declaration::new();
     card.id(clay.id_index("shop-card", item.slot_idx as u32 + 1))
@@ -656,18 +643,21 @@ fn render_shop_item_card<'clay: 'render, 'render>(
         .width(grow!())
         .direction(LayoutDirection::TopToBottom)
         .end()
+        .corner_radius()
+        .all(t.radius_sm)
+        .end()
         .border()
         .color(if expanded {
-            t.palette(Tone::Amber).border
+            t.border_strong
         } else {
             t.border_subtle
         })
         .all_directions(t.border_thin)
         .end()
-        .background_color(t.bg_sunken);
+        .background_color(t.bg_panel);
 
     clay.with(&card, |clay| {
-        // Clickable header row
+        // Clickable header row (Polished Wariant A)
         let hdr_id = clay.id(hdr_str);
         ctx.register_meta(hdr_id, Some(ElementMeta::new(hdr_str, "button")));
         let interactive = ctx.can_interact(true);
@@ -677,13 +667,20 @@ fn render_shop_item_card<'clay: 'render, 'render>(
         hdr.id(hdr_id)
             .layout()
             .width(grow!())
-            .padding(Padding::new(t.space_md, t.space_md, t.space_sm, t.space_sm))
+            .height(fixed!(SHOP_ROW_MIN_H))
+            .padding(Padding::new(t.space_md, t.space_md, 0, 0))
             .child_gap(t.space_sm)
             .child_alignment(Alignment::new(
                 LayoutAlignmentX::Left,
                 LayoutAlignmentY::Center,
             ))
             .direction(LayoutDirection::LeftToRight)
+            .end()
+            .corner_radius()
+            .top_left(t.radius_sm)
+            .top_right(t.radius_sm)
+            .bottom_left(if expanded { 0.0 } else { t.radius_sm })
+            .bottom_right(if expanded { 0.0 } else { t.radius_sm })
             .end()
             .background_color(if hovered { t.row_hover } else { t.bg_panel });
 
@@ -692,20 +689,55 @@ fn render_shop_item_card<'clay: 'render, 'render>(
             if interactive && clay.hovered() && ctx.input.pressed {
                 toggle_clicked = true;
             }
+            ui_icon(
+                clay,
+                ctx,
+                "shop-ico",
+                item.slot_idx as u32 + 1,
+                item.icon,
+                SHOP_ICON_MD,
+                shade.icon_fg,
+            );
+            ui_grow(clay, |clay| {
+                ui_row_center(clay, t.space_sm, |clay| {
+                    ui_text_nowrap(
+                        clay,
+                        item.name.as_str(),
+                        FONT_SANS_BOLD,
+                        t.font_sm,
+                        t.text_primary,
+                    );
+                    if !item.cards_count_label.is_empty() {
+                        ui_text_nowrap(
+                            clay,
+                            item.cards_count_label.as_str(),
+                            FONT_SANS,
+                            t.font_2xs,
+                            t.text_muted,
+                        );
+                    }
+                });
+            });
             ui_text_nowrap(
                 clay,
-                if expanded { "▼" } else { "▶" },
+                item.price_badge.as_str(),
                 FONT_MONO,
                 t.font_xs,
                 t.palette(Tone::Amber).text,
             );
-            ui_grow(clay, |clay| {
-                ui_row_center(clay, t.space_sm, |clay| {
-                    ui_text_nowrap(clay, item.name.as_str(), FONT_SANS_BOLD, t.font_sm, t.text_primary);
-                    render_tag_pill(clay, ctx, item.category_label, tone);
-                });
-            });
-            render_tag_pill(clay, ctx, item.price_badge.as_str(), Tone::Amber);
+            ui_icon(
+                clay,
+                ctx,
+                "shop-chev",
+                item.slot_idx as u32 + 1,
+                if expanded {
+                    IconId::ChevronDown
+                } else {
+                    IconId::ChevronRight
+                },
+                SHOP_ICON_SM,
+                t.text_muted,
+            );
         });
 
         if toggle_clicked {
@@ -720,6 +752,10 @@ fn render_shop_item_card<'clay: 'render, 'render>(
                 .padding(Padding::all(t.space_md))
                 .child_gap(t.space_sm)
                 .direction(LayoutDirection::TopToBottom)
+                .end()
+                .corner_radius()
+                .bottom_left(t.radius_sm)
+                .bottom_right(t.radius_sm)
                 .end()
                 .border()
                 .color(t.border_subtle)
@@ -759,73 +795,17 @@ fn render_shop_item_card<'clay: 'render, 'render>(
                 });
 
                 for bullet in &item.description_bullets {
-                    ui_text(clay, bullet.as_str(), FONT_SANS, t.font_xs, t.text_secondary);
+                    ui_text(clay, bullet.as_str(), FONT_SANS, t.font_sm, t.text_primary);
                 }
 
                 if !item.actions.is_empty() {
-                    ui_col(clay, t.space_xs, |clay| {
-                        for (a_idx, act) in item.actions.iter().enumerate() {
-                            let mut act_box = Declaration::new();
-                            act_box
-                                .id(clay.id_index(
-                                    "shop-act",
-                                    (item.slot_idx as u32 + 1) * 16 + a_idx as u32 + 1,
-                                ))
-                                .layout()
-                                .width(grow!())
-                                .padding(Padding::all(t.space_sm))
-                                .child_gap(t.space_2xs)
-                                .direction(LayoutDirection::TopToBottom)
-                                .end()
-                                .border()
-                                .color(t.border_subtle)
-                                .all_directions(t.border_thin)
-                                .end()
-                                .background_color(t.bg_panel);
-
-                            clay.with(&act_box, |clay| {
-                                ui_row_center(clay, t.space_sm, |clay| {
-                                    ui_grow(clay, |clay| {
-                                        ui_text_nowrap(
-                                            clay,
-                                            act.name.as_str(),
-                                            FONT_SANS_BOLD,
-                                            t.font_xs,
-                                            t.palette(Tone::Amber).text_bright,
-                                        );
-                                    });
-                                    render_tag_pill(clay, ctx, act.cost_badge.as_str(), Tone::Emerald);
-                                    render_tag_pill(clay, ctx, act.card_val.as_str(), Tone::Primary);
-                                });
-                                ui_row(clay, t.space_xs, |clay| {
-                                    if !act.range.is_empty() {
-                                        render_tag_pill(clay, ctx, act.range.as_str(), Tone::Purple);
-                                    }
-                                    if !act.hit.is_empty() {
-                                        render_tag_pill(clay, ctx, act.hit.as_str(), Tone::Amber);
-                                    }
-                                    if !act.dmg.is_empty() {
-                                        render_tag_pill(clay, ctx, act.dmg.as_str(), Tone::Rose);
-                                    }
-                                    if !act.targets.is_empty() {
-                                        render_tag_pill(clay, ctx, act.targets.as_str(), Tone::Sky);
-                                    }
-                                    if !act.turn.is_empty() {
-                                        render_tag_pill(clay, ctx, act.turn.as_str(), Tone::Teal);
-                                    }
-                                });
-                                if !act.desc.is_empty() {
-                                    ui_text(
-                                        clay,
-                                        act.desc.as_str(),
-                                        FONT_SANS,
-                                        t.font_2xs,
-                                        t.text_secondary,
-                                    );
-                                }
-                            });
-                        }
-                    });
+                    render_action_card_grid(
+                        clay,
+                        ctx,
+                        "shop-act",
+                        (item.slot_idx as u32 + 1) * 32,
+                        &item.actions,
+                    );
                 }
             });
         }
@@ -876,16 +856,16 @@ pub fn render_shop_payment_modal<'clay: 'render, 'render>(
                     clay,
                     ctx,
                     &StepperConfig {
-                        id: "shop-pay-qty",
+                        id: FIELD_PAY_QTY,
                         value_text: strings.pay_qty_text.as_str(),
-                        editable: false,
+                        editable: true,
                         can_decrement: pm.quantity > 1,
                         can_increment: pm.quantity < 999,
                         disabled: false,
                         size: StepperSize::Sm,
                         tone: Tone::Primary,
                         dec_meta: Some(ElementMeta::new("shop-pay-qty-dec", "button")),
-                        val_meta: Some(ElementMeta::new("shop-pay-qty-val", "status")),
+                        val_meta: Some(ElementMeta::new("shop-pay-qty-val", "spinbutton")),
                         inc_meta: Some(ElementMeta::new("shop-pay-qty-inc", "button")),
                     },
                 );

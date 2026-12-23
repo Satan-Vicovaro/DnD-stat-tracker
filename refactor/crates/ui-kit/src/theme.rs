@@ -135,9 +135,17 @@ pub struct Theme {
     pub toast_gap: u16,
 
     pub divider_h: f32,
+    pub vdivider_h: f32,
     pub tab_indicator_h: f32,
     pub badge_pad_x: u16,
     pub badge_pad_y: u16,
+    pub pip_w: f32,
+    pub pip_h: f32,
+    pub pip_gap: u16,
+    pub emblem_sm: f32,
+    pub emblem_md: f32,
+    pub inline_action_h: f32,
+    pub inline_action_pad_x: u16,
 }
 
 impl Default for Theme {
@@ -174,11 +182,11 @@ impl Default for Theme {
             space_xl: 24,
             space_2xl: 32,
 
-            radius_xs: 0.0,
-            radius_sm: 0.0,
-            radius_md: 0.0,
-            radius_lg: 0.0,
-            radius_pill: 0.0,
+            radius_xs: 3.0,
+            radius_sm: 6.0,
+            radius_md: 8.0,
+            radius_lg: 10.0,
+            radius_pill: 999.0,
 
             border_thin: 1,
             border_thick: 2,
@@ -242,9 +250,17 @@ impl Default for Theme {
             toast_gap: 10,
 
             divider_h: 1.0,
+            vdivider_h: 20.0,
             tab_indicator_h: 2.0,
             badge_pad_x: 8,
             badge_pad_y: 3,
+            pip_w: 8.0,
+            pip_h: 6.0,
+            pip_gap: 3,
+            emblem_sm: 28.0,
+            emblem_md: 34.0,
+            inline_action_h: 24.0,
+            inline_action_pad_x: 8,
         }
     }
 }
@@ -335,4 +351,147 @@ impl Theme {
             },
         }
     }
+
+    /// Returns a restrained, distinct color shade for an item subcategory (`ItemTone`).
+    /// Keeps equipment strips calm by applying color surgically to the item's SVG icon & frame.
+    pub fn item_shade(&self, tone: ItemTone) -> ItemShade {
+        match tone {
+            // Weapons: 3 distinct reds (darker -> lighter) + orange for ammo
+            ItemTone::MeleeHeavy => ItemShade {
+                icon_fg: Color::rgba(220.0, 38.0, 38.0, 255.0),
+                tile_bg: Color::rgba(36.0, 12.0, 14.0, 255.0),
+                tile_border: Color::rgba(153.0, 27.0, 27.0, 180.0),
+            },
+            ItemTone::MeleeLight => ItemShade {
+                icon_fg: Color::rgba(248.0, 113.0, 113.0, 255.0),
+                tile_bg: Color::rgba(38.0, 16.0, 18.0, 255.0),
+                tile_border: Color::rgba(220.0, 68.0, 68.0, 170.0),
+            },
+            ItemTone::Ranged => ItemShade {
+                icon_fg: Color::rgba(253.0, 164.0, 175.0, 255.0),
+                tile_bg: Color::rgba(38.0, 18.0, 22.0, 255.0),
+                tile_border: Color::rgba(244.0, 114.0, 132.0, 165.0),
+            },
+            ItemTone::Ammo => ItemShade {
+                icon_fg: Color::rgba(251.0, 146.0, 60.0, 255.0),
+                tile_bg: Color::rgba(38.0, 20.0, 10.0, 255.0),
+                tile_border: Color::rgba(234.0, 88.0, 12.0, 175.0),
+            },
+            // Protection: distinct blues
+            ItemTone::Armor => ItemShade {
+                icon_fg: Color::rgba(56.0, 189.0, 248.0, 255.0),
+                tile_bg: Color::rgba(10.0, 26.0, 40.0, 255.0),
+                tile_border: Color::rgba(14.0, 116.0, 164.0, 180.0),
+            },
+            ItemTone::Shield => ItemShade {
+                icon_fg: Color::rgba(165.0, 224.0, 252.0, 255.0),
+                tile_bg: Color::rgba(14.0, 30.0, 42.0, 255.0),
+                tile_border: Color::rgba(96.0, 180.0, 224.0, 165.0),
+            },
+            // Gear: distinct teals + warm gold for repair
+            ItemTone::Clothing => ItemShade {
+                icon_fg: Color::rgba(94.0, 234.0, 212.0, 255.0),
+                tile_bg: Color::rgba(10.0, 32.0, 30.0, 255.0),
+                tile_border: Color::rgba(45.0, 180.0, 164.0, 165.0),
+            },
+            ItemTone::Container => ItemShade {
+                icon_fg: Color::rgba(20.0, 184.0, 166.0, 255.0),
+                tile_bg: Color::rgba(8.0, 28.0, 27.0, 255.0),
+                tile_border: Color::rgba(15.0, 118.0, 110.0, 180.0),
+            },
+            ItemTone::RepairKit => ItemShade {
+                icon_fg: Color::rgba(245.0, 158.0, 11.0, 255.0),
+                tile_bg: Color::rgba(36.0, 24.0, 8.0, 255.0),
+                tile_border: Color::rgba(180.0, 110.0, 10.0, 180.0),
+            },
+            // Consumables & Magic: distinct greens + violet
+            ItemTone::Consumable => ItemShade {
+                icon_fg: Color::rgba(52.0, 211.0, 153.0, 255.0),
+                tile_bg: Color::rgba(8.0, 32.0, 22.0, 255.0),
+                tile_border: Color::rgba(16.0, 150.0, 100.0, 175.0),
+            },
+            ItemTone::Supply => ItemShade {
+                icon_fg: Color::rgba(163.0, 230.0, 53.0, 255.0),
+                tile_bg: Color::rgba(22.0, 32.0, 10.0, 255.0),
+                tile_border: Color::rgba(101.0, 163.0, 13.0, 170.0),
+            },
+            ItemTone::MagicStone => ItemShade {
+                icon_fg: Color::rgba(192.0, 132.0, 252.0, 255.0),
+                tile_bg: Color::rgba(26.0, 16.0, 42.0, 255.0),
+                tile_border: Color::rgba(126.0, 72.0, 210.0, 175.0),
+            },
+            ItemTone::Misc => ItemShade {
+                icon_fg: self.text_secondary,
+                tile_bg: self.bg_elevated,
+                tile_border: self.border_subtle,
+            },
+        }
+    }
+
+    /// Smooth color gradation for weapon action card values (`0..=10` and `> 10` mythic tier).
+    /// Interpolates cleanly across Slate (0) → Sky (3) → Gold (6) → Orange (8) → Crimson (10) → Violet (11+).
+    pub fn card_value_shade(&self, value: i32) -> ItemShade {
+        fn lerp(a: f32, b: f32, t: f32) -> f32 {
+            a + (b - a) * t.clamp(0.0, 1.0)
+        }
+        fn lerp_rgb(a: (f32, f32, f32), b: (f32, f32, f32), t: f32) -> (f32, f32, f32) {
+            (lerp(a.0, b.0, t), lerp(a.1, b.1, t), lerp(a.2, b.2, t))
+        }
+
+        let v = value.max(0) as f32;
+        let (r, g, b) = if v <= 3.0 {
+            // 0 (Slate) -> 3 (Sky)
+            lerp_rgb((156.0, 163.0, 175.0), (56.0, 189.0, 248.0), v / 3.0)
+        } else if v <= 6.0 {
+            // 3 (Sky) -> 6 (Amber Gold)
+            lerp_rgb((56.0, 189.0, 248.0), (251.0, 191.0, 36.0), (v - 3.0) / 3.0)
+        } else if v <= 8.0 {
+            // 6 (Amber Gold) -> 8 (Warm Orange)
+            lerp_rgb((251.0, 191.0, 36.0), (249.0, 115.0, 22.0), (v - 6.0) / 2.0)
+        } else if v <= 10.0 {
+            // 8 (Warm Orange) -> 10 (Crimson Rose)
+            lerp_rgb((249.0, 115.0, 22.0), (244.0, 63.0, 94.0), (v - 8.0) / 2.0)
+        } else {
+            // > 10 (11..=20+): Mythic Royal Violet -> Luminous Fuchsia
+            let t = ((v - 10.0) / 10.0).clamp(0.0, 1.0);
+            lerp_rgb((192.0, 132.0, 252.0), (232.0, 121.0, 249.0), t)
+        };
+
+        ItemShade {
+            icon_fg: Color::rgba(
+                lerp(r, 255.0, 0.25),
+                lerp(g, 255.0, 0.25),
+                lerp(b, 255.0, 0.25),
+                255.0,
+            ),
+            tile_bg: Color::rgba(r * 0.17, g * 0.17, b * 0.17, 245.0),
+            tile_border: Color::rgba(r, g, b, 200.0),
+        }
+    }
+}
+
+/// Distinct item-subcategory color shades (family hue + lighter/darker subcategory variants).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ItemTone {
+    MeleeHeavy,
+    MeleeLight,
+    Ranged,
+    Ammo,
+    Armor,
+    Shield,
+    Clothing,
+    Container,
+    RepairKit,
+    Consumable,
+    Supply,
+    MagicStone,
+    Misc,
+}
+
+/// Restrained icon & frame shade resolved by [`Theme::item_shade`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ItemShade {
+    pub icon_fg: Color,
+    pub tile_bg: Color,
+    pub tile_border: Color,
 }

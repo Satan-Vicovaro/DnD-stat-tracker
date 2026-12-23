@@ -4,7 +4,9 @@ mod character_screen;
 mod economy_bar;
 mod gallery;
 mod inventory_screen;
+mod item_components;
 mod shop_screen;
+mod strip_showcase;
 
 #[cfg(target_arch = "wasm32")]
 mod wasm_bridge;
@@ -46,6 +48,7 @@ use crate::{
         ShopScreenState, ShopScreenStrings, ShopUiAction, render_shop_payment_modal,
         render_shop_screen,
     },
+    strip_showcase::{StripShowcaseAction, StripShowcaseState, render_strip_showcase},
 };
 
 const MIN_VIEWPORT_WIDTH: f32 = 320.0;
@@ -61,7 +64,7 @@ const TOAST_DISMISS_IDS: [&str; 4] = [
     "toast-dismiss-3",
 ];
 
-const APP_TABS: [TabItem<'static>; 3] = [
+const APP_TABS: [TabItem<'static>; 4] = [
     TabItem::new(
         "Postać",
         Tone::Amber,
@@ -77,6 +80,11 @@ const APP_TABS: [TabItem<'static>; 3] = [
         Tone::Emerald,
         Some(ElementMeta::new("nav-tab-shop", "tab")),
     ),
+    TabItem::new(
+        "Warianty UI",
+        Tone::Purple,
+        Some(ElementMeta::new("nav-tab-variants", "tab")),
+    ),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +92,7 @@ pub enum AppView {
     Character,
     Inventory,
     Shop,
+    StripVariants,
     Gallery,
 }
 
@@ -107,6 +116,7 @@ pub struct ShowcaseApp {
     pub inv_strings: InventoryScreenStrings,
     pub shop_ui: ShopScreenState,
     pub shop_strings: ShopScreenStrings,
+    pub strip_ui: StripShowcaseState,
     pub state: GalleryState,
     pub widgets: GalleryWidgets,
     pub strings: GalleryStrings,
@@ -169,6 +179,7 @@ impl ShowcaseApp {
             inv_strings,
             shop_ui,
             shop_strings,
+            strip_ui: StripShowcaseState::default(),
             state,
             widgets,
             strings,
@@ -224,6 +235,7 @@ impl ShowcaseApp {
         self.char_ui.actions.clear();
         self.inv_ui.actions.clear();
         self.shop_ui.actions.clear();
+        self.strip_ui.actions.clear();
         self.pending_view = None;
     }
 
@@ -313,12 +325,14 @@ impl ShowcaseApp {
         let char_actions = std::mem::take(&mut self.char_ui.actions);
         let inv_actions = std::mem::take(&mut self.inv_ui.actions);
         let shop_actions = std::mem::take(&mut self.shop_ui.actions);
+        let strip_actions = std::mem::take(&mut self.strip_ui.actions);
         let next_view = self.pending_view.take();
 
         if !gallery_actions.is_empty()
             || !char_actions.is_empty()
             || !inv_actions.is_empty()
             || !shop_actions.is_empty()
+            || !strip_actions.is_empty()
             || next_view.is_some()
         {
             if let Some(target_view) = next_view {
@@ -331,6 +345,7 @@ impl ShowcaseApp {
             self.apply_character_actions(char_actions);
             self.apply_inventory_actions(inv_actions);
             self.apply_shop_actions(shop_actions);
+            self.apply_strip_actions(strip_actions);
             let settle_input = InputState {
                 pressed: false,
                 scroll_dx: 0.0,
@@ -354,6 +369,7 @@ impl ShowcaseApp {
             AppView::Character => self.char_strings.rebuild(&self.engine, &self.char_ui),
             AppView::Inventory => self.inv_strings.rebuild(&self.engine, &self.inv_ui),
             AppView::Shop => self.shop_strings.rebuild(&self.engine, &self.shop_ui),
+            AppView::StripVariants => {}
             AppView::Gallery => self.strings.rebuild(&self.state, &self.widgets),
         }
 
@@ -365,6 +381,7 @@ impl ShowcaseApp {
         let mut item_controls = self.inv_ui.item_modal.controls;
         let mut inv_actions = Vec::new();
         let mut shop_actions = Vec::new();
+        let mut strip_actions = Vec::new();
         let mut next_view: Option<AppView> = None;
 
         let pending_ov = {
@@ -388,6 +405,8 @@ impl ShowcaseApp {
                 shop_ui: &self.shop_ui,
                 shop_strings: &self.shop_strings,
                 shop_actions: &mut shop_actions,
+                strip_ui: &self.strip_ui,
+                strip_actions: &mut strip_actions,
                 state: &self.state,
                 strings: &self.strings,
                 widgets: &mut self.widgets,
@@ -408,6 +427,7 @@ impl ShowcaseApp {
         self.inv_ui.item_modal.controls = item_controls;
         self.inv_ui.actions = inv_actions;
         self.shop_ui.actions = shop_actions;
+        self.strip_ui.actions = strip_actions;
         self.pending_view = next_view;
 
         emit_text_overlay(&self.clay, pending_ov.as_ref(), sink);
@@ -534,11 +554,29 @@ impl ShowcaseApp {
                     target_section,
                 } => {
                     self.inv_ui.drag = None;
-                    let cmd = if let Some(other_id) = target_item {
-                        Some(game_core::GameCommand::SwapItems {
-                            first_id: dragged_id,
-                            second_id: other_id,
-                        })
+                    let cmd = if let Some((other_id, zone)) = target_item {
+                        match zone {
+                            inventory_screen::ItemDropZone::Swap => {
+                                Some(game_core::GameCommand::SwapItems {
+                                    first_id: dragged_id,
+                                    second_id: other_id,
+                                })
+                            }
+                            inventory_screen::ItemDropZone::Before => {
+                                Some(game_core::GameCommand::MoveItemRelative {
+                                    id: dragged_id,
+                                    anchor_id: other_id,
+                                    after: false,
+                                })
+                            }
+                            inventory_screen::ItemDropZone::After => {
+                                Some(game_core::GameCommand::MoveItemRelative {
+                                    id: dragged_id,
+                                    anchor_id: other_id,
+                                    after: true,
+                                })
+                            }
+                        }
                     } else if let Some(dest) = target_section
                         && dest != from_location
                     {
@@ -748,6 +786,7 @@ impl ShowcaseApp {
                 ShopUiAction::PaymentQtyDelta(delta) => {
                     let next = (self.shop_ui.payment_modal.quantity as i32 + delta).clamp(1, 999);
                     self.shop_ui.payment_modal.quantity = next as u32;
+                    self.shop_ui.payment_modal.qty_input = next.to_string();
                     self.shop_ui.payment_modal.recalculate_suggested_silver();
                 }
                 ShopUiAction::PaymentTogglePockets => {
@@ -830,6 +869,24 @@ impl ShowcaseApp {
             }
         }
     }
+
+    fn apply_strip_actions(&mut self, actions: Vec<StripShowcaseAction>) {
+        for action in actions {
+            match action {
+                StripShowcaseAction::SetFilter(filter) => {
+                    self.strip_ui.filter = filter;
+                }
+                StripShowcaseAction::ToggleExpand(key) => {
+                    if !self.strip_ui.expanded_keys.remove(&key) {
+                        self.strip_ui.expanded_keys.insert(key);
+                    }
+                }
+                StripShowcaseAction::DemoFeedback(msg) => {
+                    self.state.toasts.push(msg, Tone::Sky, TOAST_DURATION_SECS);
+                }
+            }
+        }
+    }
 }
 
 struct RootRenderCtx<'render, 'frame> {
@@ -847,6 +904,8 @@ struct RootRenderCtx<'render, 'frame> {
     shop_ui: &'render ShopScreenState,
     shop_strings: &'render ShopScreenStrings,
     shop_actions: &'frame mut Vec<ShopUiAction>,
+    strip_ui: &'render StripShowcaseState,
+    strip_actions: &'frame mut Vec<StripShowcaseAction>,
     state: &'render GalleryState,
     strings: &'render GalleryStrings,
     widgets: &'frame mut GalleryWidgets,
@@ -896,6 +955,7 @@ fn render_top_toolbar<'clay: 'render, 'render>(
             AppView::Character => 0,
             AppView::Inventory => 1,
             AppView::Shop => 2,
+            AppView::StripVariants => 3,
             AppView::Gallery => usize::MAX,
         };
 
@@ -916,7 +976,8 @@ fn render_top_toolbar<'clay: 'render, 'render>(
                 let target = match picked {
                     0 => AppView::Character,
                     1 => AppView::Inventory,
-                    _ => AppView::Shop,
+                    2 => AppView::Shop,
+                    _ => AppView::StripVariants,
                 };
                 if target != view {
                     *next_view = Some(target);
@@ -1061,6 +1122,9 @@ fn render_root<'clay: 'render, 'render>(
                         root.shop_strings,
                         root.shop_actions,
                     );
+                }
+                AppView::StripVariants => {
+                    render_strip_showcase(clay, ctx, root.strip_ui, root.strip_actions);
                 }
                 AppView::Gallery => {
                     render_gallery(clay, ctx, root.state, root.strings, root.widgets);
@@ -1521,6 +1585,15 @@ mod tests {
         assert!(app.shop_ui.payment_modal.with_pockets);
         assert_eq!(app.shop_ui.payment_modal.silver_input, "60");
 
+        // Typing a quantity directly into the editable quantity stepper updates quantity & suggested silver
+        click_test_id(&mut app, &mut sink, "shop-pay-qty-val");
+        app.on_text_input("shop-pay-qty", "3");
+        assert_eq!(app.shop_ui.payment_modal.quantity, 3);
+        assert_eq!(app.shop_ui.payment_modal.silver_input, "180");
+        app.on_text_input("shop-pay-qty", "1");
+        assert_eq!(app.shop_ui.payment_modal.quantity, 1);
+        assert_eq!(app.shop_ui.payment_modal.silver_input, "60");
+
         click_test_id(&mut app, &mut sink, "shop-pay-confirm");
         assert!(!app.shop_ui.payment_modal.open);
         assert_eq!(app.engine.wallet.silver, 440);
@@ -1635,6 +1708,8 @@ mod tests {
         click_test_id(&mut app, &mut sink, "inv-equip-2");
         assert_eq!(app.engine.stat_total(&StatKey::QuickSpace), 20);
         assert_eq!(app.engine.stat_total(&StatKey::BackpackSpace), 19); // 14 + 5 fallback
+        app.widgets.page_scroll.offset_y = 0.0;
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
         assert!(sink.has_text("Kieszenie: +5 Plecak (w zbroi)"));
 
         // Verify Postać -> ZBROJA panel reflects the worn Leather armor (1 / 6, HP: 5 / 5)
@@ -1836,6 +1911,167 @@ mod tests {
                 .unwrap()
                 .location,
             ItemLocation::Worn
+        );
+
+        // 5) Insert between 2 items: add a 3rd item to Backpack so Backpack has [sword, potion]
+        // and drag dagger from Podręczne right into the top edge of potion -> lands in the middle: [sword, dagger, potion]!
+        app.engine
+            .apply(GameCommand::BuyCatalogItem {
+                template_id: "melee-buzdygan".to_string(),
+                quantity: 1,
+                payment: Payment::ZERO,
+                with_pockets: false,
+                repair_budget_silver: None,
+            })
+            .expect("buy potion");
+        let potion_id = app.engine.inventory.last().unwrap().id;
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+
+        // Slot indices now: Worn (0=leather), Podręczne (1=dagger), Plecak (2=sword, 3=potion)
+        let (x1, y1) = sink.center_of("inv-item-1");
+        let potion_box = sink.bbox_of("inv-item-3");
+        let x2 = potion_box.x + potion_box.width * 0.5;
+        let y2 = potion_box.y + 2.0; // top edge of potion -> InsertBefore(potion) = between sword and potion!
+
+        app.update(TEST_W, TEST_H, x1, y1, false, TEST_DT, &mut sink);
+        app.update(TEST_W, TEST_H, x1, y1, true, TEST_DT, &mut sink);
+        app.update(TEST_W, TEST_H, x2, y2, true, TEST_DT, &mut sink);
+        assert!(
+            sink.has_test_id("inv-drop-line"),
+            "insertion line must render when hovering top/bottom edge of an item"
+        );
+        app.update(TEST_W, TEST_H, x2, y2, false, TEST_DT, &mut sink);
+
+        let backpack_order: Vec<u64> = app
+            .engine
+            .inventory
+            .iter()
+            .filter(|i| i.location == ItemLocation::Backpack)
+            .map(|i| i.id)
+            .collect();
+        assert_eq!(backpack_order, vec![sword_id, dagger_id, potion_id]);
+
+        // 6) Same-section organize: drag potion (now inv-item-3) to top edge of sword (inv-item-1) -> [potion, sword, dagger]
+        let (px, py) = sink.center_of("inv-item-3");
+        let sword_box = sink.bbox_of("inv-item-1");
+        let sx = sword_box.x + sword_box.width * 0.5;
+        let sy = sword_box.y + 2.0;
+
+        app.update(TEST_W, TEST_H, px, py, false, TEST_DT, &mut sink);
+        app.update(TEST_W, TEST_H, px, py, true, TEST_DT, &mut sink);
+        app.update(TEST_W, TEST_H, sx, sy, true, TEST_DT, &mut sink);
+        assert!(sink.has_test_id("inv-drop-line"));
+        app.update(TEST_W, TEST_H, sx, sy, false, TEST_DT, &mut sink);
+
+        let backpack_order_after: Vec<u64> = app
+            .engine
+            .inventory
+            .iter()
+            .filter(|i| i.location == ItemLocation::Backpack)
+            .map(|i| i.id)
+            .collect();
+        assert_eq!(backpack_order_after, vec![potion_id, sword_id, dagger_id]);
+    }
+
+    #[test]
+    fn strip_variants_tab_renders_all_three_variations_and_filters_cleanly() {
+        let (mut app, mut sink) = new_test_app();
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+
+        click_test_id(&mut app, &mut sink, "nav-tab-variants");
+        assert_eq!(app.view, AppView::StripVariants);
+        assert!(sink.has_test_id("var-sec-a"));
+        assert!(sink.has_test_id("var-sec-b"));
+        assert!(sink.has_test_id("var-sec-c"));
+        assert!(sink.has_icon(ui_kit::icons::IconId::Sword));
+        assert!(sink.has_icon(ui_kit::icons::IconId::Armor));
+        assert!(sink.has_icon(ui_kit::icons::IconId::Flask));
+        assert!(sink.has_icon(ui_kit::icons::IconId::Wrench));
+        assert!(sink.has_icon(ui_kit::icons::IconId::Grip));
+        assert!(sink.has_text("Karty 1 — Paski akcji (Compact Action Strips)"));
+        assert!(sink.has_text("Ścięcie"));
+
+        // Filter to Variant C only -> brings Karty 3 into viewport
+        click_test_id(&mut app, &mut sink, "var-filter-c");
+        assert!(!sink.has_test_id("var-sec-a"));
+        assert!(!sink.has_test_id("var-sec-b"));
+        assert!(sink.has_test_id("var-sec-c"));
+        assert!(sink.has_text("Karty 3 — Zwijane mini-paski (Accordion Cards)"));
+
+        // Filter to Variant B only -> brings Karty 2 into viewport
+        click_test_id(&mut app, &mut sink, "var-filter-b");
+        assert!(!sink.has_test_id("var-sec-a"));
+        assert!(sink.has_test_id("var-sec-b"));
+        assert!(!sink.has_test_id("var-sec-c"));
+        assert!(sink.has_text("Karty 2 — Siatka kart taktycznych (2-Column RPG Cards)"));
+
+        // Filter back to All
+        click_test_id(&mut app, &mut sink, "var-filter-all");
+        assert!(sink.has_test_id("var-sec-a"));
+        assert!(sink.has_test_id("var-sec-b"));
+        assert!(sink.has_test_id("var-sec-c"));
+    }
+
+    #[test]
+    fn morningstar_action_cards_have_equal_widths_and_matched_row_heights() {
+        use game_core::{GameCommand, Payment};
+
+        let (mut app, mut sink) = new_test_app();
+        app.engine
+            .apply(GameCommand::BuyCatalogItem {
+                template_id: "melee-morningstar".to_string(),
+                quantity: 1,
+                payment: Payment::ZERO,
+                with_pockets: false,
+                repair_budget_silver: None,
+            })
+            .expect("buy morningstar");
+
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+        click_test_id(&mut app, &mut sink, "nav-tab-inventory");
+        click_test_id(&mut app, &mut sink, "inv-item-0");
+
+        // Morning star dwuręczny has 4 action cards (2 rows × 2 columns)
+        let card_boxes: Vec<_> = sink
+            .rects
+            .iter()
+            .filter(|r| r.meta.is_some_and(|m| m.test_id == "action-card"))
+            .map(|r| r.bbox)
+            .collect();
+        assert_eq!(card_boxes.len(), 4, "expected 4 action cards");
+        let (b0, b1, b2, b3) = (card_boxes[0], card_boxes[1], card_boxes[2], card_boxes[3]);
+
+        // All 4 cards must have identical width!
+        assert!(
+            (b0.width - b1.width).abs() < 1.0,
+            "row 1 widths differ: {} vs {}",
+            b0.width,
+            b1.width
+        );
+        assert!(
+            (b2.width - b3.width).abs() < 1.0,
+            "row 2 widths differ: {} vs {}",
+            b2.width,
+            b3.width
+        );
+        assert!(
+            (b0.width - b2.width).abs() < 1.0,
+            "row 1 vs row 2 widths differ: {} vs {}",
+            b0.width,
+            b2.width
+        );
+        // Each row's two cards must have identical height!
+        assert!(
+            (b0.height - b1.height).abs() < 1.0,
+            "row 1 heights differ: {} vs {}",
+            b0.height,
+            b1.height
+        );
+        assert!(
+            (b2.height - b3.height).abs() < 1.0,
+            "row 2 heights differ: {} vs {}",
+            b2.height,
+            b3.height
         );
     }
 }

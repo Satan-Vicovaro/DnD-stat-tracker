@@ -263,7 +263,7 @@ fn melee_weapons() -> Vec<ItemTemplate> {
                 act(ActionRow { card: 0, name: "Prosty", cost: 0.5, range: "Mele", hit: "d20+dex", dmg: "str", targets: "1", turn: "Gracza", desc: "Zwykły, chamski atak" }),
                 act(ActionRow { card: 3, name: "Sierpowy", cost: 0.5, range: "Mele", hit: "d20+dex", dmg: "str+dex", targets: "1", turn: "Gracza", desc: "Twój dex wlicza się do wyrzuconej kostki na trafienie (np. 17+3dex = kryt)" }),
                 act(ActionRow { card: 8, name: "Kontra", cost: 0.5, range: "Mele", hit: "zawsze", dmg: "str", targets: "1", turn: "Wroga", desc: "Zniwecz" }),
-                act(ActionRow { card: 10, name: "Łokieto", cost: 1.0, range: "Mele", hit: "d20+dex", dmg: "str", targets: "1", turn: "Gracza/Soj", desc: "Odepchnij wroga 5ft w wybranym kierunku (save: d20+str>13+str) || Advantage na kolejny atak w cel tego ataku" }),
+                act(ActionRow { card: 10, name: "Łokieto", cost: 1.0, range: "Mele", hit: "d20+dex", dmg: "str", targets: "1", turn: "Gracza/Sojusznika", desc: "Odepchnij wroga 5ft w wybranym kierunku (save: d20+str>13+str) || Advantage na kolejny atak w cel tego ataku" }),
             ],
         ),
         weapon(
@@ -285,11 +285,11 @@ fn melee_weapons() -> Vec<ItemTemplate> {
             ItemPrice::FixedSilver { silver: 15 },
             7.5,
             vec![
-                act(ActionRow { card: 0, name: "Cięcie", cost: 1.0, range: "Mele", hit: "d20+dex", dmg: "d6+1/2(dex+str)", targets: "1", turn: "Gracza/Soj", desc: "Zwykły atak" }),
+                act(ActionRow { card: 0, name: "Cięcie", cost: 1.0, range: "Mele", hit: "d20+dex", dmg: "d6+1/2(dex+str)", targets: "1", turn: "Gracza/Sojusznika", desc: "Zwykły atak" }),
                 act(ActionRow { card: 2, name: "Blok", cost: 0.5, range: "Mele", hit: "X", dmg: "X", targets: "1", turn: "Wroga", desc: "Zniwecz jedną akcję przeciwnika" }),
                 act(ActionRow { card: 5, name: "Cios w plecy", cost: 0.0, range: "Mele", hit: "d20+dex", dmg: "d6+1/2(dex+str)", targets: "1", turn: "Sojusznika", desc: "Zaatakuj sąsiadującego przeciwnika, po ataku sojusznika" }),
-                act(ActionRow { card: 7, name: "Pchnięcie", cost: 1.0, range: "5ft", hit: "d20+2xdex", dmg: "d8+1/2(dex+str)", targets: "1", turn: "Gracza/Soj", desc: "Doskakujesz 5ft a następnie wykonujesz atak" }),
-                act(ActionRow { card: 10, name: "Rozbrojenie", cost: 1.0, range: "Mele", hit: "X", dmg: "X", targets: "1", turn: "Sojusznika/Wro", desc: "Zniwecz jedną akcję przeciwnika || Rozbrój wroga (save: d20+dex>d20+dex wroga)" }),
+                act(ActionRow { card: 7, name: "Pchnięcie", cost: 1.0, range: "5ft", hit: "d20+2xdex", dmg: "d8+1/2(dex+str)", targets: "1", turn: "Gracza/Sojusznika", desc: "Doskakujesz 5ft a następnie wykonujesz atak" }),
+                act(ActionRow { card: 10, name: "Rozbrojenie", cost: 1.0, range: "Mele", hit: "X", dmg: "X", targets: "1", turn: "Sojusznika/Wroga", desc: "Zniwecz jedną akcję przeciwnika || Rozbrój wroga (save: d20+dex>d20+dex wroga)" }),
             ],
         ),
         weapon(
@@ -350,7 +350,7 @@ fn melee_weapons() -> Vec<ItemTemplate> {
                 act(ActionRow { card: 0, name: "Pchnięcie", cost: 2.0, range: "Mele", hit: "d20+dex", dmg: "2d6+(dex+str)", targets: "3 w rzędzie", turn: "Gracza", desc: "Potężny atak na wprost" }),
                 act(ActionRow { card: 1, name: "Cięcie z zamachu", cost: 2.0, range: "Mele/5ft", hit: "d20+dex", dmg: "2d6+(dex+str)", targets: "3 w łuku", turn: "Gracza", desc: "Potężny atak w łuku" }),
                 act(ActionRow { card: 2, name: "Bloki", cost: 1.0, range: "Mele/5ft", hit: "", dmg: "", targets: "3", turn: "Wroga", desc: "Zniwecz jedną akcję sąsiadującego przeciwnika (save: d20+2xdex>rzut na trafienie wroga) || Możliwe 3 użycia" }),
-                act(ActionRow { card: 10, name: "Przygotowanie", cost: 1.0, range: "", hit: "", dmg: "", targets: "", turn: "Sojusznika/Wro", desc: "Użyj dowolną kartę miecza dwuręcznego" }),
+                act(ActionRow { card: 10, name: "Przygotowanie", cost: 1.0, range: "", hit: "", dmg: "", targets: "", turn: "Sojusznika/Wroga", desc: "Użyj dowolną kartę miecza dwuręcznego" }),
             ],
         ),
         weapon(
@@ -540,14 +540,14 @@ fn shields() -> Vec<ItemTemplate> {
     let round_actions = |break_bonus: &str| {
         vec![
             act(ActionRow { card: 0, name: "Blok/Pchnięcie", cost: 1.0, range: "Mele", hit: "d20+dex", dmg: "d6+str", targets: "1", turn: "Gracza/Wroga", desc: &format!("Możesz dokonać ataku lub zablokować jeden atak wroga (d20+{break_bonus}<dmg wroga --> tarcza zostaje zniszczona)") }),
-            act(ActionRow { card: 5, name: "Pozycja obronna", cost: 1.0, range: "", hit: "", dmg: "", targets: "", turn: "Gracza/Soj", desc: &format!("Możesz zablokować 2 ataki wroga (d20+{break_bonus}<dmg wroga --> tarcza zostaje zniszczona)") }),
+            act(ActionRow { card: 5, name: "Pozycja obronna", cost: 1.0, range: "", hit: "", dmg: "", targets: "", turn: "Gracza/Sojusznika", desc: &format!("Możesz zablokować 2 ataki wroga (d20+{break_bonus}<dmg wroga --> tarcza zostaje zniszczona)") }),
             act(ActionRow { card: 10, name: "Szarża", cost: 1.0, range: "Mele", hit: "d20+dex", dmg: "d6+2xstr", targets: "1", turn: "Gracza", desc: "Otrzymujesz 15ft ruchu (raz na turę) || Przeciwnik w którego uderzysz zostaje wyrzucony na koniec turn ordera" }),
         ]
     };
     let kite_actions = |break_bonus: &str| {
         vec![
             act(ActionRow { card: 0, name: "Blok/Pchnięcie", cost: 1.0, range: "Mele", hit: "d20+dex", dmg: "d4+str", targets: "1", turn: "Gracza/Wroga", desc: &format!("Możesz dokonać ataku lub zablokować jeden atak wroga (d20+{break_bonus}<dmg wroga --> tarcza zostaje zniszczona)") }),
-            act(ActionRow { card: 5, name: "Pozycja obronna", cost: 1.0, range: "", hit: "", dmg: "", targets: "", turn: "Gracza/Soj", desc: &format!("Możesz zablokować 2 ataki wroga wymierzone w ciebie lub sojusznika (d20+{break_bonus}<dmg wroga --> tarcza zostaje zniszczona)") }),
+            act(ActionRow { card: 5, name: "Pozycja obronna", cost: 1.0, range: "", hit: "", dmg: "", targets: "", turn: "Gracza/Sojusznika", desc: &format!("Możesz zablokować 2 ataki wroga wymierzone w ciebie lub sojusznika (d20+{break_bonus}<dmg wroga --> tarcza zostaje zniszczona)") }),
             act(ActionRow { card: 10, name: "Szarża", cost: 1.0, range: "Mele", hit: "d20+dex", dmg: "d4+2xstr", targets: "1", turn: "Gracza", desc: "Otrzymujesz 15ft ruchu (raz na turę) || Przeciwnik w którego uderzysz zostaje wyrzucony na koniec turn ordera" }),
         ]
     };
@@ -560,7 +560,7 @@ fn shields() -> Vec<ItemTemplate> {
     let roman_actions = |break_bonus: &str, wall_card: i32| {
         vec![
             act(ActionRow { card: 0, name: "Blok/Cios", cost: 1.0, range: "Mele", hit: "d20+dex", dmg: "d4+1/2str", targets: "1", turn: "Gracza/Wroga", desc: &format!("Możesz dokonać ataku lub zablokować jeden atak wroga (d20+{break_bonus}<dmg wroga --> tarcza zostaje zniszczona)") }),
-            act(ActionRow { card: wall_card, name: "Ściana tarcz", cost: 1.0, range: "", hit: "", dmg: "", targets: "", turn: "Gracza/Soj", desc: &format!("Możesz zablokować 3 ataki wroga wymierzone w ciebie lub sojusznika (d20+{break_bonus}<dmg wroga --> tarcza zostaje zniszczona)") }),
+            act(ActionRow { card: wall_card, name: "Ściana tarcz", cost: 1.0, range: "", hit: "", dmg: "", targets: "", turn: "Gracza/Sojusznika", desc: &format!("Możesz zablokować 3 ataki wroga wymierzone w ciebie lub sojusznika (d20+{break_bonus}<dmg wroga --> tarcza zostaje zniszczona)") }),
             act(ActionRow { card: 10, name: "Nieporuszalny obiekt", cost: 1.0, range: "", hit: "", dmg: "", targets: "", turn: "Gracza", desc: &format!("Możesz zablokować wszystkie ataki wroga wymierzone w ciebie (d20+{break_bonus}<dmg wroga --> tarcza zostaje zniszczona) || Wróg nie może wyjść z twojej strefy kontroli") }),
         ]
     };

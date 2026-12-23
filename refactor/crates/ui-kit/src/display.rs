@@ -6,6 +6,7 @@ use clay_layout::{
 use crate::{
     context::{ElementMeta, UiContext},
     controls::{ButtonConfig, ButtonSize, ButtonStyle, ui_button},
+    icons::{IconId, ui_icon},
     primitives::{
         BadgePillSpec, align_center, align_left_center, grow_box, render_badge_pill, style_surface,
         text, text_nowrap,
@@ -84,6 +85,173 @@ pub fn ui_status_dot<'clay: 'render, 'render>(
         clay.with(&dot_decl, |_| {});
 
         text_nowrap(clay, label, FONT_SANS_BOLD, t.font_xs, pal.text);
+    });
+}
+
+/// Visual style for loop-safe [`ui_chip`] tags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChipStyle {
+    /// Tinted background with crisp 1px tone border.
+    Subtle,
+    /// Solid semantic fill with white text.
+    Solid,
+    /// Quiet borderless tinted label.
+    Ghost,
+}
+
+/// Loop-safe compact tag/chip (no static ID collision inside lists).
+pub fn ui_chip<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &UiContext<'render>,
+    label: &'render str,
+    tone: Tone,
+    style: ChipStyle,
+) {
+    let t = ctx.theme;
+    let pal = t.palette(tone);
+    let (bg, border, fg) = match style {
+        ChipStyle::Subtle => (pal.bg_subtle, Some((pal.border, t.border_thin)), pal.text_bright),
+        ChipStyle::Solid => (pal.fill, Some((pal.border, t.border_thin)), t.white),
+        ChipStyle::Ghost => (t.hit_target, None, pal.text),
+    };
+
+    let mut decl = Declaration::new();
+    decl.layout()
+        .padding(Padding::new(
+            t.badge_pad_x,
+            t.badge_pad_x,
+            t.badge_pad_y,
+            t.badge_pad_y,
+        ))
+        .child_alignment(align_center())
+        .end();
+    style_surface(&mut decl, bg, border, t.radius_xs);
+    clay.with(&decl, |clay| {
+        text_nowrap(clay, label, FONT_SANS_BOLD, t.font_2xs, fg);
+    });
+}
+
+/// Two-tone split key-value telemetry chip (`[KEY | VALUE]`), e.g. `OBR | 1k8+2` or `RED | 3`.
+/// Safe to call repeatedly inside loops.
+pub fn ui_kv_chip<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &UiContext<'render>,
+    key: &'render str,
+    value: &'render str,
+    tone: Tone,
+) {
+    let t = ctx.theme;
+    let pal = t.palette(tone);
+
+    let mut outer = Declaration::new();
+    outer
+        .layout()
+        .child_alignment(align_center())
+        .direction(LayoutDirection::LeftToRight)
+        .end();
+    style_surface(
+        &mut outer,
+        t.bg_sunken,
+        Some((pal.border, t.border_thin)),
+        t.radius_xs,
+    );
+
+    clay.with(&outer, |clay| {
+        let mut key_box = Declaration::new();
+        key_box
+            .layout()
+            .padding(Padding::new(t.space_xs, t.space_xs, t.badge_pad_y, t.badge_pad_y))
+            .child_alignment(align_center())
+            .end()
+            .background_color(t.bg_sunken);
+        clay.with(&key_box, |clay| {
+            text_nowrap(clay, key, FONT_SANS_BOLD, t.font_2xs, t.text_muted);
+        });
+
+        let mut val_box = Declaration::new();
+        val_box
+            .layout()
+            .padding(Padding::new(t.space_xs, t.space_xs, t.badge_pad_y, t.badge_pad_y))
+            .child_alignment(align_center())
+            .end()
+            .background_color(pal.bg_subtle);
+        clay.with(&val_box, |clay| {
+            text_nowrap(clay, value, FONT_MONO, t.font_2xs, pal.text_bright);
+        });
+    });
+}
+
+/// Discrete segmented pip/charge bar (`■ ■ ■ □ □`) for charges, armor segments, or kit budgets.
+pub fn ui_pip_bar<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &UiContext<'render>,
+    filled: u32,
+    total: u32,
+    tone: Tone,
+) {
+    const MAX_PIPS: u32 = 8;
+    let t = ctx.theme;
+    let pal = t.palette(tone);
+    let count = total.clamp(1, MAX_PIPS);
+    let lit = if total > MAX_PIPS {
+        ((u64::from(filled) * u64::from(count) + u64::from(total) / 2) / u64::from(total)) as u32
+    } else {
+        filled.min(count)
+    };
+
+    let mut row = Declaration::new();
+    row.layout()
+        .child_gap(t.pip_gap)
+        .child_alignment(align_center())
+        .direction(LayoutDirection::LeftToRight)
+        .end();
+    clay.with(&row, |clay| {
+        for i in 0..count {
+            let mut pip = Declaration::new();
+            pip.layout()
+                .width(fixed!(t.pip_w))
+                .height(fixed!(t.pip_h))
+                .end();
+            if i < lit {
+                style_surface(&mut pip, pal.fill_hover, Some((pal.border, t.border_thin)), t.radius_xs);
+            } else {
+                style_surface(&mut pip, t.bg_sunken, Some((t.border_subtle, t.border_thin)), t.radius_xs);
+            }
+            clay.with(&pip, |_| {});
+        }
+    });
+}
+
+/// Crisp category emblem tile (`size × size`) housing a real vector SVG [`IconId`].
+#[allow(clippy::too_many_arguments)]
+pub fn ui_emblem<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    id_prefix: &'static str,
+    index: u32,
+    icon: IconId,
+    tone: Tone,
+    size: f32,
+) {
+    let t = ctx.theme;
+    let pal = t.palette(tone);
+    let icon_size = (size * 0.56).round().max(12.0);
+
+    let mut tile = Declaration::new();
+    tile.layout()
+        .width(fixed!(size))
+        .height(fixed!(size))
+        .child_alignment(align_center())
+        .end();
+    style_surface(
+        &mut tile,
+        pal.bg_subtle,
+        Some((pal.border, t.border_thin)),
+        t.radius_sm,
+    );
+
+    clay.with(&tile, |clay| {
+        ui_icon(clay, ctx, id_prefix, index, icon, icon_size, pal.text_bright);
     });
 }
 

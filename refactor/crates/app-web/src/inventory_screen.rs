@@ -18,6 +18,7 @@ use ui_kit::{
         SliderState, ui_button, ui_checkbox, ui_slider,
     },
     display::{ProgressBarConfig, ui_progress_bar},
+    icons::{IconId, ui_icon},
     inputs::{
         SelectConfig, SelectState, StepperAction, StepperConfig, StepperSize, TextAreaConfig,
         TextInputConfig, ui_select, ui_stepper, ui_text_area, ui_text_input,
@@ -27,10 +28,15 @@ use ui_kit::{
         ui_section_header, ui_text, ui_text_nowrap,
     },
     overlays::{ModalConfig, ModalSize, ui_modal},
-    theme::{FONT_MONO, FONT_SANS, FONT_SANS_BOLD, Tone},
+    theme::{FONT_MONO, FONT_SANS, FONT_SANS_BOLD, ItemTone, Tone},
 };
 
-use crate::economy_bar::{EconomyBarStrings, render_economy_bar, render_tag_pill};
+use crate::{
+    economy_bar::{EconomyBarStrings, render_economy_bar, render_tag_pill},
+    item_components::{
+        FormattedActionCard, format_cards_count, item_category_visual, render_action_card_grid,
+    },
+};
 
 const WIDE_LAYOUT_THRESHOLD: f32 = 1220.0;
 const CENTERED_CONTENT_FRAC: f32 = 0.88;
@@ -41,6 +47,13 @@ const DRAG_THRESHOLD_PX: f32 = 6.0;
 const DRAG_GHOST_Z: i16 = 160;
 const DRAG_GHOST_OFFSET_X: f32 = 14.0;
 const DRAG_GHOST_OFFSET_Y: f32 = 14.0;
+const DROP_EDGE_FRAC: f32 = 0.28;
+const DROP_LINE_H: f32 = 3.0;
+const DROP_LINE_OFFSET_Y: f32 = 2.0;
+const DROP_LINE_Z: i16 = 150;
+const INV_ROW_MIN_H: f32 = 42.0;
+const INV_ICON_SM: f32 = 14.0;
+const INV_ICON_MD: f32 = 16.0;
 
 pub const FIELD_CAT_NAME: &str = "inv-cat-name";
 pub const FIELD_CAT_LIMIT: &str = "inv-cat-limit";
@@ -70,13 +83,6 @@ static_id_table!(INV_MERGE_IDS, "inv-merge-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 
 static_id_table!(INV_USE_IDS, "inv-use-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47);
 static_id_table!(INV_EDIT_IDS, "inv-edit-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47);
 static_id_table!(INV_DEL_IDS, "inv-del-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47);
-static_id_table!(INV_UP_IDS, "inv-up-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47);
-static_id_table!(INV_DN_IDS, "inv-dn-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47);
-static_id_table!(INV_MV_EQ_IDS, "inv-mveq-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47);
-static_id_table!(INV_MV_BP_IDS, "inv-mvbp-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47);
-static_id_table!(INV_MV_BK_IDS, "inv-mvbk-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47);
-static_id_table!(INV_MV_QV_IDS, "inv-mvqv-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47);
-static_id_table!(INV_MV_ST_IDS, "inv-mvst-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47);
 
 const CUSTOM_CAT_LIMIT_IDS: [&str; MAX_CUSTOM_CATS] = [
     "inv-cat-lim-0", "inv-cat-lim-1", "inv-cat-lim-2", "inv-cat-lim-3", "inv-cat-lim-4",
@@ -528,6 +534,17 @@ impl ItemEditorModalState {
     }
 }
 
+/// Drop zone relative to a hovered item card during drag-and-drop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ItemDropZone {
+    /// Top edge / gap above the card: insert directly before this item.
+    Before,
+    /// Middle of the card: swap places (and sections if different).
+    Swap,
+    /// Bottom edge / gap below the card: insert directly after this item.
+    After,
+}
+
 /// Active pointer drag state for moving items between sections or swapping two items.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InventoryDragState {
@@ -591,7 +608,7 @@ pub enum InventoryUiAction {
     FinishDrop {
         dragged_id: u64,
         from_location: ItemLocation,
-        target_item: Option<u64>,
+        target_item: Option<(u64, ItemDropZone)>,
         target_section: Option<ItemLocation>,
     },
     CancelDrag,
@@ -624,11 +641,13 @@ struct FormattedInvCard {
     id: u64,
     name: String,
     qty_badge: String,
-    category_label: &'static str,
-    category_tone: Tone,
+    icon: IconId,
+    item_tone: ItemTone,
+    cards_count_label: String,
     space_label: String,
     description_bullets: Vec<String>,
     modifier_chips: Vec<String>,
+    actions: Vec<FormattedActionCard>,
     location: ItemLocation,
     is_wearable: bool,
     is_worn: bool,
@@ -637,8 +656,6 @@ struct FormattedInvCard {
     merge_label: String,
     is_consumable: bool,
     is_repair_kit: bool,
-    prev_id: Option<u64>,
-    next_id: Option<u64>,
 }
 
 struct FormattedSection {
@@ -665,8 +682,6 @@ pub struct InventoryScreenStrings {
     pockets_badge: Option<(String, Tone)>,
     worn_items: Vec<FormattedInvCard>,
     sections: Vec<FormattedSection>,
-    custom_destinations: Vec<(u64, String, usize)>,
-    quiver_visible: bool,
     split_keep_label: String,
     split_new_label: String,
     split_amount_text: String,
@@ -683,26 +698,7 @@ fn format_compact_f64(v: f64) -> String {
     }
 }
 
-fn item_tone(cat: ItemCategory) -> Tone {
-    match cat {
-        ItemCategory::Melee | ItemCategory::Ranged => Tone::Rose,
-        ItemCategory::Ammo => Tone::Orange,
-        ItemCategory::Shield | ItemCategory::Armor => Tone::Sky,
-        ItemCategory::Clothing | ItemCategory::Container => Tone::Teal,
-        ItemCategory::RepairKit => Tone::Amber,
-        ItemCategory::Consumable | ItemCategory::Supply => Tone::Emerald,
-        ItemCategory::MagicStone => Tone::Purple,
-        ItemCategory::Misc => Tone::Neutral,
-    }
-}
-
-fn build_card(
-    engine: &GameEngine,
-    item: &InventoryItem,
-    slot_idx: usize,
-    prev_id: Option<u64>,
-    next_id: Option<u64>,
-) -> FormattedInvCard {
+fn build_card(engine: &GameEngine, item: &InventoryItem, slot_idx: usize) -> FormattedInvCard {
     let peers = engine.mergeable_peer_ids(item.id);
     let merge_target_peer = peers.first().copied();
     let merge_label = if item.is_repair_kit() {
@@ -712,17 +708,19 @@ fn build_card(
     };
     let qty_badge = if let Some(silver) = item.repair_kit_silver {
         format!("{silver} Ag")
+    } else if item.quantity > 1 {
+        format!("×{}", item.quantity)
     } else {
-        format!("x{}", item.quantity)
+        String::new()
     };
     let space_label = if item.location == ItemLocation::Worn {
         if item.armor_tier.is_some() {
-            "1 slot zbroi".to_string()
+            "1 slot".to_string()
         } else {
-            "Założone (0 wagi)".to_string()
+            "—".to_string()
         }
     } else {
-        format!("Masa: {}", format_compact_f64(item.total_space()))
+        format_compact_f64(item.total_space())
     };
     let description_bullets = item
         .description
@@ -738,17 +736,26 @@ fn build_card(
             format!("{:?}: {sign}{}", m.stat, format_compact_f64(m.value))
         })
         .collect();
+    let (icon, item_tone) = item_category_visual(item.category, item.space_taken);
+    let actions: Vec<FormattedActionCard> = item
+        .actions
+        .iter()
+        .map(FormattedActionCard::from_action)
+        .collect();
+    let cards_count_label = format_cards_count(actions.len());
 
     FormattedInvCard {
         slot_idx,
         id: item.id,
         name: item.name.clone(),
         qty_badge,
-        category_label: item.category.display_name(),
-        category_tone: item_tone(item.category),
+        icon,
+        item_tone,
+        cards_count_label,
         space_label,
         description_bullets,
         modifier_chips,
+        actions,
         location: item.location,
         is_wearable: item.is_wearable(),
         is_worn: item.location == ItemLocation::Worn,
@@ -757,8 +764,6 @@ fn build_card(
         merge_label,
         is_consumable: item.consumable.is_some(),
         is_repair_kit: item.is_repair_kit(),
-        prev_id,
-        next_id,
     }
 }
 
@@ -788,34 +793,15 @@ impl InventoryScreenStrings {
             None
         };
 
-        self.quiver_visible = spaces.quiver.visible;
-        self.custom_destinations = engine
-            .custom_categories
-            .iter()
-            .enumerate()
-            .take(MAX_CUSTOM_CATS)
-            .map(|(idx, c)| (c.id, c.name.clone(), idx))
-            .collect();
-
         let mut next_slot = 0usize;
         let mut collect_loc = |loc: ItemLocation| -> Vec<FormattedInvCard> {
-            let ids: Vec<u64> = engine
-                .inventory
-                .iter()
-                .filter(|i| i.location == loc)
-                .map(|i| i.id)
-                .collect();
             let mut out = Vec::new();
-            for (pos, id) in ids.iter().enumerate() {
+            for item in engine.inventory.iter().filter(|i| i.location == loc) {
                 if next_slot >= MAX_INV_SLOTS {
                     break;
                 }
-                if let Some(item) = engine.inventory.iter().find(|i| i.id == *id) {
-                    let prev_id = if pos > 0 { Some(ids[pos - 1]) } else { None };
-                    let next_id = ids.get(pos + 1).copied();
-                    out.push(build_card(engine, item, next_slot, prev_id, next_id));
-                    next_slot += 1;
-                }
+                out.push(build_card(engine, item, next_slot));
+                next_slot += 1;
             }
             out
         };
@@ -982,7 +968,7 @@ impl InventoryScreenStrings {
 
 #[derive(Default)]
 struct DragHoverTracker<'render> {
-    hovered_item: Option<(u64, &'render str)>,
+    hovered_item: Option<(u64, &'render str, ItemDropZone)>,
     hovered_section: Option<(ItemLocation, &'render str)>,
 }
 
@@ -1128,7 +1114,7 @@ pub fn render_inventory_screen<'clay: 'render, 'render>(
             actions_out.push(InventoryUiAction::FinishDrop {
                 dragged_id: drag.item_id,
                 from_location: drag.from_location,
-                target_item: tracker.hovered_item.map(|(id, _)| id),
+                target_item: tracker.hovered_item.map(|(id, _, zone)| (id, zone)),
                 target_section: tracker.hovered_section.map(|(loc, _)| loc),
             });
         } else {
@@ -1145,23 +1131,27 @@ fn render_drag_ghost<'clay: 'render, 'render>(
     tracker: &DragHoverTracker<'render>,
 ) {
     let t = ctx.theme;
-    let (hint_text, hint_tone): (&'render str, Tone) =
-        if let Some((_, target_name)) = tracker.hovered_item {
-            (target_name, Tone::Emerald)
+    let (prefix, hint_text, hint_tone): (&'static str, &'render str, Tone) =
+        if let Some((_, target_name, zone)) = tracker.hovered_item {
+            match zone {
+                ItemDropZone::Swap => ("⇄", target_name, Tone::Emerald),
+                ItemDropZone::Before => ("↳ Przed:", target_name, Tone::Amber),
+                ItemDropZone::After => ("↳ Po:", target_name, Tone::Amber),
+            }
         } else if let Some((loc, sec_title)) = tracker.hovered_section {
             if loc == drag.from_location {
-                ("", Tone::Primary)
+                ("", "", Tone::Primary)
             } else if loc == ItemLocation::Worn {
                 if drag.is_wearable {
-                    ("Załóż na siebie", Tone::Sky)
+                    ("→", "Załóż na siebie", Tone::Sky)
                 } else {
-                    ("Nie można założyć", Tone::Rose)
+                    ("×", "Nie można założyć", Tone::Rose)
                 }
             } else {
-                (sec_title, Tone::Amber)
+                ("→", sec_title, Tone::Amber)
             }
         } else {
-            ("", Tone::Primary)
+            ("", "", Tone::Primary)
         };
 
     let pal = t.palette(hint_tone);
@@ -1211,11 +1201,6 @@ fn render_drag_ghost<'clay: 'render, 'render>(
             t.text_primary,
         );
         if !hint_text.is_empty() {
-            let prefix = if tracker.hovered_item.is_some() {
-                "⇄"
-            } else {
-                "→"
-            };
             ui_text_nowrap(clay, prefix, FONT_MONO, t.font_xs, pal.text_bright);
             ui_text_nowrap(clay, hint_text, FONT_SANS_BOLD, t.font_xs, pal.text_bright);
         }
@@ -1557,14 +1542,47 @@ fn render_item_card<'clay: 'render, 'render>(
         .drag
         .as_ref()
         .is_some_and(|d| d.active && d.item_id == card.id);
-    let is_other_drag_hover = ui
-        .drag
-        .as_ref()
-        .is_some_and(|d| d.item_id != card.id && clay.pointer_over(card_box_id));
-    if is_other_drag_hover {
-        tracker.hovered_item = Some((card.id, card.name.as_str()));
+    let drop_zone = if tracker.hovered_item.is_none()
+        && ui.drag.as_ref().is_some_and(|d| d.item_id != card.id)
+    {
+        clay.bounding_box(card_box_id).and_then(|bbox| {
+            let gap_half = f32::from(t.space_sm) * 0.5;
+            let mx = ctx.input.mouse_x;
+            let my = ctx.input.mouse_y;
+            if mx < bbox.x || mx > bbox.x + bbox.width || bbox.height <= 0.0 {
+                return None;
+            }
+            let top_split = bbox.y + bbox.height * DROP_EDGE_FRAC;
+            let bot_split = bbox.y + bbox.height * (1.0 - DROP_EDGE_FRAC);
+            if my >= bbox.y - gap_half && my < top_split {
+                Some(ItemDropZone::Before)
+            } else if my > bot_split && my <= bbox.y + bbox.height + gap_half {
+                Some(ItemDropZone::After)
+            } else if my >= bbox.y && my <= bbox.y + bbox.height {
+                Some(ItemDropZone::Swap)
+            } else {
+                None
+            }
+        })
+    } else {
+        None
+    };
+    if let Some(zone) = drop_zone {
+        tracker.hovered_item = Some((card.id, card.name.as_str(), zone));
     }
-    let highlight_swap = ui.drag.as_ref().is_some_and(|d| d.active) && is_other_drag_hover;
+    let active_drag = ui.drag.as_ref().is_some_and(|d| d.active);
+    let highlight_swap = active_drag && drop_zone == Some(ItemDropZone::Swap);
+    let show_insert_line = if active_drag {
+        match drop_zone {
+            Some(ItemDropZone::Before) => Some(false),
+            Some(ItemDropZone::After) => Some(true),
+            _ => None,
+        }
+    } else {
+        None
+    };
+
+    let shade = t.item_shade(card.item_tone);
 
     let mut box_decl = Declaration::new();
     box_decl
@@ -1573,15 +1591,16 @@ fn render_item_card<'clay: 'render, 'render>(
         .width(grow!())
         .direction(LayoutDirection::TopToBottom)
         .end()
+        .corner_radius()
+        .all(t.radius_sm)
+        .end()
         .border()
         .color(if highlight_swap {
             t.palette(Tone::Emerald).border
         } else if is_drag_source {
             t.palette(Tone::Primary).border
-        } else if card.is_worn {
-            t.palette(Tone::Sky).border
         } else if expanded {
-            t.palette(Tone::Amber).border
+            t.border_strong
         } else {
             t.border_subtle
         })
@@ -1591,9 +1610,38 @@ fn render_item_card<'clay: 'render, 'render>(
             t.border_thin
         })
         .end()
-        .background_color(t.bg_sunken);
+        .background_color(t.bg_panel);
 
     clay.with(&box_decl, |clay| {
+        if let Some(after) = show_insert_line {
+            let line_id = clay.id("inv-drop-line");
+            ctx.register_meta(line_id, Some(ElementMeta::new("inv-drop-line", "presentation")));
+            let (attach_pt, offset_y) = if after {
+                (FloatingAttachPointType::LeftBottom, DROP_LINE_OFFSET_Y)
+            } else {
+                (FloatingAttachPointType::LeftTop, -DROP_LINE_OFFSET_Y)
+            };
+            let line_tone = if card.is_worn { Tone::Sky } else { Tone::Amber };
+            let mut line = Declaration::new();
+            line.id(line_id)
+                .layout()
+                .width(grow!())
+                .height(fixed!(DROP_LINE_H))
+                .end()
+                .corner_radius()
+                .all(t.radius_xs)
+                .end()
+                .background_color(t.palette(line_tone).border)
+                .floating()
+                .attach_to(FloatingAttachToElement::Parent)
+                .attach_points(attach_pt, attach_pt)
+                .offset(Vector2::new(0.0, offset_y))
+                .z_index(DROP_LINE_Z)
+                .pointer_capture_mode(PointerCaptureMode::Passthrough)
+                .end();
+            clay.with(&line, |_| {});
+        }
+
         let hdr_id = clay.id(hdr_str);
         ctx.register_meta(hdr_id, Some(ElementMeta::new(hdr_str, "button")));
         let interactive = ctx.can_interact(true);
@@ -1603,13 +1651,20 @@ fn render_item_card<'clay: 'render, 'render>(
         hdr.id(hdr_id)
             .layout()
             .width(grow!())
-            .padding(Padding::new(t.space_sm, t.space_sm, t.space_xs, t.space_xs))
+            .height(fixed!(INV_ROW_MIN_H))
+            .padding(Padding::new(t.space_sm, t.space_md, 0, 0))
             .child_gap(t.space_sm)
             .child_alignment(Alignment::new(
                 LayoutAlignmentX::Left,
                 LayoutAlignmentY::Center,
             ))
             .direction(LayoutDirection::LeftToRight)
+            .end()
+            .corner_radius()
+            .top_left(t.radius_sm)
+            .top_right(t.radius_sm)
+            .bottom_left(if expanded { 0.0 } else { t.radius_sm })
+            .bottom_right(if expanded { 0.0 } else { t.radius_sm })
             .end()
             .background_color(if highlight_swap {
                 t.palette(Tone::Emerald).bg_subtle
@@ -1618,7 +1673,7 @@ fn render_item_card<'clay: 'render, 'render>(
             } else if hovered {
                 t.row_hover
             } else {
-                t.bg_elevated
+                t.bg_panel
             });
 
         let mut start_drag = false;
@@ -1626,27 +1681,72 @@ fn render_item_card<'clay: 'render, 'render>(
             if interactive && clay.hovered() && ctx.input.pressed && ui.drag.is_none() {
                 start_drag = true;
             }
-            ui_text_nowrap(clay, "⠿", FONT_MONO, t.font_xs, t.text_muted);
-            ui_text_nowrap(
+            ui_icon(
                 clay,
-                if expanded { "▼" } else { "▶" },
-                FONT_MONO,
-                t.font_2xs,
-                t.palette(Tone::Amber).text,
+                ctx,
+                "inv-grip",
+                card.slot_idx as u32 + 1,
+                IconId::Grip,
+                INV_ICON_SM,
+                t.text_disabled,
+            );
+            ui_icon(
+                clay,
+                ctx,
+                "inv-ico",
+                card.slot_idx as u32 + 1,
+                card.icon,
+                INV_ICON_MD,
+                shade.icon_fg,
             );
             ui_grow(clay, |clay| {
-                ui_row_center(clay, t.space_xs, |clay| {
-                    ui_text_nowrap(clay, card.name.as_str(), FONT_SANS_BOLD, t.font_sm, t.text_primary);
-                    render_tag_pill(clay, ctx, card.qty_badge.as_str(), Tone::Amber);
-                    render_tag_pill(clay, ctx, card.category_label, card.category_tone);
+                ui_row_center(clay, t.space_sm, |clay| {
+                    ui_text_nowrap(
+                        clay,
+                        card.name.as_str(),
+                        FONT_SANS_BOLD,
+                        t.font_sm,
+                        t.text_primary,
+                    );
+                    if !card.qty_badge.is_empty() {
+                        ui_text_nowrap(
+                            clay,
+                            card.qty_badge.as_str(),
+                            FONT_MONO,
+                            t.font_xs,
+                            t.text_secondary,
+                        );
+                    }
+                    if !card.cards_count_label.is_empty() {
+                        ui_text_nowrap(
+                            clay,
+                            card.cards_count_label.as_str(),
+                            FONT_SANS,
+                            t.font_2xs,
+                            t.text_muted,
+                        );
+                    }
                 });
             });
             ui_text_nowrap(
                 clay,
                 card.space_label.as_str(),
                 FONT_MONO,
-                t.font_2xs,
-                t.text_secondary,
+                t.font_xs,
+                t.text_muted,
+            );
+            ui_icon(
+                clay,
+                ctx,
+                "inv-chev",
+                card.slot_idx as u32 + 1,
+                if expanded {
+                    IconId::ChevronDown
+                } else {
+                    IconId::ChevronRight
+                },
+                INV_ICON_SM,
+                t.text_muted,
             );
         });
         if start_drag {
@@ -1664,18 +1764,32 @@ fn render_item_card<'clay: 'render, 'render>(
             body.id(clay.id_index("inv-card-body", card.slot_idx as u32 + 1))
                 .layout()
                 .width(grow!())
-                .padding(Padding::all(t.space_sm))
-                .child_gap(t.space_xs)
+                .padding(Padding::all(t.space_md))
+                .child_gap(t.space_sm)
                 .direction(LayoutDirection::TopToBottom)
+                .end()
+                .corner_radius()
+                .bottom_left(t.radius_sm)
+                .bottom_right(t.radius_sm)
                 .end()
                 .border()
                 .color(t.border_subtle)
                 .top(t.border_thin)
-                .end();
+                .end()
+                .background_color(t.bg_sunken);
 
             clay.with(&body, |clay| {
+                if !card.actions.is_empty() {
+                    render_action_card_grid(
+                        clay,
+                        ctx,
+                        "inv-act",
+                        (card.slot_idx as u32 + 1) * 32,
+                        &card.actions,
+                    );
+                }
                 for b in &card.description_bullets {
-                    ui_text(clay, b.as_str(), FONT_SANS, t.font_xs, t.text_secondary);
+                    ui_text(clay, b.as_str(), FONT_SANS, t.font_sm, t.text_primary);
                 }
 
                 if !card.modifier_chips.is_empty() {
@@ -1686,7 +1800,7 @@ fn render_item_card<'clay: 'render, 'render>(
                     });
                 }
 
-                // Primary action row: Equip/Unequip, Split, Merge, Use/Repair, Reorder, Edit, Drop
+                // Action bar: gameplay actions on the left, management (Edit / Drop) neatly on the right
                 ui_row_center(clay, t.space_xs, |clay| {
                     if card.is_worn {
                         if ui_button(
@@ -1717,6 +1831,40 @@ fn render_item_card<'clay: 'render, 'render>(
                     {
                         actions_out.push(InventoryUiAction::Command(GameCommand::EquipItem {
                             id: card.id,
+                        }));
+                    }
+
+                    if card.is_repair_kit
+                        && strings.armor_damaged
+                        && ui_button(
+                            clay,
+                            ctx,
+                            &ButtonConfig {
+                                style: ButtonStyle::Solid(Tone::Amber),
+                                size: ButtonSize::Sm,
+                                meta: Some(ElementMeta::new(INV_USE_IDS[card.slot_idx], "button")),
+                                ..ButtonConfig::new(INV_USE_IDS[card.slot_idx], "Napraw zbroję")
+                            },
+                        )
+                    {
+                        actions_out.push(InventoryUiAction::Command(
+                            GameCommand::RepairFullArmorWithKit { kit_id: card.id },
+                        ));
+                    } else if card.is_consumable
+                        && ui_button(
+                            clay,
+                            ctx,
+                            &ButtonConfig {
+                                style: ButtonStyle::Solid(Tone::Emerald),
+                                size: ButtonSize::Sm,
+                                meta: Some(ElementMeta::new(INV_USE_IDS[card.slot_idx], "button")),
+                                ..ButtonConfig::new(INV_USE_IDS[card.slot_idx], "Użyj")
+                            },
+                        )
+                    {
+                        actions_out.push(InventoryUiAction::Command(GameCommand::UseItem {
+                            id: card.id,
+                            heal_override: None,
                         }));
                     }
 
@@ -1756,81 +1904,13 @@ fn render_item_card<'clay: 'render, 'render>(
                         }));
                     }
 
-                    if card.is_repair_kit
-                        && strings.armor_damaged
-                        && ui_button(
-                            clay,
-                            ctx,
-                            &ButtonConfig {
-                                style: ButtonStyle::Solid(Tone::Amber),
-                                size: ButtonSize::Sm,
-                                meta: Some(ElementMeta::new(INV_USE_IDS[card.slot_idx], "button")),
-                                ..ButtonConfig::new(INV_USE_IDS[card.slot_idx], "Napraw zbroję")
-                            },
-                        )
-                    {
-                        actions_out.push(InventoryUiAction::Command(
-                            GameCommand::RepairFullArmorWithKit { kit_id: card.id },
-                        ));
-                    } else if card.is_consumable
-                        && ui_button(
-                            clay,
-                            ctx,
-                            &ButtonConfig {
-                                style: ButtonStyle::Solid(Tone::Emerald),
-                                size: ButtonSize::Sm,
-                                meta: Some(ElementMeta::new(INV_USE_IDS[card.slot_idx], "button")),
-                                ..ButtonConfig::new(INV_USE_IDS[card.slot_idx], "Użyj")
-                            },
-                        )
-                    {
-                        actions_out.push(InventoryUiAction::Command(GameCommand::UseItem {
-                            id: card.id,
-                            heal_override: None,
-                        }));
-                    }
-
-                    if let Some(prev) = card.prev_id
-                        && ui_button(
-                            clay,
-                            ctx,
-                            &ButtonConfig {
-                                style: ButtonStyle::Ghost,
-                                size: ButtonSize::Sm,
-                                meta: Some(ElementMeta::new(INV_UP_IDS[card.slot_idx], "button")),
-                                ..ButtonConfig::new(INV_UP_IDS[card.slot_idx], "▲")
-                            },
-                        )
-                    {
-                        actions_out.push(InventoryUiAction::Command(GameCommand::SwapItems {
-                            first_id: card.id,
-                            second_id: prev,
-                        }));
-                    }
-
-                    if let Some(next) = card.next_id
-                        && ui_button(
-                            clay,
-                            ctx,
-                            &ButtonConfig {
-                                style: ButtonStyle::Ghost,
-                                size: ButtonSize::Sm,
-                                meta: Some(ElementMeta::new(INV_DN_IDS[card.slot_idx], "button")),
-                                ..ButtonConfig::new(INV_DN_IDS[card.slot_idx], "▼")
-                            },
-                        )
-                    {
-                        actions_out.push(InventoryUiAction::Command(GameCommand::SwapItems {
-                            first_id: card.id,
-                            second_id: next,
-                        }));
-                    }
+                    ui_grow(clay, |_| {});
 
                     if ui_button(
                         clay,
                         ctx,
                         &ButtonConfig {
-                            style: ButtonStyle::Outline(Tone::Sky),
+                            style: ButtonStyle::Outline(Tone::Neutral),
                             size: ButtonSize::Sm,
                             meta: Some(ElementMeta::new(INV_EDIT_IDS[card.slot_idx], "button")),
                             ..ButtonConfig::new(INV_EDIT_IDS[card.slot_idx], "Edytuj")
@@ -1854,97 +1934,9 @@ fn render_item_card<'clay: 'render, 'render>(
                         }));
                     }
                 });
-
-                // Move-to-section strip (0 AP!)
-                ui_row_center(clay, t.space_2xs, |clay| {
-                    ui_text_nowrap(clay, "Przenieś:", FONT_SANS, t.font_2xs, t.text_muted);
-                    let built_in_moves: [(ItemLocation, &str, &'static str); 5] = [
-                        (ItemLocation::Equipped, "Podręczne", INV_MV_EQ_IDS[card.slot_idx]),
-                        (ItemLocation::Backpack, "Plecak", INV_MV_BP_IDS[card.slot_idx]),
-                        (ItemLocation::Back, "Plecy", INV_MV_BK_IDS[card.slot_idx]),
-                        (ItemLocation::Quiver, "Kołczan", INV_MV_QV_IDS[card.slot_idx]),
-                        (ItemLocation::Stash, "Schowek", INV_MV_ST_IDS[card.slot_idx]),
-                    ];
-                    for (dest, label, btn_id) in built_in_moves {
-                        if dest == card.location {
-                            continue;
-                        }
-                        if dest == ItemLocation::Quiver && !strings.quiver_visible {
-                            continue;
-                        }
-                        if ui_button(
-                            clay,
-                            ctx,
-                            &ButtonConfig {
-                                style: ButtonStyle::Outline(Tone::Neutral),
-                                size: ButtonSize::Sm,
-                                meta: Some(ElementMeta::new(btn_id, "button")),
-                                ..ButtonConfig::new(btn_id, label)
-                            },
-                        ) {
-                            actions_out.push(InventoryUiAction::Command(GameCommand::MoveItem {
-                                id: card.id,
-                                destination: dest,
-                            }));
-                        }
-                    }
-                    for (cid, cname, cidx) in &strings.custom_destinations {
-                        let dest = ItemLocation::Custom { id: *cid };
-                        if dest == card.location {
-                            continue;
-                        }
-                        let btn_idx = (card.slot_idx as u32 + 1) * 32 + (*cidx as u32 + 1);
-                        if render_indexed_move_btn(clay, ctx, btn_idx, cname.as_str()) {
-                            actions_out.push(InventoryUiAction::Command(GameCommand::MoveItem {
-                                id: card.id,
-                                destination: dest,
-                            }));
-                        }
-                    }
-                });
             });
         }
     });
-}
-
-fn render_indexed_move_btn<'clay: 'render, 'render>(
-    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
-    ctx: &UiContext<'render>,
-    index: u32,
-    label: &'render str,
-) -> bool {
-    let t = ctx.theme;
-    let pal = t.palette(Tone::Purple);
-    let id = clay.id_index("inv-mvcat", index);
-    let interactive = ctx.can_interact(true);
-    let hovered = interactive && clay.pointer_over(id);
-
-    let mut decl = Declaration::new();
-    decl.id(id)
-        .layout()
-        .padding(Padding::new(t.space_sm, t.space_sm, t.space_2xs, t.space_2xs))
-        .child_alignment(Alignment::new(
-            LayoutAlignmentX::Center,
-            LayoutAlignmentY::Center,
-        ))
-        .end()
-        .corner_radius()
-        .all(t.radius_sm)
-        .end()
-        .border()
-        .color(pal.border)
-        .all_directions(t.border_thin)
-        .end()
-        .background_color(if hovered { pal.bg_subtle } else { t.bg_elevated });
-
-    let mut clicked = false;
-    clay.with(&decl, |clay| {
-        if interactive && clay.hovered() && ctx.input.pressed {
-            clicked = true;
-        }
-        ui_text_nowrap(clay, label, FONT_SANS_BOLD, t.font_xs, pal.text_bright);
-    });
-    clicked
 }
 
 /// Renders active Inventory modals (Split, Custom Category/Limit, Item Editor) in the overlay pass.
