@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use clay_layout::{
     ClayLayoutScope, Declaration, fixed, grow,
-    layout::{Alignment, LayoutAlignmentX, LayoutAlignmentY, LayoutDirection, Padding, Sizing},
+    layout::LayoutDirection,
 };
 use game_core::{
     GameCommand, GameEngine, ItemCategory, ItemTemplate, Payment, ShopTab,
@@ -13,29 +13,26 @@ use ui_kit::{
     controls::{
         ButtonConfig, ButtonSize, ButtonStyle, CheckboxConfig, ui_button, ui_checkbox,
     },
-    icons::{IconId, ui_icon},
+    display::{ChipStyle, ui_chip},
+    icons::IconId,
     inputs::{StepperAction, StepperConfig, StepperSize, TextInputConfig, ui_stepper, ui_text_input},
     layout::{
-        CardConfig, SectionHeaderConfig, ui_card, ui_col, ui_divider, ui_grow, ui_row_center,
-        ui_section_header, ui_text, ui_text_nowrap,
+        CardConfig, PageContainerConfig, SectionHeaderConfig, StripCardConfig, ui_card, ui_col,
+        ui_divider, ui_grow, ui_page_container, ui_row_center, ui_section_header, ui_strip_card,
+        ui_text, ui_text_nowrap,
     },
     overlays::{ModalConfig, ModalSize, TabItem, TabStyle, TabsConfig, ui_modal, ui_tabs},
     theme::{FONT_MONO, FONT_SANS, FONT_SANS_BOLD, ItemTone, Tone},
 };
 
 use crate::{
-    economy_bar::{EconomyBarStrings, render_economy_bar, render_tag_pill},
+    economy_bar::{EconomyBarStrings, render_economy_bar},
     item_components::{
-        FormattedActionCard, format_cards_count, item_category_visual, render_action_card_grid,
+        FormattedActionCard, ItemStripHeaderSpec, format_cards_count, format_compact_f64,
+        item_category_visual, render_action_card_grid, render_item_strip_header,
     },
 };
 
-const SHOP_ROW_MIN_H: f32 = 42.0;
-const SHOP_ICON_SM: f32 = 14.0;
-const SHOP_ICON_MD: f32 = 16.0;
-
-const WIDE_LAYOUT_THRESHOLD: f32 = 1220.0;
-const CENTERED_CONTENT_FRAC: f32 = 0.88;
 const SEARCH_INPUT_W: f32 = 280.0;
 const COIN_INPUT_W: f32 = 110.0;
 const DEFAULT_REPAIR_BUDGET: u32 = 100;
@@ -290,15 +287,6 @@ pub struct ShopScreenStrings {
     pay_error: Option<String>,
 }
 
-fn format_compact_f64(v: f64) -> String {
-    if (v - v.round()).abs() < 1e-6 {
-        format!("{}", v.round() as i64)
-    } else {
-        let s = format!("{v:.2}");
-        s.trim_end_matches('0').trim_end_matches('.').to_string()
-    }
-}
-
 impl ShopScreenStrings {
     pub fn rebuild(&mut self, engine: &GameEngine, ui: &ShopScreenState) {
         self.economy.rebuild(engine);
@@ -430,40 +418,18 @@ pub fn render_shop_screen<'clay: 'render, 'render>(
     actions_out: &mut Vec<ShopUiAction>,
 ) {
     let t = ctx.theme;
-    let content_width = if ctx.input.width >= WIDE_LAYOUT_THRESHOLD {
-        Sizing::Percent(CENTERED_CONTENT_FRAC)
-    } else {
-        grow!()
+    let page_cfg = PageContainerConfig {
+        id: Some("shop-screen-col"),
+        ..PageContainerConfig::column(t.space_lg)
     };
+    ui_page_container(clay, ctx, &page_cfg, |clay, ctx| {
+        let mut eco_cmds = Vec::new();
+        render_economy_bar(clay, ctx, engine, &strings.economy, &mut eco_cmds);
+        for c in eco_cmds {
+            actions_out.push(ShopUiAction::Command(c));
+        }
 
-    let mut center_wrap = Declaration::new();
-    center_wrap
-        .layout()
-        .width(grow!())
-        .child_alignment(Alignment::new(
-            LayoutAlignmentX::Center,
-            LayoutAlignmentY::Top,
-        ))
-        .direction(LayoutDirection::TopToBottom)
-        .end();
-
-    clay.with(&center_wrap, |clay| {
-        let mut col = Declaration::new();
-        col.id(clay.id("shop-screen-col"))
-            .layout()
-            .width(content_width)
-            .child_gap(t.space_lg)
-            .direction(LayoutDirection::TopToBottom)
-            .end();
-
-        clay.with(&col, |clay| {
-            let mut eco_cmds = Vec::new();
-            render_economy_bar(clay, ctx, engine, &strings.economy, &mut eco_cmds);
-            for c in eco_cmds {
-                actions_out.push(ShopUiAction::Command(c));
-            }
-
-            ui_card(
+        ui_card(
                 clay,
                 ctx,
                 &CardConfig {
@@ -588,7 +554,6 @@ pub fn render_shop_screen<'clay: 'render, 'render>(
                     }
                 },
             );
-        });
     });
 }
 
@@ -635,181 +600,101 @@ fn render_shop_item_card<'clay: 'render, 'render>(
     let t = ctx.theme;
     let hdr_str = SHOP_ITEM_HDR_IDS[item.slot_idx];
     let buy_str = SHOP_BUY_BTN_IDS[item.slot_idx];
-    let shade = t.item_shade(item.item_tone);
+    let idx = item.slot_idx as u32 + 1;
 
-    let mut card = Declaration::new();
-    card.id(clay.id_index("shop-card", item.slot_idx as u32 + 1))
-        .layout()
-        .width(grow!())
-        .direction(LayoutDirection::TopToBottom)
-        .end()
-        .corner_radius()
-        .all(t.radius_sm)
-        .end()
-        .border()
-        .color(if expanded {
-            t.border_strong
-        } else {
-            t.border_subtle
-        })
-        .all_directions(t.border_thin)
-        .end()
-        .background_color(t.bg_panel);
+    let strip_cfg = StripCardConfig {
+        header_meta: Some(ElementMeta::new(hdr_str, "button")),
+        ..StripCardConfig::new(
+            clay.id_index("shop-card", idx),
+            clay.id(hdr_str),
+            clay.id_index("shop-body", idx),
+            expanded,
+            t,
+        )
+    };
 
-    clay.with(&card, |clay| {
-        // Clickable header row (Polished Wariant A)
-        let hdr_id = clay.id(hdr_str);
-        ctx.register_meta(hdr_id, Some(ElementMeta::new(hdr_str, "button")));
-        let interactive = ctx.can_interact(true);
-        let hovered = interactive && clay.pointer_over(hdr_id);
-
-        let mut hdr = Declaration::new();
-        hdr.id(hdr_id)
-            .layout()
-            .width(grow!())
-            .height(fixed!(SHOP_ROW_MIN_H))
-            .padding(Padding::new(t.space_md, t.space_md, 0, 0))
-            .child_gap(t.space_sm)
-            .child_alignment(Alignment::new(
-                LayoutAlignmentX::Left,
-                LayoutAlignmentY::Center,
-            ))
-            .direction(LayoutDirection::LeftToRight)
-            .end()
-            .corner_radius()
-            .top_left(t.radius_sm)
-            .top_right(t.radius_sm)
-            .bottom_left(if expanded { 0.0 } else { t.radius_sm })
-            .bottom_right(if expanded { 0.0 } else { t.radius_sm })
-            .end()
-            .background_color(if hovered { t.row_hover } else { t.bg_panel });
-
-        let mut toggle_clicked = false;
-        clay.with(&hdr, |clay| {
-            if interactive && clay.hovered() && ctx.input.pressed {
-                toggle_clicked = true;
-            }
-            ui_icon(
+    let toggle_clicked = ui_strip_card(
+        clay,
+        ctx,
+        &strip_cfg,
+        |clay, ctx| {
+            render_item_strip_header(
                 clay,
                 ctx,
-                "shop-ico",
-                item.slot_idx as u32 + 1,
-                item.icon,
-                SHOP_ICON_MD,
-                shade.icon_fg,
+                &ItemStripHeaderSpec {
+                    grip_id_prefix: None,
+                    icon_id_prefix: "shop-ico",
+                    chev_id_prefix: "shop-chev",
+                    index: idx,
+                    icon: item.icon,
+                    item_tone: item.item_tone,
+                    name: item.name.as_str(),
+                    qty_badge: None,
+                    cards_count_label: Some(item.cards_count_label.as_str()),
+                    metric_text: item.price_badge.as_str(),
+                    metric_color: ctx.theme.palette(Tone::Amber).text,
+                    metric_fixed_w: None,
+                    expanded,
+                },
             );
-            ui_grow(clay, |clay| {
-                ui_row_center(clay, t.space_sm, |clay| {
-                    ui_text_nowrap(
-                        clay,
-                        item.name.as_str(),
-                        FONT_SANS_BOLD,
-                        t.font_sm,
-                        t.text_primary,
-                    );
-                    if !item.cards_count_label.is_empty() {
+        },
+        |clay, ctx| {
+            let t = ctx.theme;
+            ui_row_center(clay, t.space_md, |clay| {
+                ui_grow(clay, |clay| {
+                    ui_row_center(clay, t.space_sm, |clay| {
                         ui_text_nowrap(
                             clay,
-                            item.cards_count_label.as_str(),
-                            FONT_SANS,
-                            t.font_2xs,
-                            t.text_muted,
+                            item.space_label.as_str(),
+                            FONT_MONO,
+                            t.font_xs,
+                            t.text_secondary,
                         );
-                    }
-                });
-            });
-            ui_text_nowrap(
-                clay,
-                item.price_badge.as_str(),
-                FONT_MONO,
-                t.font_xs,
-                t.palette(Tone::Amber).text,
-            );
-            ui_icon(
-                clay,
-                ctx,
-                "shop-chev",
-                item.slot_idx as u32 + 1,
-                if expanded {
-                    IconId::ChevronDown
-                } else {
-                    IconId::ChevronRight
-                },
-                SHOP_ICON_SM,
-                t.text_muted,
-            );
-        });
-
-        if toggle_clicked {
-            actions_out.push(ShopUiAction::ToggleExpand(item.id.clone()));
-        }
-
-        if expanded {
-            let mut body = Declaration::new();
-            body.id(clay.id_index("shop-body", item.slot_idx as u32 + 1))
-                .layout()
-                .width(grow!())
-                .padding(Padding::all(t.space_md))
-                .child_gap(t.space_sm)
-                .direction(LayoutDirection::TopToBottom)
-                .end()
-                .corner_radius()
-                .bottom_left(t.radius_sm)
-                .bottom_right(t.radius_sm)
-                .end()
-                .border()
-                .color(t.border_subtle)
-                .top(t.border_thin)
-                .end()
-                .background_color(t.bg_sunken);
-
-            clay.with(&body, |clay| {
-                ui_row_center(clay, t.space_md, |clay| {
-                    ui_grow(clay, |clay| {
-                        ui_row_center(clay, t.space_sm, |clay| {
-                            ui_text_nowrap(
+                        if !item.action_cost_note.is_empty() {
+                            ui_chip(
                                 clay,
-                                item.space_label.as_str(),
-                                FONT_MONO,
-                                t.font_xs,
-                                t.text_secondary,
+                                ctx,
+                                item.action_cost_note.as_str(),
+                                Tone::Neutral,
+                                ChipStyle::Subtle,
                             );
-                            if !item.action_cost_note.is_empty() {
-                                render_tag_pill(clay, ctx, item.action_cost_note.as_str(), Tone::Neutral);
-                            }
-                        });
+                        }
                     });
-
-                    if ui_button(
-                        clay,
-                        ctx,
-                        &ButtonConfig {
-                            style: ButtonStyle::Solid(Tone::Emerald),
-                            size: ButtonSize::Sm,
-                            meta: Some(ElementMeta::new(buy_str, "button")),
-                            ..ButtonConfig::new(buy_str, "Kup")
-                        },
-                    ) {
-                        actions_out.push(ShopUiAction::OpenBuyModal(item.id.clone()));
-                    }
                 });
 
-                for bullet in &item.description_bullets {
-                    ui_text(clay, bullet.as_str(), FONT_SANS, t.font_sm, t.text_primary);
-                }
-
-                if !item.actions.is_empty() {
-                    render_action_card_grid(
-                        clay,
-                        ctx,
-                        "shop-act",
-                        (item.slot_idx as u32 + 1) * 32,
-                        &item.actions,
-                    );
+                if ui_button(
+                    clay,
+                    ctx,
+                    &ButtonConfig {
+                        style: ButtonStyle::Solid(Tone::Emerald),
+                        size: ButtonSize::Sm,
+                        meta: Some(ElementMeta::new(buy_str, "button")),
+                        ..ButtonConfig::new(buy_str, "Kup")
+                    },
+                ) {
+                    actions_out.push(ShopUiAction::OpenBuyModal(item.id.clone()));
                 }
             });
-        }
-    });
+
+            for bullet in &item.description_bullets {
+                ui_text(clay, bullet.as_str(), FONT_SANS, t.font_sm, t.text_primary);
+            }
+
+            if !item.actions.is_empty() {
+                render_action_card_grid(
+                    clay,
+                    ctx,
+                    "shop-act",
+                    idx * 32,
+                    &item.actions,
+                );
+            }
+        },
+    );
+
+    if toggle_clicked {
+        actions_out.push(ShopUiAction::ToggleExpand(item.id.clone()));
+    }
 }
 
 /// Renders the Shop Payment Modal when open (in the overlay pass).
@@ -844,7 +729,13 @@ pub fn render_shop_payment_modal<'clay: 'render, 'render>(
         |clay, ctx| {
             ui_row_center(clay, t.space_sm, |clay| {
                 ui_text_nowrap(clay, "Sugerowana cena:", FONT_SANS, t.font_xs, t.text_muted);
-                render_tag_pill(clay, ctx, pm.suggested_price_label.as_str(), Tone::Amber);
+                ui_chip(
+                    clay,
+                    ctx,
+                    pm.suggested_price_label.as_str(),
+                    Tone::Amber,
+                    ChipStyle::Subtle,
+                );
             });
 
             // Quantity stepper

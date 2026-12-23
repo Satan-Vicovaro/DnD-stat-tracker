@@ -14,41 +14,6 @@ pub const FIELD_ECO_GOLD: &str = "eco-gold";
 pub const FIELD_ECO_SILVER: &str = "eco-silver";
 pub const FIELD_ECO_COPPER: &str = "eco-copper";
 
-/// Compact non-interactive pill tag safe to call repeatedly inside loops (no static ID collision).
-pub fn render_tag_pill<'clay: 'render, 'render>(
-    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
-    ctx: &UiContext<'render>,
-    label: &'render str,
-    tone: Tone,
-) {
-    let t = ctx.theme;
-    let pal = t.palette(tone);
-    let mut decl = Declaration::new();
-    decl.layout()
-        .padding(Padding::new(
-            t.badge_pad_x,
-            t.badge_pad_x,
-            t.badge_pad_y,
-            t.badge_pad_y,
-        ))
-        .child_alignment(Alignment::new(
-            LayoutAlignmentX::Center,
-            LayoutAlignmentY::Center,
-        ))
-        .end()
-        .corner_radius()
-        .all(t.radius_xs)
-        .end()
-        .border()
-        .color(pal.border)
-        .all_directions(t.border_thin)
-        .end()
-        .background_color(pal.bg_subtle);
-    clay.with(&decl, |clay| {
-        ui_text_nowrap(clay, label, FONT_SANS_BOLD, t.font_2xs, pal.text_bright);
-    });
-}
-
 /// Pre-formatted wallet strings rebuilt in Phase 1.
 #[derive(Default)]
 pub struct EconomyBarStrings {

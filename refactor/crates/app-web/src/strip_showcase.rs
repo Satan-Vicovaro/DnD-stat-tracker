@@ -9,19 +9,22 @@ use ui_kit::{
     controls::{
         ButtonStyle, ChoiceOption, InlineActionConfig, ui_inline_action, ui_segmented_control,
     },
-    display::{ChipStyle, ui_chip, ui_kv_chip, ui_pip_bar},
+    display::{ui_kv_chip, ui_pip_bar},
     icons::{IconId, ui_icon},
     layout::{
-        ui_col, ui_divider, ui_fixed_box, ui_grow, ui_row, ui_row_center, ui_text, ui_text_nowrap,
+        PageContainerConfig, StripCardConfig, ui_col, ui_divider, ui_fixed_box, ui_grow,
+        ui_page_container, ui_row, ui_row_center, ui_strip_card, ui_text, ui_text_nowrap,
     },
     theme::{FONT_MONO, FONT_SANS, FONT_SANS_BOLD, ItemTone, Tone},
 };
 
-const WIDE_LAYOUT_THRESHOLD: f32 = 1220.0;
+use crate::item_components::{
+    ActionCardBullets, ActionCardView, ItemStripHeaderSpec, render_action_card_view,
+    render_item_strip_header_with_trailing,
+};
+
 const CENTERED_CONTENT_FRAC: f32 = 0.86;
 const ROW_MIN_H_A: f32 = 44.0;
-const ICON_SIZE_SM: f32 = 14.0;
-const ICON_SIZE_MD: f32 = 16.0;
 const COL_WEIGHT_W: f32 = 64.0;
 const CARD_BADGE_W: f32 = 34.0;
 const ACTION_COST_W: f32 = 52.0;
@@ -491,34 +494,14 @@ pub fn render_strip_showcase<'clay: 'render, 'render>(
     actions_out: &mut Vec<StripShowcaseAction>,
 ) {
     let t = ctx.theme;
-    let content_width = if ctx.input.width >= WIDE_LAYOUT_THRESHOLD {
-        Sizing::Percent(CENTERED_CONTENT_FRAC)
-    } else {
-        grow!()
+    let page_cfg = PageContainerConfig {
+        id: Some("strip-showcase-col"),
+        centered_frac: Some(CENTERED_CONTENT_FRAC),
+        ..PageContainerConfig::column(t.space_xl)
     };
-
-    let mut center_wrap = Declaration::new();
-    center_wrap
-        .layout()
-        .width(grow!())
-        .child_alignment(Alignment::new(
-            LayoutAlignmentX::Center,
-            LayoutAlignmentY::Top,
-        ))
-        .direction(LayoutDirection::TopToBottom)
-        .end();
-
-    clay.with(&center_wrap, |clay| {
-        let mut col = Declaration::new();
-        col.id(clay.id("strip-showcase-col"))
-            .layout()
-            .width(content_width)
-            .child_gap(t.space_xl)
-            .direction(LayoutDirection::TopToBottom)
-            .end();
-
-        clay.with(&col, |clay| {
-            // Header + filter
+    ui_page_container(clay, ctx, &page_cfg, |clay, ctx| {
+        let t = ctx.theme;
+        // Header + filter
             ui_col(clay, t.space_sm, |clay| {
                 ui_col(clay, t.space_3xs, |clay| {
                     ui_text_nowrap(
@@ -633,7 +616,6 @@ pub fn render_strip_showcase<'clay: 'render, 'render>(
                     },
                 );
             }
-        });
     });
 }
 
@@ -697,164 +679,91 @@ fn render_variant_a_strip<'clay: 'render, 'render>(
     let t = ctx.theme;
     let key = ns + item.id;
     let expanded = ui.expanded_keys.contains(&key);
-    let shade = t.item_shade(item.tone);
 
-    let outer_id = clay.id_index("var-a-card", key);
-    let mut outer = Declaration::new();
-    outer
-        .id(outer_id)
-        .layout()
-        .width(grow!())
-        .direction(LayoutDirection::TopToBottom)
-        .end()
-        .corner_radius()
-        .all(t.radius_sm)
-        .end()
-        .border()
-        .color(if expanded {
-            t.border_strong
-        } else {
-            t.border_subtle
+    let cards_label = if item.cards.is_empty() {
+        None
+    } else {
+        Some(match item.cards.len() {
+            3 => "3 karty",
+            4 => "4 karty",
+            _ => "5 kart",
         })
-        .all_directions(t.border_thin)
-        .end()
-        .background_color(t.bg_panel);
+    };
 
-    clay.with(&outer, |clay| {
-        let row_id = clay.id_index("var-a-row", key);
-        let interactive = ctx.can_interact(true);
-        let hovered = interactive && clay.pointer_over(row_id);
+    let strip_cfg = StripCardConfig {
+        row_height: Some(ROW_MIN_H_A),
+        header_pad_left: t.space_sm,
+        ..StripCardConfig::new(
+            clay.id_index("var-a-card", key),
+            clay.id_index("var-a-row", key),
+            clay.id_index("var-drawer", key),
+            expanded,
+            t,
+        )
+    };
 
-        let mut row = Declaration::new();
-        row.id(row_id)
-            .layout()
-            .width(grow!())
-            .height(fixed!(ROW_MIN_H_A))
-            .padding(Padding::new(t.space_sm, t.space_md, 0, 0))
-            .child_gap(t.space_sm)
-            .child_alignment(Alignment::new(
-                LayoutAlignmentX::Left,
-                LayoutAlignmentY::Center,
-            ))
-            .direction(LayoutDirection::LeftToRight)
-            .end()
-            .corner_radius()
-            .top_left(t.radius_sm)
-            .top_right(t.radius_sm)
-            .bottom_left(if expanded { 0.0 } else { t.radius_sm })
-            .bottom_right(if expanded { 0.0 } else { t.radius_sm })
-            .end()
-            .background_color(if hovered { t.row_hover } else { t.bg_panel });
-
-        let mut toggle = false;
-        let mut action_clicked = false;
-        clay.with(&row, |clay| {
-            ui_icon(
+    let mut clicked_action_label: Option<&'static str> = None;
+    let header_pressed = ui_strip_card(
+        clay,
+        ctx,
+        &strip_cfg,
+        |clay, ctx| {
+            render_item_strip_header_with_trailing(
                 clay,
                 ctx,
-                "var-a-grip",
-                key,
-                IconId::Grip,
-                ICON_SIZE_SM,
-                t.text_disabled,
-            );
-
-            ui_icon(
-                clay,
-                ctx,
-                "var-a-ico",
-                key,
-                item.icon,
-                ICON_SIZE_MD,
-                shade.icon_fg,
-            );
-
-            ui_grow(clay, |clay| {
-                ui_row_center(clay, t.space_sm, |clay| {
-                    ui_text_nowrap(
-                        clay,
-                        item.name,
-                        FONT_SANS_BOLD,
-                        t.font_sm,
-                        t.text_primary,
-                    );
-                    if !item.qty_text.is_empty() {
-                        ui_text_nowrap(
-                            clay,
-                            item.qty_text,
-                            FONT_MONO,
-                            t.font_xs,
-                            t.text_secondary,
-                        );
-                    }
-                    if !item.cards.is_empty() {
-                        let cards_label = match item.cards.len() {
-                            3 => "3 karty",
-                            4 => "4 karty",
-                            _ => "5 kart",
-                        };
-                        ui_text_nowrap(clay, cards_label, FONT_SANS, t.font_2xs, t.text_muted);
-                    }
-                });
-            });
-
-            if let Some((act_label, act_icon)) = item.primary_action
-                && ui_inline_action(
-                    clay,
-                    ctx,
-                    &InlineActionConfig {
-                        id_prefix: "var-a-act",
-                        index: key,
-                        icon: Some(act_icon),
-                        label: act_label,
-                        style: ButtonStyle::Ghost,
-                        disabled: false,
-                        bypass_readonly: false,
-                        meta: None,
-                    },
-                )
-            {
-                action_clicked = true;
-                actions_out.push(StripShowcaseAction::DemoFeedback(format!(
-                    "{} → {}",
-                    item.name, act_label
-                )));
-            }
-
-            ui_fixed_box(clay, COL_WEIGHT_W, LayoutAlignmentX::Right, |clay| {
-                ui_text_nowrap(clay, item.weight_text, FONT_MONO, t.font_xs, t.text_muted);
-            });
-
-            ui_icon(
-                clay,
-                ctx,
-                "var-a-chev",
-                key,
-                if expanded {
-                    IconId::ChevronDown
-                } else {
-                    IconId::ChevronRight
+                &ItemStripHeaderSpec {
+                    grip_id_prefix: Some("var-a-grip"),
+                    icon_id_prefix: "var-a-ico",
+                    chev_id_prefix: "var-a-chev",
+                    index: key,
+                    icon: item.icon,
+                    item_tone: item.tone,
+                    name: item.name,
+                    qty_badge: Some(item.qty_text),
+                    cards_count_label: cards_label,
+                    metric_text: item.weight_text,
+                    metric_color: ctx.theme.text_muted,
+                    metric_fixed_w: Some(COL_WEIGHT_W),
+                    expanded,
                 },
-                ICON_SIZE_SM,
-                t.text_muted,
+                |clay, ctx| {
+                    if let Some((act_label, act_icon)) = item.primary_action
+                        && ui_inline_action(
+                            clay,
+                            ctx,
+                            &InlineActionConfig {
+                                id_prefix: "var-a-act",
+                                index: key,
+                                icon: Some(act_icon),
+                                label: act_label,
+                                style: ButtonStyle::Ghost,
+                                disabled: false,
+                                bypass_readonly: false,
+                                meta: None,
+                            },
+                        )
+                    {
+                        clicked_action_label = Some(act_label);
+                    }
+                },
             );
+        },
+        |clay, ctx| {
+            render_expanded_drawer_body(clay, ctx, item, key, card_style, ui, actions_out);
+        },
+    );
 
-            if !action_clicked && interactive && clay.hovered() && ctx.input.pressed {
-                toggle = true;
-            }
-        });
-
-        if toggle {
-            actions_out.push(StripShowcaseAction::ToggleExpand(key));
-        }
-
-        if expanded {
-            render_expanded_drawer(clay, ctx, item, key, card_style, ui, actions_out);
-        }
-    });
+    if let Some(act_label) = clicked_action_label {
+        actions_out.push(StripShowcaseAction::DemoFeedback(format!(
+            "{} → {}",
+            item.name, act_label
+        )));
+    } else if header_pressed {
+        actions_out.push(StripShowcaseAction::ToggleExpand(key));
+    }
 }
 
-fn render_expanded_drawer<'clay: 'render, 'render>(
+fn render_expanded_drawer_body<'clay: 'render, 'render>(
     clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
     ctx: &mut UiContext<'render>,
     item: &'static DemoItem,
@@ -864,120 +773,99 @@ fn render_expanded_drawer<'clay: 'render, 'render>(
     actions_out: &mut Vec<StripShowcaseAction>,
 ) {
     let t = ctx.theme;
-    let mut drawer = Declaration::new();
-    drawer
-        .id(clay.id_index("var-drawer", key))
-        .layout()
-        .width(grow!())
-        .padding(Padding::all(t.space_md))
-        .child_gap(t.space_sm)
-        .direction(LayoutDirection::TopToBottom)
-        .end()
-        .corner_radius()
-        .bottom_left(t.radius_sm)
-        .bottom_right(t.radius_sm)
-        .end()
-        .border()
-        .color(t.border_subtle)
-        .top(t.border_thin)
-        .end()
-        .background_color(t.bg_sunken);
-
-    clay.with(&drawer, |clay| {
-        if item.cards.is_empty() {
-            ui_text(clay, item.description, FONT_SANS, t.font_xs, t.text_secondary);
-        } else {
-            match card_style {
-                CardLayoutStyle::Strips => {
-                    for (ci, card) in item.cards.iter().enumerate() {
-                        render_action_card_strip(clay, ctx, key * 16 + ci as u32, card);
-                    }
+    if item.cards.is_empty() {
+        ui_text(clay, item.description, FONT_SANS, t.font_xs, t.text_secondary);
+    } else {
+        match card_style {
+            CardLayoutStyle::Strips => {
+                for (ci, card) in item.cards.iter().enumerate() {
+                    render_action_card_strip(clay, ctx, key * 16 + ci as u32, card);
                 }
-                CardLayoutStyle::Grid => {
-                    for pair_idx in (0..item.cards.len()).step_by(2) {
-                        ui_row(clay, t.space_sm, |clay| {
-                            render_action_card_tile(
+            }
+            CardLayoutStyle::Grid => {
+                for pair_idx in (0..item.cards.len()).step_by(2) {
+                    ui_row(clay, t.space_sm, |clay| {
+                        render_demo_action_card_tile(
+                            clay,
+                            ctx,
+                            key * 16 + pair_idx as u32,
+                            &item.cards[pair_idx],
+                        );
+                        if pair_idx + 1 < item.cards.len() {
+                            render_demo_action_card_tile(
                                 clay,
                                 ctx,
-                                key * 16 + pair_idx as u32,
-                                &item.cards[pair_idx],
+                                key * 16 + (pair_idx + 1) as u32,
+                                &item.cards[pair_idx + 1],
                             );
-                            if pair_idx + 1 < item.cards.len() {
-                                render_action_card_tile(
-                                    clay,
-                                    ctx,
-                                    key * 16 + (pair_idx + 1) as u32,
-                                    &item.cards[pair_idx + 1],
-                                );
-                            } else {
-                                let mut empty_slot = Declaration::new();
-                                empty_slot.layout().width(Sizing::Percent(0.5)).end();
-                                clay.with(&empty_slot, |_| {});
-                            }
-                        });
-                    }
+                        } else {
+                            let mut empty_slot = Declaration::new();
+                            empty_slot.layout().width(Sizing::Percent(0.5)).end();
+                            clay.with(&empty_slot, |_| {});
+                        }
+                    });
                 }
-                CardLayoutStyle::Accordion => {
-                    for (ci, card) in item.cards.iter().enumerate() {
-                        let acc_key = 4000 + item.id * 16 + ci as u32;
-                        render_action_card_accordion(clay, ctx, acc_key, card, ui, actions_out);
-                    }
+            }
+            CardLayoutStyle::Accordion => {
+                for (ci, card) in item.cards.iter().enumerate() {
+                    let acc_key = 4000 + item.id * 16 + ci as u32;
+                    render_action_card_accordion(clay, ctx, acc_key, card, ui, actions_out);
                 }
             }
         }
+    }
 
-        // Quiet bottom action bar inside expanded drawer
-        ui_row_center(clay, t.space_xs, |clay| {
-            ui_kv_chip(clay, ctx, item.stat_key, item.stat_val, Tone::Neutral);
-            ui_kv_chip(clay, ctx, "TYP", item.category, Tone::Neutral);
-            if let Some((filled, total)) = item.pips {
-                ui_pip_bar(clay, ctx, filled, total, Tone::Neutral);
-            }
-            ui_grow(clay, |_| {});
+    // Quiet bottom action bar inside expanded drawer
+    ui_row_center(clay, t.space_xs, |clay| {
+        ui_kv_chip(clay, ctx, item.stat_key, item.stat_val, Tone::Neutral);
+        ui_kv_chip(clay, ctx, "TYP", item.category, Tone::Neutral);
+        if let Some((filled, total)) = item.pips {
+            ui_pip_bar(clay, ctx, filled, total, Tone::Neutral);
+        }
+        ui_grow(clay, |_| {});
 
-            if item.can_split
-                && ui_inline_action(
-                    clay,
-                    ctx,
-                    &InlineActionConfig {
-                        id_prefix: "var-drw-act",
-                        index: key * 10 + 2,
-                        icon: Some(IconId::Split),
-                        label: "Podziel",
-                        style: ButtonStyle::Outline(Tone::Neutral),
-                        disabled: false,
-                        bypass_readonly: false,
-                        meta: None,
-                    },
-                )
-            {
-                actions_out.push(StripShowcaseAction::DemoFeedback(format!(
-                    "Podziel: {}",
-                    item.name
-                )));
-            }
-            if item.can_merge
-                && ui_inline_action(
-                    clay,
-                    ctx,
-                    &InlineActionConfig {
-                        id_prefix: "var-drw-act",
-                        index: key * 10 + 3,
-                        icon: Some(IconId::Merge),
-                        label: "Połącz",
-                        style: ButtonStyle::Outline(Tone::Neutral),
-                        disabled: false,
-                        bypass_readonly: false,
-                        meta: None,
-                    },
-                )
-            {
-                actions_out.push(StripShowcaseAction::DemoFeedback(format!(
-                    "Połącz: {}",
-                    item.name
-                )));
-            }
-        });
+        if item.can_split
+            && ui_inline_action(
+                clay,
+                ctx,
+                &InlineActionConfig {
+                    id_prefix: "var-drw-act",
+                    index: key * 10 + 2,
+                    icon: Some(IconId::Split),
+                    label: "Podziel",
+                    style: ButtonStyle::Outline(Tone::Neutral),
+                    disabled: false,
+                    bypass_readonly: false,
+                    meta: None,
+                },
+            )
+        {
+            actions_out.push(StripShowcaseAction::DemoFeedback(format!(
+                "Podziel: {}",
+                item.name
+            )));
+        }
+        if item.can_merge
+            && ui_inline_action(
+                clay,
+                ctx,
+                &InlineActionConfig {
+                    id_prefix: "var-drw-act",
+                    index: key * 10 + 3,
+                    icon: Some(IconId::Merge),
+                    label: "Połącz",
+                    style: ButtonStyle::Outline(Tone::Neutral),
+                    disabled: false,
+                    bypass_readonly: false,
+                    meta: None,
+                },
+            )
+        {
+            actions_out.push(StripShowcaseAction::DemoFeedback(format!(
+                "Połącz: {}",
+                item.name
+            )));
+        }
     });
 }
 
@@ -1080,191 +968,28 @@ fn render_action_card_strip<'clay: 'render, 'render>(
 }
 
 // -------------------------------------------------------------------------
-// Weapon Action Card Style 2: 2-Column Tactical RPG Cards
+// Weapon Action Card Style 2: 2-Column Tactical RPG Cards (shared with item_components)
 // -------------------------------------------------------------------------
 
-fn render_tiered_card_num_pill<'clay: 'render, 'render>(
+fn render_demo_action_card_tile<'clay: 'render, 'render>(
     clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
-    ctx: &UiContext<'render>,
-    card_num: &'render str,
-) {
-    let t = ctx.theme;
-    let val = card_num.parse::<i32>().unwrap_or(0);
-    let shade = t.card_value_shade(val);
-    let mut badge = Declaration::new();
-    badge
-        .layout()
-        .width(fixed!(CARD_BADGE_W))
-        .padding(Padding::new(t.space_2xs, t.space_2xs, t.space_3xs, t.space_3xs))
-        .child_alignment(Alignment::new(
-            LayoutAlignmentX::Center,
-            LayoutAlignmentY::Center,
-        ))
-        .end()
-        .corner_radius()
-        .all(t.radius_xs)
-        .end()
-        .border()
-        .color(shade.tile_border)
-        .all_directions(t.border_thin)
-        .end()
-        .background_color(shade.tile_bg);
-    clay.with(&badge, |clay| {
-        ui_text_nowrap(clay, card_num, FONT_MONO, t.font_sm, shade.icon_fg);
-    });
-}
-
-fn turn_owner_color(t: &ui_kit::theme::Theme, token: &str) -> clay_layout::Color {
-    match token {
-        "Gracza" => t.palette(Tone::Emerald).text,
-        "Wroga" => t.palette(Tone::Rose).text,
-        "Sojusznika" => t.palette(Tone::Sky).text,
-        _ => t.text_muted,
-    }
-}
-
-/// Borderless colored turn-execution statement (`Gracza` Emerald, `Wroga` Rose, `Sojusznika` Sky).
-fn render_turn_statement<'clay: 'render, 'render>(
-    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
-    ctx: &UiContext<'render>,
-    turn: &'render str,
-) {
-    let t = ctx.theme;
-    let (first, second) = match turn.split_once('/') {
-        Some((a, b)) => (a, Some(b)),
-        None => (turn, None),
-    };
-
-    let mut text_row = Declaration::new();
-    text_row
-        .layout()
-        .child_gap(t.space_3xs)
-        .child_alignment(Alignment::new(
-            LayoutAlignmentX::Left,
-            LayoutAlignmentY::Center,
-        ))
-        .direction(LayoutDirection::LeftToRight)
-        .end();
-    clay.with(&text_row, |clay| {
-        ui_text_nowrap(
-            clay,
-            first,
-            FONT_SANS_BOLD,
-            t.font_xs,
-            turn_owner_color(t, first),
-        );
-        if let Some(b) = second {
-            ui_text_nowrap(clay, "/", FONT_SANS, t.font_xs, t.text_muted);
-            ui_text_nowrap(clay, b, FONT_SANS_BOLD, t.font_xs, turn_owner_color(t, b));
-        }
-    });
-}
-
-fn render_action_card_tile<'clay: 'render, 'render>(
-    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
-    ctx: &UiContext<'render>,
+    ctx: &mut UiContext<'render>,
     idx: u32,
     card: &'static DemoActionCard,
 ) {
-    let t = ctx.theme;
-    let mut tile = Declaration::new();
-    tile.id(clay.id_index("ac-tile", idx))
-        .layout()
-        .width(Sizing::Percent(0.5))
-        .height(grow!())
-        .padding(Padding::all(t.space_md))
-        .child_gap(t.space_sm)
-        .direction(LayoutDirection::TopToBottom)
-        .end()
-        .corner_radius()
-        .all(t.radius_md)
-        .end()
-        .border()
-        .color(t.border_subtle)
-        .all_directions(t.border_thin)
-        .end()
-        .background_color(t.bg_panel);
-
-    clay.with(&tile, |clay| {
-        // Card header: tiered card # pill + bold title + subtle amber AP cost pill
-        ui_row_center(clay, t.space_xs, |clay| {
-            render_tiered_card_num_pill(clay, ctx, card.card_num);
-            ui_grow(clay, |clay| {
-                ui_text_nowrap(clay, card.name, FONT_SANS_BOLD, t.font_md, t.text_primary);
-            });
-            ui_chip(clay, ctx, card.cost, Tone::Amber, ChipStyle::Subtle);
-        });
-
-        // Telemetry rail with surgical color coding: Sky for Hit, Rose for Damage, Neutral for Range/Targets
-        let mut stats = Declaration::new();
-        stats
-            .layout()
-            .width(grow!())
-            .padding(Padding::new(t.space_sm, t.space_sm, t.space_xs, t.space_xs))
-            .child_gap(t.space_md)
-            .direction(LayoutDirection::LeftToRight)
-            .end()
-            .corner_radius()
-            .all(t.radius_xs)
-            .end()
-            .background_color(t.bg_elevated);
-        clay.with(&stats, |clay| {
-            ui_col(clay, t.space_3xs, |clay| {
-                ui_text_nowrap(clay, "Trafienie", FONT_SANS, t.font_xs, t.text_muted);
-                ui_text_nowrap(
-                    clay,
-                    card.hit,
-                    FONT_MONO,
-                    t.font_sm,
-                    if card.hit == "—" {
-                        t.text_muted
-                    } else {
-                        t.palette(Tone::Sky).text
-                    },
-                );
-            });
-            ui_col(clay, t.space_3xs, |clay| {
-                ui_text_nowrap(clay, "Obrażenia", FONT_SANS, t.font_xs, t.text_muted);
-                ui_text_nowrap(
-                    clay,
-                    card.dmg,
-                    FONT_MONO,
-                    t.font_sm,
-                    if card.dmg == "—" {
-                        t.text_muted
-                    } else {
-                        t.palette(Tone::Rose).text
-                    },
-                );
-            });
-            ui_col(clay, t.space_3xs, |clay| {
-                ui_text_nowrap(clay, "Zasięg / Cele", FONT_SANS, t.font_xs, t.text_muted);
-                ui_row_center(clay, t.space_2xs, |clay| {
-                    ui_text_nowrap(clay, card.range, FONT_SANS, t.font_sm, t.text_secondary);
-                    ui_text_nowrap(clay, "·", FONT_SANS, t.font_sm, t.text_muted);
-                    ui_text_nowrap(clay, card.targets, FONT_MONO, t.font_sm, t.text_secondary);
-                });
-            });
-        });
-
-        // Rule bullets (crisp white for readability)
-        ui_col(clay, t.space_2xs, |clay| {
-            for bullet in card.bullets {
-                ui_text(clay, bullet, FONT_SANS, t.font_sm, t.text_primary);
-            }
-        });
-
-        // Push footer turn statement cleanly to bottom of equal-height cards
-        let mut vspacer = Declaration::new();
-        vspacer.layout().height(grow!()).end();
-        clay.with(&vspacer, |_| {});
-
-        // Borderless turn-execution statement (split color mark for multi-turn cards)
-        ui_row_center(clay, t.space_xs, |clay| {
-            ui_grow(clay, |_| {});
-            render_turn_statement(clay, ctx, card.turn);
-        });
-    });
+    let view = ActionCardView {
+        card_value: card.card_num.parse::<i32>().unwrap_or(0),
+        card_num: card.card_num,
+        name: card.name,
+        cost: card.cost,
+        hit: card.hit,
+        dmg: card.dmg,
+        range: card.range,
+        targets: card.targets,
+        turn: card.turn,
+        bullets: ActionCardBullets::Borrowed(card.bullets),
+    };
+    render_action_card_view(clay, ctx, "ac-tile", idx, &view, None);
 }
 
 // -------------------------------------------------------------------------
@@ -1369,7 +1094,7 @@ fn render_action_card_accordion<'clay: 'render, 'render>(
                 } else {
                     IconId::ChevronRight
                 },
-                ICON_SIZE_SM,
+                t.icon_sm,
                 t.text_muted,
             );
         });

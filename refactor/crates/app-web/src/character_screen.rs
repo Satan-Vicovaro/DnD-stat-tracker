@@ -1,6 +1,6 @@
 use clay_layout::{
     ClayLayoutScope, Declaration, fixed, grow,
-    layout::{Alignment, LayoutAlignmentX, LayoutAlignmentY, LayoutDirection, Padding, Sizing},
+    layout::{Alignment, LayoutAlignmentX, LayoutAlignmentY, LayoutDirection, Padding},
 };
 use game_core::{
     BonusScope, CoreStat, GameCommand, GameEngine, Modifier, ModifierOp, StatBreakdown, StatKey,
@@ -17,9 +17,9 @@ use ui_kit::{
         TextInputConfig, ui_select, ui_stepper, ui_text_area, ui_text_input,
     },
     layout::{
-        CardConfig, ScrollAreaConfig, ScrollState, SectionHeaderConfig, ui_card, ui_col,
-        ui_divider, ui_grow, ui_row, ui_row_aligned, ui_row_center, ui_scroll_area,
-        ui_section_header, ui_text, ui_text_nowrap,
+        CardConfig, PageContainerConfig, ScrollAreaConfig, ScrollState, SectionHeaderConfig,
+        ui_card, ui_col, ui_divider, ui_grow, ui_page_container, ui_row, ui_row_aligned,
+        ui_row_center, ui_scroll_area, ui_section_header, ui_text, ui_text_nowrap,
     },
     overlays::{
         ModalConfig, ModalSize, TooltipBoxConfig, TooltipPlacement, TooltipRow, ui_modal,
@@ -33,8 +33,6 @@ const ATTR_ROW_H: f32 = 48.0;
 const VALUE_INPUT_W: f32 = 120.0;
 const MODAL_DRAFT_LIST_H: f32 = 140.0;
 const MODAL_DESC_ROWS: u16 = 3;
-const WIDE_LAYOUT_THRESHOLD: f32 = 1220.0;
-const CENTERED_CONTENT_FRAC: f32 = 0.88;
 
 const DEFAULT_MOD_VALUE: &str = "1";
 const MOD_OP_MULT_IDX: usize = 1;
@@ -845,49 +843,26 @@ pub fn render_character_screen<'clay: 'render, 'render>(
     let unspent = engine.character.unspent_stat_points(&engine.rules);
 
     // Center the 3-column dashboard on wide viewports (matching client's centered layout)
-    let content_width = if ctx.input.width >= WIDE_LAYOUT_THRESHOLD {
-        Sizing::Percent(CENTERED_CONTENT_FRAC)
-    } else {
-        grow!()
+    let page_cfg = PageContainerConfig {
+        id: Some("char-3col-grid"),
+        ..PageContainerConfig::row(t.space_lg)
     };
+    ui_page_container(clay, ctx, &page_cfg, |clay, ctx| {
+        let t = ctx.theme;
+        // COL 1: Character Card
+        ui_col(clay, 0, |clay| {
+            render_col1_character_card(clay, ctx, engine, ui, strings, unspent, actions_out);
+        });
 
-    let mut center_wrap = Declaration::new();
-    center_wrap
-        .layout()
-        .width(grow!())
-        .child_alignment(Alignment::new(
-            LayoutAlignmentX::Center,
-            LayoutAlignmentY::Top,
-        ))
-        .direction(LayoutDirection::TopToBottom)
-        .end();
+        // COL 2: Armor + Magia
+        ui_col(clay, t.space_lg, |clay| {
+            render_col2_armor_card(clay, ctx, strings);
+            render_col2_magia_card(clay, ctx, strings);
+        });
 
-    clay.with(&center_wrap, |clay| {
-        let mut grid_decl = Declaration::new();
-        grid_decl
-            .id(clay.id("char-3col-grid"))
-            .layout()
-            .width(content_width)
-            .child_gap(t.space_lg)
-            .direction(LayoutDirection::LeftToRight)
-            .end();
-
-        clay.with(&grid_decl, |clay| {
-            // COL 1: Character Card
-            ui_col(clay, 0, |clay| {
-                render_col1_character_card(clay, ctx, engine, ui, strings, unspent, actions_out);
-            });
-
-            // COL 2: Armor + Magia
-            ui_col(clay, t.space_lg, |clay| {
-                render_col2_armor_card(clay, ctx, strings);
-                render_col2_magia_card(clay, ctx, strings);
-            });
-
-            // COL 3: Statusy
-            ui_col(clay, 0, |clay| {
-                render_col3_status_card(clay, ctx, strings, actions_out);
-            });
+        // COL 3: Statusy
+        ui_col(clay, 0, |clay| {
+            render_col3_status_card(clay, ctx, strings, actions_out);
         });
     });
 }

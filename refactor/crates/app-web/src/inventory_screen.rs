@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use clay_layout::{
     ClayLayoutScope, Declaration, fixed, grow,
     elements::{FloatingAttachPointType, FloatingAttachToElement, PointerCaptureMode},
-    layout::{Alignment, LayoutAlignmentX, LayoutAlignmentY, LayoutDirection, Padding, Sizing},
+    layout::{Alignment, LayoutAlignmentX, LayoutAlignmentY, LayoutDirection, Padding},
     math::Vector2,
 };
 use game_core::{
@@ -17,30 +17,31 @@ use ui_kit::{
         ButtonConfig, ButtonSize, ButtonStyle, CheckboxConfig, ChoiceOption, SliderConfig,
         SliderState, ui_button, ui_checkbox, ui_slider,
     },
-    display::{ProgressBarConfig, ui_progress_bar},
-    icons::{IconId, ui_icon},
+    display::{ChipStyle, ProgressBarConfig, ui_chip, ui_progress_bar},
+    icons::IconId,
     inputs::{
         SelectConfig, SelectState, StepperAction, StepperConfig, StepperSize, TextAreaConfig,
         TextInputConfig, ui_select, ui_stepper, ui_text_area, ui_text_input,
     },
     layout::{
-        ScrollState, SectionHeaderConfig, ui_col, ui_divider, ui_grow, ui_row, ui_row_center,
-        ui_section_header, ui_text, ui_text_nowrap,
+        PageContainerConfig, ScrollState, SectionHeaderConfig, StripCardConfig, ui_col, ui_divider,
+        ui_grow, ui_hairline, ui_page_container, ui_row, ui_row_center, ui_section_header,
+        ui_strip_card_with_overlay, ui_text, ui_text_nowrap,
     },
     overlays::{ModalConfig, ModalSize, ui_modal},
     theme::{FONT_MONO, FONT_SANS, FONT_SANS_BOLD, ItemTone, Tone},
 };
 
 use crate::{
-    economy_bar::{EconomyBarStrings, render_economy_bar, render_tag_pill},
+    economy_bar::{EconomyBarStrings, render_economy_bar},
     item_components::{
-        FormattedActionCard, format_cards_count, item_category_visual, render_action_card_grid,
+        FormattedActionCard, ItemStripHeaderSpec, format_cards_count, format_compact_f64,
+        item_category_visual, render_action_card_grid, render_item_strip_header,
     },
 };
 
-const WIDE_LAYOUT_THRESHOLD: f32 = 1220.0;
-const CENTERED_CONTENT_FRAC: f32 = 0.88;
 const SMALL_INPUT_W: f32 = 110.0;
+const ITEM_OPTIONS_COL_W: f32 = 140.0;
 const SPLIT_SLIDER_W: f32 = 340.0;
 const DESC_ROWS: u16 = 2;
 const DRAG_THRESHOLD_PX: f32 = 6.0;
@@ -51,9 +52,6 @@ const DROP_EDGE_FRAC: f32 = 0.28;
 const DROP_LINE_H: f32 = 3.0;
 const DROP_LINE_OFFSET_Y: f32 = 2.0;
 const DROP_LINE_Z: i16 = 150;
-const INV_ROW_MIN_H: f32 = 42.0;
-const INV_ICON_SM: f32 = 14.0;
-const INV_ICON_MD: f32 = 16.0;
 
 pub const FIELD_CAT_NAME: &str = "inv-cat-name";
 pub const FIELD_CAT_LIMIT: &str = "inv-cat-limit";
@@ -653,7 +651,6 @@ struct FormattedInvCard {
     is_worn: bool,
     can_split: bool,
     merge_target_peer: Option<u64>,
-    merge_label: String,
     is_consumable: bool,
     is_repair_kit: bool,
 }
@@ -689,23 +686,8 @@ pub struct InventoryScreenStrings {
     drag_ghost_label: String,
 }
 
-fn format_compact_f64(v: f64) -> String {
-    if (v - v.round()).abs() < 1e-6 {
-        format!("{}", v.round() as i64)
-    } else {
-        let s = format!("{v:.2}");
-        s.trim_end_matches('0').trim_end_matches('.').to_string()
-    }
-}
-
 fn build_card(engine: &GameEngine, item: &InventoryItem, slot_idx: usize) -> FormattedInvCard {
-    let peers = engine.mergeable_peer_ids(item.id);
-    let merge_target_peer = peers.first().copied();
-    let merge_label = if item.is_repair_kit() {
-        format!("Połącz (+{} zest.)", peers.len())
-    } else {
-        format!("Połącz (+{})", peers.len())
-    };
+    let merge_target_peer = engine.mergeable_peer_ids(item.id).first().copied();
     let qty_badge = if let Some(silver) = item.repair_kit_silver {
         format!("{silver} Ag")
     } else if item.quantity > 1 {
@@ -761,7 +743,6 @@ fn build_card(engine: &GameEngine, item: &InventoryItem, slot_idx: usize) -> For
         is_worn: item.location == ItemLocation::Worn,
         can_split: item.can_split(),
         merge_target_peer,
-        merge_label,
         is_consumable: item.consumable.is_some(),
         is_repair_kit: item.is_repair_kit(),
     }
@@ -995,42 +976,21 @@ pub fn render_inventory_screen<'clay: 'render, 'render>(
     actions_out: &mut Vec<InventoryUiAction>,
 ) {
     let t = ctx.theme;
-    let content_width = if ctx.input.width >= WIDE_LAYOUT_THRESHOLD {
-        Sizing::Percent(CENTERED_CONTENT_FRAC)
-    } else {
-        grow!()
+    let mut tracker = DragHoverTracker::default();
+    let page_cfg = PageContainerConfig {
+        id: Some("inv-screen-col"),
+        ..PageContainerConfig::column(t.space_lg)
     };
 
-    let mut tracker = DragHoverTracker::default();
+    ui_page_container(clay, ctx, &page_cfg, |clay, ctx| {
+        let t = ctx.theme;
+        let mut eco_cmds = Vec::new();
+        render_economy_bar(clay, ctx, engine, &strings.economy, &mut eco_cmds);
+        for c in eco_cmds {
+            actions_out.push(InventoryUiAction::Command(c));
+        }
 
-    let mut center_wrap = Declaration::new();
-    center_wrap
-        .layout()
-        .width(grow!())
-        .child_alignment(Alignment::new(
-            LayoutAlignmentX::Center,
-            LayoutAlignmentY::Top,
-        ))
-        .direction(LayoutDirection::TopToBottom)
-        .end();
-
-    clay.with(&center_wrap, |clay| {
-        let mut col = Declaration::new();
-        col.id(clay.id("inv-screen-col"))
-            .layout()
-            .width(content_width)
-            .child_gap(t.space_lg)
-            .direction(LayoutDirection::TopToBottom)
-            .end();
-
-        clay.with(&col, |clay| {
-            let mut eco_cmds = Vec::new();
-            render_economy_bar(clay, ctx, engine, &strings.economy, &mut eco_cmds);
-            for c in eco_cmds {
-                actions_out.push(InventoryUiAction::Command(c));
-            }
-
-            // Header action bar
+        // Header action bar
             ui_row_center(clay, t.space_sm, |clay| {
                 ui_grow(clay, |clay| {
                     ui_row_center(clay, t.space_sm, |clay| {
@@ -1092,7 +1052,6 @@ pub fn render_inventory_screen<'clay: 'render, 'render>(
                     actions_out,
                 );
             }
-        });
     });
 
     // Drag lifecycle + floating cursor ghost pill
@@ -1301,7 +1260,7 @@ fn render_worn_section<'clay: 'render, 'render>(
                 t.text_secondary,
             );
             if let Some((badge, tone)) = &strings.pockets_badge {
-                render_tag_pill(clay, ctx, badge.as_str(), *tone);
+                ui_chip(clay, ctx, badge.as_str(), *tone, ChipStyle::Subtle);
             }
         });
 
@@ -1379,7 +1338,7 @@ fn render_inventory_section<'clay: 'render, 'render>(
             ui_grow(clay, |clay| {
                 ui_row_center(clay, t.space_sm, |clay| {
                     ui_text_nowrap(clay, section.title.as_str(), FONT_SANS_BOLD, t.font_sm, pal.text);
-                    render_tag_pill(
+                    ui_chip(
                         clay,
                         ctx,
                         section.space_label.as_str(),
@@ -1388,6 +1347,7 @@ fn render_inventory_section<'clay: 'render, 'render>(
                         } else {
                             section.tone
                         },
+                        ChipStyle::Subtle,
                     );
                 });
             });
@@ -1524,6 +1484,276 @@ fn render_inventory_section<'clay: 'render, 'render>(
     });
 }
 
+fn detect_item_drop_zone<'clay: 'render, 'render>(
+    clay: &ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &UiContext<'render>,
+    card: &FormattedInvCard,
+    card_box_id: clay_layout::id::Id,
+    ui: &InventoryScreenState,
+    tracker: &DragHoverTracker<'render>,
+) -> Option<ItemDropZone> {
+    if tracker.hovered_item.is_some() || !ui.drag.as_ref().is_some_and(|d| d.item_id != card.id) {
+        return None;
+    }
+    let bbox = clay.bounding_box(card_box_id)?;
+    let gap_half = f32::from(ctx.theme.space_sm) * 0.5;
+    let mx = ctx.input.mouse_x;
+    let my = ctx.input.mouse_y;
+    if mx < bbox.x || mx > bbox.x + bbox.width || bbox.height <= 0.0 {
+        return None;
+    }
+    let top_split = bbox.y + bbox.height * DROP_EDGE_FRAC;
+    let bot_split = bbox.y + bbox.height * (1.0 - DROP_EDGE_FRAC);
+    if my >= bbox.y - gap_half && my < top_split {
+        Some(ItemDropZone::Before)
+    } else if my > bot_split && my <= bbox.y + bbox.height + gap_half {
+        Some(ItemDropZone::After)
+    } else if my >= bbox.y && my <= bbox.y + bbox.height {
+        Some(ItemDropZone::Swap)
+    } else {
+        None
+    }
+}
+
+fn render_drop_insert_line<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    after: bool,
+    is_worn: bool,
+) {
+    let t = ctx.theme;
+    let line_id = clay.id("inv-drop-line");
+    ctx.register_meta(line_id, Some(ElementMeta::new("inv-drop-line", "presentation")));
+    let (attach_pt, offset_y) = if after {
+        (FloatingAttachPointType::LeftBottom, DROP_LINE_OFFSET_Y)
+    } else {
+        (FloatingAttachPointType::LeftTop, -DROP_LINE_OFFSET_Y)
+    };
+    let line_tone = if is_worn { Tone::Sky } else { Tone::Amber };
+    let mut line = Declaration::new();
+    line.id(line_id)
+        .layout()
+        .width(grow!())
+        .height(fixed!(DROP_LINE_H))
+        .end()
+        .corner_radius()
+        .all(t.radius_xs)
+        .end()
+        .background_color(t.palette(line_tone).border)
+        .floating()
+        .attach_to(FloatingAttachToElement::Parent)
+        .attach_points(attach_pt, attach_pt)
+        .offset(Vector2::new(0.0, offset_y))
+        .z_index(DROP_LINE_Z)
+        .pointer_capture_mode(PointerCaptureMode::Passthrough)
+        .end();
+    clay.with(&line, |_| {});
+}
+
+fn render_item_option_btn<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    id: &'static str,
+    label: &'render str,
+    style: ButtonStyle,
+) -> bool {
+    ui_button(
+        clay,
+        ctx,
+        &ButtonConfig {
+            style,
+            size: ButtonSize::Sm,
+            fill_width: true,
+            meta: Some(ElementMeta::new(id, "button")),
+            ..ButtonConfig::new(id, label)
+        },
+    )
+}
+
+fn render_item_options_column<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    card: &'render FormattedInvCard,
+    armor_damaged: bool,
+    actions_out: &mut Vec<InventoryUiAction>,
+) {
+    let t = ctx.theme;
+    let mut options_col = Declaration::new();
+    options_col
+        .layout()
+        .width(fixed!(ITEM_OPTIONS_COL_W))
+        .child_gap(t.space_2xs)
+        .direction(LayoutDirection::TopToBottom)
+        .end();
+
+    clay.with(&options_col, |clay| {
+        let mut has_gameplay_actions = false;
+
+        if card.is_worn {
+            has_gameplay_actions = true;
+            if render_item_option_btn(
+                clay,
+                ctx,
+                INV_EQUIP_IDS[card.slot_idx],
+                "Zdejmij",
+                ButtonStyle::Subtle(Tone::Amber),
+            ) {
+                actions_out.push(InventoryUiAction::Command(GameCommand::UnequipItem {
+                    id: card.id,
+                }));
+            }
+        } else if card.is_wearable {
+            has_gameplay_actions = true;
+            if render_item_option_btn(
+                clay,
+                ctx,
+                INV_EQUIP_IDS[card.slot_idx],
+                "Załóż",
+                ButtonStyle::Solid(Tone::Sky),
+            ) {
+                actions_out.push(InventoryUiAction::Command(GameCommand::EquipItem {
+                    id: card.id,
+                }));
+            }
+        }
+
+        if card.is_repair_kit && armor_damaged {
+            has_gameplay_actions = true;
+            if render_item_option_btn(
+                clay,
+                ctx,
+                INV_USE_IDS[card.slot_idx],
+                "Napraw zbroję",
+                ButtonStyle::Solid(Tone::Amber),
+            ) {
+                actions_out.push(InventoryUiAction::Command(
+                    GameCommand::RepairFullArmorWithKit { kit_id: card.id },
+                ));
+            }
+        } else if card.is_consumable {
+            has_gameplay_actions = true;
+            if render_item_option_btn(
+                clay,
+                ctx,
+                INV_USE_IDS[card.slot_idx],
+                "Użyj",
+                ButtonStyle::Solid(Tone::Emerald),
+            ) {
+                actions_out.push(InventoryUiAction::Command(GameCommand::UseItem {
+                    id: card.id,
+                    heal_override: None,
+                }));
+            }
+        }
+
+        if card.can_split {
+            has_gameplay_actions = true;
+            if render_item_option_btn(
+                clay,
+                ctx,
+                INV_SPLIT_IDS[card.slot_idx],
+                "Podziel",
+                ButtonStyle::Subtle(Tone::Primary),
+            ) {
+                actions_out.push(InventoryUiAction::OpenSplitModal(card.id));
+            }
+        }
+
+        if let Some(peer_id) = card.merge_target_peer {
+            has_gameplay_actions = true;
+            if render_item_option_btn(
+                clay,
+                ctx,
+                INV_MERGE_IDS[card.slot_idx],
+                "Połącz",
+                ButtonStyle::Subtle(Tone::Purple),
+            ) {
+                actions_out.push(InventoryUiAction::Command(GameCommand::MergeItems {
+                    target_id: card.id,
+                    source_id: peer_id,
+                }));
+            }
+        }
+
+        if has_gameplay_actions {
+            ui_hairline(clay, ctx);
+        }
+
+        if render_item_option_btn(
+            clay,
+            ctx,
+            INV_EDIT_IDS[card.slot_idx],
+            "Edytuj",
+            ButtonStyle::Outline(Tone::Neutral),
+        ) {
+            actions_out.push(InventoryUiAction::OpenEditItemModal(card.id));
+        }
+
+        if render_item_option_btn(
+            clay,
+            ctx,
+            INV_DEL_IDS[card.slot_idx],
+            "Wyrzuć",
+            ButtonStyle::Subtle(Tone::Rose),
+        ) {
+            actions_out.push(InventoryUiAction::Command(GameCommand::RemoveItem {
+                id: card.id,
+            }));
+        }
+    });
+}
+
+fn render_item_details_column<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    card: &'render FormattedInvCard,
+) {
+    let has_right_content = !card.actions.is_empty()
+        || !card.description_bullets.is_empty()
+        || !card.modifier_chips.is_empty();
+    if !has_right_content {
+        return;
+    }
+
+    let t = ctx.theme;
+    let mut desc_col = Declaration::new();
+    desc_col
+        .layout()
+        .width(grow!())
+        .padding(Padding::new(t.space_md, 0, t.space_2xs, t.space_2xs))
+        .child_gap(t.space_sm)
+        .direction(LayoutDirection::TopToBottom)
+        .end()
+        .border()
+        .color(t.border_subtle)
+        .left(t.border_thin)
+        .end();
+
+    clay.with(&desc_col, |clay| {
+        if !card.actions.is_empty() {
+            render_action_card_grid(
+                clay,
+                ctx,
+                "inv-act",
+                (card.slot_idx as u32 + 1) * 32,
+                &card.actions,
+            );
+        }
+
+        for b in &card.description_bullets {
+            ui_text(clay, b.as_str(), FONT_SANS, t.font_sm, t.text_primary);
+        }
+
+        if !card.modifier_chips.is_empty() {
+            ui_row(clay, t.space_2xs, |clay| {
+                for chip in &card.modifier_chips {
+                    ui_chip(clay, ctx, chip.as_str(), Tone::Amber, ChipStyle::Subtle);
+                }
+            });
+        }
+    });
+}
+
 fn render_item_card<'clay: 'render, 'render>(
     clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
     ctx: &mut UiContext<'render>,
@@ -1536,40 +1766,18 @@ fn render_item_card<'clay: 'render, 'render>(
     let t = ctx.theme;
     let expanded = ui.expanded_item_ids.contains(&card.id);
     let hdr_str = INV_ITEM_HDR_IDS[card.slot_idx];
-    let card_box_id = clay.id_index("inv-card", card.slot_idx as u32 + 1);
+    let idx = card.slot_idx as u32 + 1;
+    let card_box_id = clay.id_index("inv-card", idx);
 
     let is_drag_source = ui
         .drag
         .as_ref()
         .is_some_and(|d| d.active && d.item_id == card.id);
-    let drop_zone = if tracker.hovered_item.is_none()
-        && ui.drag.as_ref().is_some_and(|d| d.item_id != card.id)
-    {
-        clay.bounding_box(card_box_id).and_then(|bbox| {
-            let gap_half = f32::from(t.space_sm) * 0.5;
-            let mx = ctx.input.mouse_x;
-            let my = ctx.input.mouse_y;
-            if mx < bbox.x || mx > bbox.x + bbox.width || bbox.height <= 0.0 {
-                return None;
-            }
-            let top_split = bbox.y + bbox.height * DROP_EDGE_FRAC;
-            let bot_split = bbox.y + bbox.height * (1.0 - DROP_EDGE_FRAC);
-            if my >= bbox.y - gap_half && my < top_split {
-                Some(ItemDropZone::Before)
-            } else if my > bot_split && my <= bbox.y + bbox.height + gap_half {
-                Some(ItemDropZone::After)
-            } else if my >= bbox.y && my <= bbox.y + bbox.height {
-                Some(ItemDropZone::Swap)
-            } else {
-                None
-            }
-        })
-    } else {
-        None
-    };
+    let drop_zone = detect_item_drop_zone(clay, ctx, card, card_box_id, ui, tracker);
     if let Some(zone) = drop_zone {
         tracker.hovered_item = Some((card.id, card.name.as_str(), zone));
     }
+
     let active_drag = ui.drag.as_ref().is_some_and(|d| d.active);
     let highlight_swap = active_drag && drop_zone == Some(ItemDropZone::Swap);
     let show_insert_line = if active_drag {
@@ -1582,361 +1790,90 @@ fn render_item_card<'clay: 'render, 'render>(
         None
     };
 
-    let shade = t.item_shade(card.item_tone);
+    let border_color = if highlight_swap {
+        Some(t.palette(Tone::Emerald).border)
+    } else if is_drag_source {
+        Some(t.palette(Tone::Primary).border)
+    } else {
+        None
+    };
+    let border_width = if highlight_swap || is_drag_source {
+        Some(t.border_thick)
+    } else {
+        None
+    };
+    let header_bg = if highlight_swap {
+        Some(t.palette(Tone::Emerald).bg_subtle)
+    } else if is_drag_source {
+        Some(t.palette(Tone::Primary).bg_subtle)
+    } else {
+        None
+    };
 
-    let mut box_decl = Declaration::new();
-    box_decl
-        .id(card_box_id)
-        .layout()
-        .width(grow!())
-        .direction(LayoutDirection::TopToBottom)
-        .end()
-        .corner_radius()
-        .all(t.radius_sm)
-        .end()
-        .border()
-        .color(if highlight_swap {
-            t.palette(Tone::Emerald).border
-        } else if is_drag_source {
-            t.palette(Tone::Primary).border
-        } else if expanded {
-            t.border_strong
-        } else {
-            t.border_subtle
-        })
-        .all_directions(if highlight_swap || is_drag_source {
-            t.border_thick
-        } else {
-            t.border_thin
-        })
-        .end()
-        .background_color(t.bg_panel);
+    let strip_cfg = StripCardConfig {
+        header_meta: Some(ElementMeta::new(hdr_str, "button")),
+        header_pad_left: t.space_sm,
+        border_color,
+        border_width,
+        header_bg,
+        ..StripCardConfig::new(
+            card_box_id,
+            clay.id(hdr_str),
+            clay.id_index("inv-card-body", idx),
+            expanded,
+            t,
+        )
+    };
 
-    clay.with(&box_decl, |clay| {
-        if let Some(after) = show_insert_line {
-            let line_id = clay.id("inv-drop-line");
-            ctx.register_meta(line_id, Some(ElementMeta::new("inv-drop-line", "presentation")));
-            let (attach_pt, offset_y) = if after {
-                (FloatingAttachPointType::LeftBottom, DROP_LINE_OFFSET_Y)
-            } else {
-                (FloatingAttachPointType::LeftTop, -DROP_LINE_OFFSET_Y)
-            };
-            let line_tone = if card.is_worn { Tone::Sky } else { Tone::Amber };
-            let mut line = Declaration::new();
-            line.id(line_id)
-                .layout()
-                .width(grow!())
-                .height(fixed!(DROP_LINE_H))
-                .end()
-                .corner_radius()
-                .all(t.radius_xs)
-                .end()
-                .background_color(t.palette(line_tone).border)
-                .floating()
-                .attach_to(FloatingAttachToElement::Parent)
-                .attach_points(attach_pt, attach_pt)
-                .offset(Vector2::new(0.0, offset_y))
-                .z_index(DROP_LINE_Z)
-                .pointer_capture_mode(PointerCaptureMode::Passthrough)
-                .end();
-            clay.with(&line, |_| {});
-        }
-
-        let hdr_id = clay.id(hdr_str);
-        ctx.register_meta(hdr_id, Some(ElementMeta::new(hdr_str, "button")));
-        let interactive = ctx.can_interact(true);
-        let hovered = interactive && clay.pointer_over(hdr_id);
-
-        let mut hdr = Declaration::new();
-        hdr.id(hdr_id)
-            .layout()
-            .width(grow!())
-            .height(fixed!(INV_ROW_MIN_H))
-            .padding(Padding::new(t.space_sm, t.space_md, 0, 0))
-            .child_gap(t.space_sm)
-            .child_alignment(Alignment::new(
-                LayoutAlignmentX::Left,
-                LayoutAlignmentY::Center,
-            ))
-            .direction(LayoutDirection::LeftToRight)
-            .end()
-            .corner_radius()
-            .top_left(t.radius_sm)
-            .top_right(t.radius_sm)
-            .bottom_left(if expanded { 0.0 } else { t.radius_sm })
-            .bottom_right(if expanded { 0.0 } else { t.radius_sm })
-            .end()
-            .background_color(if highlight_swap {
-                t.palette(Tone::Emerald).bg_subtle
-            } else if is_drag_source {
-                t.palette(Tone::Primary).bg_subtle
-            } else if hovered {
-                t.row_hover
-            } else {
-                t.bg_panel
-            });
-
-        let mut start_drag = false;
-        clay.with(&hdr, |clay| {
-            if interactive && clay.hovered() && ctx.input.pressed && ui.drag.is_none() {
-                start_drag = true;
+    let header_pressed = ui_strip_card_with_overlay(
+        clay,
+        ctx,
+        &strip_cfg,
+        |clay, ctx| {
+            if let Some(after) = show_insert_line {
+                render_drop_insert_line(clay, ctx, after, card.is_worn);
             }
-            ui_icon(
+        },
+        |clay, ctx| {
+            render_item_strip_header(
                 clay,
                 ctx,
-                "inv-grip",
-                card.slot_idx as u32 + 1,
-                IconId::Grip,
-                INV_ICON_SM,
-                t.text_disabled,
-            );
-            ui_icon(
-                clay,
-                ctx,
-                "inv-ico",
-                card.slot_idx as u32 + 1,
-                card.icon,
-                INV_ICON_MD,
-                shade.icon_fg,
-            );
-            ui_grow(clay, |clay| {
-                ui_row_center(clay, t.space_sm, |clay| {
-                    ui_text_nowrap(
-                        clay,
-                        card.name.as_str(),
-                        FONT_SANS_BOLD,
-                        t.font_sm,
-                        t.text_primary,
-                    );
-                    if !card.qty_badge.is_empty() {
-                        ui_text_nowrap(
-                            clay,
-                            card.qty_badge.as_str(),
-                            FONT_MONO,
-                            t.font_xs,
-                            t.text_secondary,
-                        );
-                    }
-                    if !card.cards_count_label.is_empty() {
-                        ui_text_nowrap(
-                            clay,
-                            card.cards_count_label.as_str(),
-                            FONT_SANS,
-                            t.font_2xs,
-                            t.text_muted,
-                        );
-                    }
-                });
-            });
-            ui_text_nowrap(
-                clay,
-                card.space_label.as_str(),
-                FONT_MONO,
-                t.font_xs,
-                t.text_muted,
-            );
-            ui_icon(
-                clay,
-                ctx,
-                "inv-chev",
-                card.slot_idx as u32 + 1,
-                if expanded {
-                    IconId::ChevronDown
-                } else {
-                    IconId::ChevronRight
+                &ItemStripHeaderSpec {
+                    grip_id_prefix: Some("inv-grip"),
+                    icon_id_prefix: "inv-ico",
+                    chev_id_prefix: "inv-chev",
+                    index: idx,
+                    icon: card.icon,
+                    item_tone: card.item_tone,
+                    name: card.name.as_str(),
+                    qty_badge: Some(card.qty_badge.as_str()),
+                    cards_count_label: Some(card.cards_count_label.as_str()),
+                    metric_text: card.space_label.as_str(),
+                    metric_color: ctx.theme.text_muted,
+                    metric_fixed_w: None,
+                    expanded,
                 },
-                INV_ICON_SM,
-                t.text_muted,
             );
+        },
+        |clay, ctx| {
+            let t = ctx.theme;
+            // Split layout: all options on the left, weapon cards + description & modifiers on the right
+            ui_row(clay, t.space_md, |clay| {
+                render_item_options_column(clay, ctx, card, strings.armor_damaged, actions_out);
+                render_item_details_column(clay, ctx, card);
+            });
+        },
+    );
+
+    if header_pressed && ui.drag.is_none() {
+        actions_out.push(InventoryUiAction::StartDrag {
+            item_id: card.id,
+            from_location: card.location,
+            is_wearable: card.is_wearable,
+            start_x: ctx.input.mouse_x,
+            start_y: ctx.input.mouse_y,
         });
-        if start_drag {
-            actions_out.push(InventoryUiAction::StartDrag {
-                item_id: card.id,
-                from_location: card.location,
-                is_wearable: card.is_wearable,
-                start_x: ctx.input.mouse_x,
-                start_y: ctx.input.mouse_y,
-            });
-        }
-
-        if expanded {
-            let mut body = Declaration::new();
-            body.id(clay.id_index("inv-card-body", card.slot_idx as u32 + 1))
-                .layout()
-                .width(grow!())
-                .padding(Padding::all(t.space_md))
-                .child_gap(t.space_sm)
-                .direction(LayoutDirection::TopToBottom)
-                .end()
-                .corner_radius()
-                .bottom_left(t.radius_sm)
-                .bottom_right(t.radius_sm)
-                .end()
-                .border()
-                .color(t.border_subtle)
-                .top(t.border_thin)
-                .end()
-                .background_color(t.bg_sunken);
-
-            clay.with(&body, |clay| {
-                if !card.actions.is_empty() {
-                    render_action_card_grid(
-                        clay,
-                        ctx,
-                        "inv-act",
-                        (card.slot_idx as u32 + 1) * 32,
-                        &card.actions,
-                    );
-                }
-                for b in &card.description_bullets {
-                    ui_text(clay, b.as_str(), FONT_SANS, t.font_sm, t.text_primary);
-                }
-
-                if !card.modifier_chips.is_empty() {
-                    ui_row(clay, t.space_2xs, |clay| {
-                        for chip in &card.modifier_chips {
-                            render_tag_pill(clay, ctx, chip.as_str(), Tone::Amber);
-                        }
-                    });
-                }
-
-                // Action bar: gameplay actions on the left, management (Edit / Drop) neatly on the right
-                ui_row_center(clay, t.space_xs, |clay| {
-                    if card.is_worn {
-                        if ui_button(
-                            clay,
-                            ctx,
-                            &ButtonConfig {
-                                style: ButtonStyle::Subtle(Tone::Amber),
-                                size: ButtonSize::Sm,
-                                meta: Some(ElementMeta::new(INV_EQUIP_IDS[card.slot_idx], "button")),
-                                ..ButtonConfig::new(INV_EQUIP_IDS[card.slot_idx], "Zdejmij")
-                            },
-                        ) {
-                            actions_out.push(InventoryUiAction::Command(
-                                GameCommand::UnequipItem { id: card.id },
-                            ));
-                        }
-                    } else if card.is_wearable
-                        && ui_button(
-                            clay,
-                            ctx,
-                            &ButtonConfig {
-                                style: ButtonStyle::Solid(Tone::Sky),
-                                size: ButtonSize::Sm,
-                                meta: Some(ElementMeta::new(INV_EQUIP_IDS[card.slot_idx], "button")),
-                                ..ButtonConfig::new(INV_EQUIP_IDS[card.slot_idx], "Załóż")
-                            },
-                        )
-                    {
-                        actions_out.push(InventoryUiAction::Command(GameCommand::EquipItem {
-                            id: card.id,
-                        }));
-                    }
-
-                    if card.is_repair_kit
-                        && strings.armor_damaged
-                        && ui_button(
-                            clay,
-                            ctx,
-                            &ButtonConfig {
-                                style: ButtonStyle::Solid(Tone::Amber),
-                                size: ButtonSize::Sm,
-                                meta: Some(ElementMeta::new(INV_USE_IDS[card.slot_idx], "button")),
-                                ..ButtonConfig::new(INV_USE_IDS[card.slot_idx], "Napraw zbroję")
-                            },
-                        )
-                    {
-                        actions_out.push(InventoryUiAction::Command(
-                            GameCommand::RepairFullArmorWithKit { kit_id: card.id },
-                        ));
-                    } else if card.is_consumable
-                        && ui_button(
-                            clay,
-                            ctx,
-                            &ButtonConfig {
-                                style: ButtonStyle::Solid(Tone::Emerald),
-                                size: ButtonSize::Sm,
-                                meta: Some(ElementMeta::new(INV_USE_IDS[card.slot_idx], "button")),
-                                ..ButtonConfig::new(INV_USE_IDS[card.slot_idx], "Użyj")
-                            },
-                        )
-                    {
-                        actions_out.push(InventoryUiAction::Command(GameCommand::UseItem {
-                            id: card.id,
-                            heal_override: None,
-                        }));
-                    }
-
-                    if card.can_split
-                        && ui_button(
-                            clay,
-                            ctx,
-                            &ButtonConfig {
-                                style: ButtonStyle::Subtle(Tone::Primary),
-                                size: ButtonSize::Sm,
-                                meta: Some(ElementMeta::new(INV_SPLIT_IDS[card.slot_idx], "button")),
-                                ..ButtonConfig::new(INV_SPLIT_IDS[card.slot_idx], "Podziel")
-                            },
-                        )
-                    {
-                        actions_out.push(InventoryUiAction::OpenSplitModal(card.id));
-                    }
-
-                    if let Some(peer_id) = card.merge_target_peer
-                        && ui_button(
-                            clay,
-                            ctx,
-                            &ButtonConfig {
-                                style: ButtonStyle::Solid(Tone::Emerald),
-                                size: ButtonSize::Sm,
-                                meta: Some(ElementMeta::new(INV_MERGE_IDS[card.slot_idx], "button")),
-                                ..ButtonConfig::new(
-                                    INV_MERGE_IDS[card.slot_idx],
-                                    card.merge_label.as_str(),
-                                )
-                            },
-                        )
-                    {
-                        actions_out.push(InventoryUiAction::Command(GameCommand::MergeItems {
-                            target_id: card.id,
-                            source_id: peer_id,
-                        }));
-                    }
-
-                    ui_grow(clay, |_| {});
-
-                    if ui_button(
-                        clay,
-                        ctx,
-                        &ButtonConfig {
-                            style: ButtonStyle::Outline(Tone::Neutral),
-                            size: ButtonSize::Sm,
-                            meta: Some(ElementMeta::new(INV_EDIT_IDS[card.slot_idx], "button")),
-                            ..ButtonConfig::new(INV_EDIT_IDS[card.slot_idx], "Edytuj")
-                        },
-                    ) {
-                        actions_out.push(InventoryUiAction::OpenEditItemModal(card.id));
-                    }
-
-                    if ui_button(
-                        clay,
-                        ctx,
-                        &ButtonConfig {
-                            style: ButtonStyle::Subtle(Tone::Rose),
-                            size: ButtonSize::Sm,
-                            meta: Some(ElementMeta::new(INV_DEL_IDS[card.slot_idx], "button")),
-                            ..ButtonConfig::new(INV_DEL_IDS[card.slot_idx], "Wyrzuć")
-                        },
-                    ) {
-                        actions_out.push(InventoryUiAction::Command(GameCommand::RemoveItem {
-                            id: card.id,
-                        }));
-                    }
-                });
-            });
-        }
-    });
+    }
 }
 
 /// Renders active Inventory modals (Split, Custom Category/Limit, Item Editor) in the overlay pass.
@@ -1992,9 +1929,21 @@ fn render_split_modal<'clay: 'render, 'render>(
         |clay, ctx| {
             ui_row_center(clay, t.space_sm, |clay| {
                 ui_grow(clay, |clay| {
-                    render_tag_pill(clay, ctx, strings.split_keep_label.as_str(), Tone::Neutral);
+                    ui_chip(
+                        clay,
+                        ctx,
+                        strings.split_keep_label.as_str(),
+                        Tone::Neutral,
+                        ChipStyle::Subtle,
+                    );
                 });
-                render_tag_pill(clay, ctx, strings.split_new_label.as_str(), Tone::Primary);
+                ui_chip(
+                    clay,
+                    ctx,
+                    strings.split_new_label.as_str(),
+                    Tone::Primary,
+                    ChipStyle::Subtle,
+                );
             });
 
             if max_split > 1 {
@@ -2531,7 +2480,7 @@ fn render_item_editor_modal<'clay: 'render, 'render>(
             if !strings.item_draft_mods.is_empty() {
                 ui_row_center(clay, t.space_xs, |clay| {
                     for (m_idx, label) in strings.item_draft_mods.iter().enumerate() {
-                        render_tag_pill(clay, ctx, label.as_str(), Tone::Amber);
+                        ui_chip(clay, ctx, label.as_str(), Tone::Amber, ChipStyle::Subtle);
                         if m_idx == strings.item_draft_mods.len() - 1
                             && ui_button(
                                 clay,

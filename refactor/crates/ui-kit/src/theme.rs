@@ -144,6 +144,11 @@ pub struct Theme {
     pub pip_gap: u16,
     pub emblem_sm: f32,
     pub emblem_md: f32,
+    pub icon_sm: f32,
+    pub icon_md: f32,
+    pub strip_row_h: f32,
+    pub wide_layout_threshold: f32,
+    pub centered_content_frac: f32,
     pub inline_action_h: f32,
     pub inline_action_pad_x: u16,
 }
@@ -259,6 +264,11 @@ impl Default for Theme {
             pip_gap: 3,
             emblem_sm: 28.0,
             emblem_md: 34.0,
+            icon_sm: 14.0,
+            icon_md: 16.0,
+            strip_row_h: 42.0,
+            wide_layout_threshold: 1220.0,
+            centered_content_frac: 0.88,
             inline_action_h: 24.0,
             inline_action_pad_x: 8,
         }

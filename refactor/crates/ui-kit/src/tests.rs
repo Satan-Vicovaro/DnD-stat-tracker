@@ -1652,3 +1652,86 @@ fn select_inside_modal_layers_above_scrolls_and_does_not_dismiss_modal() {
     assert!(!sel_state.open);
     assert!(modal_open, "clicking an option extending outside dialog_id must not dismiss the modal");
 }
+
+#[test]
+fn page_container_and_strip_card_expand_and_register_meta() {
+    use crate::layout::{
+        PageContainerConfig, StripCardConfig, ui_field_group, ui_hairline, ui_page_container,
+        ui_strip_card, ui_text_nowrap, ui_vspacer,
+    };
+    use crate::theme::FONT_SANS;
+
+    let mut h = HeadlessHarness::new(1400.0, 800.0);
+    let mut expanded = false;
+
+    macro_rules! scene {
+        ($c:expr, $x:expr) => {
+            let page_cfg = PageContainerConfig {
+                id: Some("test-page"),
+                ..PageContainerConfig::column($x.theme.space_md)
+            };
+            ui_page_container(&mut $c, &mut $x, &page_cfg, |c, x| {
+                let outer_id = c.id("strip-outer");
+                let hdr_id = c.id("strip-hdr");
+                let body_id = c.id("strip-body");
+                let cfg = StripCardConfig {
+                    header_meta: Some(ElementMeta::new("strip-hdr", "button")),
+                    ..StripCardConfig::new(outer_id, hdr_id, body_id, expanded, x.theme)
+                };
+                if ui_strip_card(
+                    c,
+                    x,
+                    &cfg,
+                    |c, x| {
+                        ui_text_nowrap(c, "Header", FONT_SANS, x.theme.font_sm, x.theme.text_primary);
+                    },
+                    |c, x| {
+                        ui_field_group(c, x, "Label", Some(Tone::Amber), |c, x| {
+                            ui_text_nowrap(c, "DrawerBody", FONT_SANS, x.theme.font_sm, x.theme.text_primary);
+                        });
+                        ui_hairline(c, x);
+                        ui_vspacer(c);
+                    },
+                ) {
+                    expanded = !expanded;
+                }
+            });
+        };
+    }
+
+    // Initial collapsed frame
+    harness_frame!(
+        h,
+        InputState {
+            width: 1400.0,
+            height: 800.0,
+            ..InputState::default()
+        },
+        |c, x| {
+            scene!(c, x);
+        }
+    );
+    assert!(h.sink.has_test_id("strip-hdr"));
+    assert!(!h.sink.has_text("DrawerBody"));
+
+    // Click header to expand
+    let (hx, hy) = h.sink.center_of("strip-hdr");
+    harness_click_at!(h, hx, hy, |c, x| {
+        scene!(c, x);
+    });
+    assert!(expanded, "clicking strip card header must toggle expanded");
+
+    // Settle frame shows drawer body
+    harness_frame!(
+        h,
+        InputState {
+            width: 1400.0,
+            height: 800.0,
+            ..InputState::default()
+        },
+        |c, x| {
+            scene!(c, x);
+        }
+    );
+    assert!(h.sink.has_text("DrawerBody"));
+}

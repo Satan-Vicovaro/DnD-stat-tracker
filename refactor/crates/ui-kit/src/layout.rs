@@ -1,5 +1,6 @@
 use clay_layout::{
     Clay, ClayLayoutScope, Color, Declaration, fixed, grow,
+    id::Id,
     layout::{Alignment, LayoutAlignmentX, LayoutAlignmentY, LayoutDirection, Padding, Sizing},
     math::Vector2,
 };
@@ -7,8 +8,8 @@ use clay_layout::{
 use crate::{
     context::{ElementMeta, UiContext},
     primitives::{
-        BadgePillSpec, align_left_center, grow_box, render_badge_pill, style_surface, text,
-        text_nowrap,
+        BadgePillSpec, align_left_center, grow_box, render_badge_pill, render_divider_bar,
+        style_surface, text, text_nowrap,
     },
     theme::{FONT_SANS, FONT_SANS_BOLD, Theme, Tone},
 };
@@ -165,6 +166,268 @@ pub fn ui_grow<'clay: 'render, 'render, F>(
     F: FnOnce(&mut ClayLayoutScope<'clay, 'render, (), ()>),
 {
     grow_box(clay, body);
+}
+
+/// Flex-growing vertical spacer (`height: grow!()`), useful for pushing footers to the bottom.
+pub fn ui_vspacer<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+) {
+    let mut decl = Declaration::new();
+    decl.layout().height(grow!()).end();
+    clay.with(&decl, |_| {});
+}
+
+/// Loop-safe 1px horizontal divider bar (no static ID collision inside lists).
+pub fn ui_hairline<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &UiContext<'render>,
+) {
+    render_divider_bar(clay, ctx.theme);
+}
+
+/// Labeled vertical form field stack (`label` + `space_2xs` gap + control).
+pub fn ui_field_group<'clay: 'render, 'render, F>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    label: &'render str,
+    tone: Option<Tone>,
+    body: F,
+) where
+    F: FnOnce(&mut ClayLayoutScope<'clay, 'render, (), ()>, &mut UiContext<'render>),
+{
+    let t = ctx.theme;
+    let color = tone.map_or(t.text_muted, |tn| t.palette(tn).text);
+    ui_col(clay, t.space_2xs, |clay| {
+        text_nowrap(clay, label, FONT_SANS_BOLD, t.font_xs, color);
+        body(clay, ctx);
+    });
+}
+
+/// Configuration for [`ui_page_container`].
+#[derive(Debug, Clone, Copy)]
+pub struct PageContainerConfig {
+    pub id: Option<&'static str>,
+    pub direction: LayoutDirection,
+    pub gap: u16,
+    pub pad_x: u16,
+    pub pad_y: u16,
+    pub wide_threshold: Option<f32>,
+    pub centered_frac: Option<f32>,
+}
+
+impl PageContainerConfig {
+    pub fn column(gap: u16) -> Self {
+        Self {
+            id: None,
+            direction: LayoutDirection::TopToBottom,
+            gap,
+            pad_x: 0,
+            pad_y: 0,
+            wide_threshold: None,
+            centered_frac: None,
+        }
+    }
+
+    pub fn row(gap: u16) -> Self {
+        Self {
+            direction: LayoutDirection::LeftToRight,
+            ..Self::column(gap)
+        }
+    }
+}
+
+/// Centered responsive page container that constrains width to a viewport fraction on wide screens.
+pub fn ui_page_container<'clay: 'render, 'render, F>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    cfg: &PageContainerConfig,
+    body: F,
+) where
+    F: FnOnce(&mut ClayLayoutScope<'clay, 'render, (), ()>, &mut UiContext<'render>),
+{
+    let t = ctx.theme;
+    let threshold = cfg.wide_threshold.unwrap_or(t.wide_layout_threshold);
+    let frac = cfg.centered_frac.unwrap_or(t.centered_content_frac);
+    let content_width = if ctx.input.width >= threshold {
+        Sizing::Percent(frac)
+    } else {
+        grow!()
+    };
+
+    let mut center_wrap = Declaration::new();
+    center_wrap
+        .layout()
+        .width(grow!())
+        .child_alignment(Alignment::new(
+            LayoutAlignmentX::Center,
+            LayoutAlignmentY::Top,
+        ))
+        .direction(LayoutDirection::TopToBottom)
+        .end();
+
+    clay.with(&center_wrap, |clay| {
+        let mut inner = Declaration::new();
+        if let Some(id_str) = cfg.id {
+            inner.id(clay.id(id_str));
+        }
+        inner
+            .layout()
+            .width(content_width)
+            .padding(Padding::new(cfg.pad_x, cfg.pad_x, cfg.pad_y, cfg.pad_y))
+            .child_gap(cfg.gap)
+            .direction(cfg.direction)
+            .end();
+
+        clay.with(&inner, |clay| body(clay, ctx));
+    });
+}
+
+/// Configuration for [`ui_strip_card`] and [`ui_strip_card_with_overlay`].
+#[derive(Debug, Clone, Copy)]
+pub struct StripCardConfig {
+    pub outer_id: Id,
+    pub header_id: Id,
+    pub body_id: Id,
+    pub header_meta: Option<ElementMeta>,
+    pub expanded: bool,
+    pub row_height: Option<f32>,
+    pub header_pad_left: u16,
+    pub header_pad_right: u16,
+    pub border_color: Option<Color>,
+    pub border_width: Option<u16>,
+    pub header_bg: Option<Color>,
+}
+
+impl StripCardConfig {
+    pub fn new(outer_id: Id, header_id: Id, body_id: Id, expanded: bool, t: &Theme) -> Self {
+        Self {
+            outer_id,
+            header_id,
+            body_id,
+            header_meta: None,
+            expanded,
+            row_height: None,
+            header_pad_left: t.space_md,
+            header_pad_right: t.space_md,
+            border_color: None,
+            border_width: None,
+            header_bg: None,
+        }
+    }
+}
+
+/// Collapsible strip card with a hoverable header row and sunken expanded drawer.
+/// Returns `true` when the header row was pressed this frame.
+pub fn ui_strip_card<'clay: 'render, 'render, H, B>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    cfg: &StripCardConfig,
+    header_body: H,
+    expanded_body: B,
+) -> bool
+where
+    H: FnOnce(&mut ClayLayoutScope<'clay, 'render, (), ()>, &mut UiContext<'render>),
+    B: FnOnce(&mut ClayLayoutScope<'clay, 'render, (), ()>, &mut UiContext<'render>),
+{
+    ui_strip_card_with_overlay(clay, ctx, cfg, |_, _| {}, header_body, expanded_body)
+}
+
+/// Like [`ui_strip_card`], with an optional `overlay` closure rendered inside the outer card
+/// before the header (useful for parent-attached floating drop indicators).
+pub fn ui_strip_card_with_overlay<'clay: 'render, 'render, O, H, B>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    cfg: &StripCardConfig,
+    overlay: O,
+    header_body: H,
+    expanded_body: B,
+) -> bool
+where
+    O: FnOnce(&mut ClayLayoutScope<'clay, 'render, (), ()>, &mut UiContext<'render>),
+    H: FnOnce(&mut ClayLayoutScope<'clay, 'render, (), ()>, &mut UiContext<'render>),
+    B: FnOnce(&mut ClayLayoutScope<'clay, 'render, (), ()>, &mut UiContext<'render>),
+{
+    let t = ctx.theme;
+    let border_color = cfg.border_color.unwrap_or(if cfg.expanded {
+        t.border_strong
+    } else {
+        t.border_subtle
+    });
+    let border_width = cfg.border_width.unwrap_or(t.border_thin);
+    let row_h = cfg.row_height.unwrap_or(t.strip_row_h);
+
+    let mut outer = Declaration::new();
+    outer
+        .id(cfg.outer_id)
+        .layout()
+        .width(grow!())
+        .direction(LayoutDirection::TopToBottom)
+        .end();
+    style_surface(&mut outer, t.bg_panel, Some((border_color, border_width)), t.radius_sm);
+
+    let mut header_pressed = false;
+    clay.with(&outer, |clay| {
+        overlay(clay, ctx);
+
+        ctx.register_meta(cfg.header_id, cfg.header_meta);
+        let interactive = ctx.can_interact(true);
+        let hovered = interactive && clay.pointer_over(cfg.header_id);
+        let header_bg = cfg.header_bg.unwrap_or(if hovered {
+            t.row_hover
+        } else {
+            t.bg_panel
+        });
+
+        let bottom_r = if cfg.expanded { 0.0 } else { t.radius_sm };
+        let mut hdr = Declaration::new();
+        hdr.id(cfg.header_id)
+            .layout()
+            .width(grow!())
+            .height(fixed!(row_h))
+            .padding(Padding::new(cfg.header_pad_left, cfg.header_pad_right, 0, 0))
+            .child_gap(t.space_sm)
+            .child_alignment(align_left_center())
+            .direction(LayoutDirection::LeftToRight)
+            .end()
+            .corner_radius()
+            .top_left(t.radius_sm)
+            .top_right(t.radius_sm)
+            .bottom_left(bottom_r)
+            .bottom_right(bottom_r)
+            .end()
+            .background_color(header_bg);
+
+        clay.with(&hdr, |clay| {
+            if interactive && clay.hovered() && ctx.input.pressed {
+                header_pressed = true;
+            }
+            header_body(clay, ctx);
+        });
+
+        if cfg.expanded {
+            let mut body = Declaration::new();
+            body.id(cfg.body_id)
+                .layout()
+                .width(grow!())
+                .padding(Padding::all(t.space_md))
+                .child_gap(t.space_sm)
+                .direction(LayoutDirection::TopToBottom)
+                .end()
+                .corner_radius()
+                .bottom_left(t.radius_sm)
+                .bottom_right(t.radius_sm)
+                .end()
+                .border()
+                .color(t.border_subtle)
+                .top(t.border_thin)
+                .end()
+                .background_color(t.bg_sunken);
+
+            clay.with(&body, |clay| expanded_body(clay, ctx));
+        }
+    });
+
+    header_pressed
 }
 
 /// Fixed-width vertical stack (`width: fixed!(width)`, `TopToBottom`).

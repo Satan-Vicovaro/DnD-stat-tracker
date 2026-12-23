@@ -6,13 +6,25 @@ use game_core::{ActionCard, ItemCategory};
 use ui_kit::{
     context::{ElementMeta, UiContext},
     display::{ChipStyle, ui_chip},
-    icons::IconId,
-    layout::{ui_col, ui_grow, ui_row, ui_row_center, ui_text, ui_text_nowrap},
+    icons::{IconId, ui_icon},
+    layout::{
+        ui_col, ui_fixed_box, ui_grow, ui_row, ui_row_center, ui_text, ui_text_nowrap, ui_vspacer,
+    },
     theme::{FONT_MONO, FONT_SANS, FONT_SANS_BOLD, ItemTone, Theme, Tone},
 };
 
 const HEAVY_MELEE_SPACE_THRESHOLD: f64 = 15.0;
 const CARD_BADGE_W: f32 = 34.0;
+
+/// Formats a floating-point number without trailing `.00` zeros (e.g. `1.0` -> `"1"`, `1.50` -> `"1.5"`).
+pub fn format_compact_f64(v: f64) -> String {
+    if (v - v.round()).abs() < 1e-6 {
+        format!("{}", v.round() as i64)
+    } else {
+        let s = format!("{v:.2}");
+        s.trim_end_matches('0').trim_end_matches('.').to_string()
+    }
+}
 
 /// Maps an [`ItemCategory`] (and unit space for heavy vs light melee) to its vector SVG [`IconId`]
 /// and restrained subcategory [`ItemTone`] shade.
@@ -66,7 +78,7 @@ pub struct FormattedActionCard {
 
 impl FormattedActionCard {
     pub fn from_action(act: &ActionCard) -> Self {
-        let cost = format!("{} PA", format_compact_cost(act.action_cost));
+        let cost = format!("{} PA", format_compact_f64(act.action_cost));
         let hit = normalize_dash(&act.hit_roll);
         let dmg = normalize_dash(&act.damage_roll);
         let range = normalize_dash(&act.range);
@@ -93,15 +105,52 @@ impl FormattedActionCard {
             bullets,
         }
     }
+
+    pub fn as_view(&self) -> ActionCardView<'_> {
+        ActionCardView {
+            card_value: self.card_value,
+            card_num: self.card_num.as_str(),
+            name: self.name.as_str(),
+            cost: self.cost.as_str(),
+            hit: self.hit.as_str(),
+            dmg: self.dmg.as_str(),
+            range: self.range.as_str(),
+            targets: self.targets.as_str(),
+            turn: self.turn.as_str(),
+            bullets: ActionCardBullets::Owned(&self.bullets),
+        }
+    }
 }
 
-fn format_compact_cost(v: f64) -> String {
-    if (v - v.round()).abs() < 1e-6 {
-        format!("{}", v.round() as i64)
-    } else {
-        let s = format!("{v:.2}");
-        s.trim_end_matches('0').trim_end_matches('.').to_string()
+/// Borrowed slice representation for action card bullet lists (zero-copy for both owned and static demos).
+#[derive(Clone, Copy)]
+pub enum ActionCardBullets<'render> {
+    Owned(&'render [String]),
+    Borrowed(&'render [&'render str]),
+}
+
+impl ActionCardBullets<'_> {
+    fn is_empty(&self) -> bool {
+        match self {
+            Self::Owned(s) => s.is_empty(),
+            Self::Borrowed(s) => s.is_empty(),
+        }
     }
+}
+
+/// Borrowed view over an action card for shared rendering across Shop, Inventory, and Strip Showcase.
+#[derive(Clone, Copy)]
+pub struct ActionCardView<'render> {
+    pub card_value: i32,
+    pub card_num: &'render str,
+    pub name: &'render str,
+    pub cost: &'render str,
+    pub hit: &'render str,
+    pub dmg: &'render str,
+    pub range: &'render str,
+    pub targets: &'render str,
+    pub turn: &'render str,
+    pub bullets: ActionCardBullets<'render>,
 }
 
 fn normalize_dash(raw: &str) -> String {
@@ -202,17 +251,18 @@ fn render_tiered_card_num_pill<'clay: 'render, 'render>(
     });
 }
 
-/// Renders a single **Karty 2** tactical RPG action card with equal 50% width and stretched height.
-pub fn render_action_card_tile<'clay: 'render, 'render>(
+/// Renders a single **Karty 2** tactical RPG action card from a borrowed [`ActionCardView`].
+pub fn render_action_card_view<'clay: 'render, 'render>(
     clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
     ctx: &mut UiContext<'render>,
     id_prefix: &'static str,
     idx: u32,
-    card: &'render FormattedActionCard,
+    card: &ActionCardView<'render>,
+    meta: Option<ElementMeta>,
 ) {
     let t = ctx.theme;
     let tile_id = clay.id_index(id_prefix, idx);
-    ctx.register_meta(tile_id, Some(ElementMeta::new("action-card", "article")));
+    ctx.register_meta(tile_id, meta);
     let mut tile = Declaration::new();
     tile.id(tile_id)
         .layout()
@@ -234,17 +284,11 @@ pub fn render_action_card_tile<'clay: 'render, 'render>(
     clay.with(&tile, |clay| {
         // Header: tiered card # + bold title + subtle amber PA chip
         ui_row_center(clay, t.space_xs, |clay| {
-            render_tiered_card_num_pill(clay, ctx, card.card_value, card.card_num.as_str());
+            render_tiered_card_num_pill(clay, ctx, card.card_value, card.card_num);
             ui_grow(clay, |clay| {
-                ui_text_nowrap(
-                    clay,
-                    card.name.as_str(),
-                    FONT_SANS_BOLD,
-                    t.font_md,
-                    t.text_primary,
-                );
+                ui_text_nowrap(clay, card.name, FONT_SANS_BOLD, t.font_md, t.text_primary);
             });
-            ui_chip(clay, ctx, card.cost.as_str(), Tone::Amber, ChipStyle::Subtle);
+            ui_chip(clay, ctx, card.cost, Tone::Amber, ChipStyle::Subtle);
         });
 
         // Telemetry rail: Hit (Sky), Damage (Rose), Range · Targets (Neutral)
@@ -265,7 +309,7 @@ pub fn render_action_card_tile<'clay: 'render, 'render>(
                 ui_text_nowrap(clay, "Trafienie", FONT_SANS, t.font_xs, t.text_muted);
                 ui_text_nowrap(
                     clay,
-                    card.hit.as_str(),
+                    card.hit,
                     FONT_MONO,
                     t.font_sm,
                     if card.hit == "—" {
@@ -279,7 +323,7 @@ pub fn render_action_card_tile<'clay: 'render, 'render>(
                 ui_text_nowrap(clay, "Obrażenia", FONT_SANS, t.font_xs, t.text_muted);
                 ui_text_nowrap(
                     clay,
-                    card.dmg.as_str(),
+                    card.dmg,
                     FONT_MONO,
                     t.font_sm,
                     if card.dmg == "—" {
@@ -292,47 +336,160 @@ pub fn render_action_card_tile<'clay: 'render, 'render>(
             ui_col(clay, t.space_3xs, |clay| {
                 ui_text_nowrap(clay, "Zasięg / Cele", FONT_SANS, t.font_xs, t.text_muted);
                 ui_row_center(clay, t.space_2xs, |clay| {
-                    ui_text_nowrap(
-                        clay,
-                        card.range.as_str(),
-                        FONT_SANS,
-                        t.font_sm,
-                        t.text_secondary,
-                    );
+                    ui_text_nowrap(clay, card.range, FONT_SANS, t.font_sm, t.text_secondary);
                     ui_text_nowrap(clay, "·", FONT_SANS, t.font_sm, t.text_muted);
-                    ui_text_nowrap(
-                        clay,
-                        card.targets.as_str(),
-                        FONT_MONO,
-                        t.font_sm,
-                        t.text_secondary,
-                    );
+                    ui_text_nowrap(clay, card.targets, FONT_MONO, t.font_sm, t.text_secondary);
                 });
             });
         });
 
         // Rule bullets (crisp white)
         if !card.bullets.is_empty() {
-            ui_col(clay, t.space_2xs, |clay| {
-                for bullet in &card.bullets {
-                    ui_text(clay, bullet.as_str(), FONT_SANS, t.font_sm, t.text_primary);
+            ui_col(clay, t.space_2xs, |clay| match card.bullets {
+                ActionCardBullets::Owned(list) => {
+                    for bullet in list {
+                        ui_text(clay, bullet.as_str(), FONT_SANS, t.font_sm, t.text_primary);
+                    }
+                }
+                ActionCardBullets::Borrowed(list) => {
+                    for bullet in list {
+                        ui_text(clay, bullet, FONT_SANS, t.font_sm, t.text_primary);
+                    }
                 }
             });
         }
 
         // Push footer turn statement cleanly to the bottom of equal-height cards
-        let mut vspacer = Declaration::new();
-        vspacer.layout().height(grow!()).end();
-        clay.with(&vspacer, |_| {});
+        ui_vspacer(clay);
 
         // Borderless colored turn statement
         if !card.turn.is_empty() {
             ui_row_center(clay, t.space_xs, |clay| {
                 ui_grow(clay, |_| {});
-                render_turn_statement(clay, ctx, card.turn.as_str());
+                render_turn_statement(clay, ctx, card.turn);
             });
         }
     });
+}
+
+/// Renders a single **Karty 2** tactical RPG action card with equal 50% width and stretched height.
+pub fn render_action_card_tile<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    id_prefix: &'static str,
+    idx: u32,
+    card: &'render FormattedActionCard,
+) {
+    render_action_card_view(
+        clay,
+        ctx,
+        id_prefix,
+        idx,
+        &card.as_view(),
+        Some(ElementMeta::new("action-card", "article")),
+    );
+}
+
+/// Specification for the shared item strip header row (Shop, Inventory, Strip Showcase).
+pub struct ItemStripHeaderSpec<'render> {
+    pub grip_id_prefix: Option<&'static str>,
+    pub icon_id_prefix: &'static str,
+    pub chev_id_prefix: &'static str,
+    pub index: u32,
+    pub icon: IconId,
+    pub item_tone: ItemTone,
+    pub name: &'render str,
+    pub qty_badge: Option<&'render str>,
+    pub cards_count_label: Option<&'render str>,
+    pub metric_text: &'render str,
+    pub metric_color: Color,
+    pub metric_fixed_w: Option<f32>,
+    pub expanded: bool,
+}
+
+/// Renders the shared item strip header content (optional grip, category icon, title/badges,
+/// optional custom trailing slot, right metric, and expand chevron).
+pub fn render_item_strip_header_with_trailing<'clay: 'render, 'render, F>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    spec: &ItemStripHeaderSpec<'render>,
+    trailing: F,
+) where
+    F: FnOnce(&mut ClayLayoutScope<'clay, 'render, (), ()>, &mut UiContext<'render>),
+{
+    let t = ctx.theme;
+    let shade = t.item_shade(spec.item_tone);
+
+    if let Some(grip_prefix) = spec.grip_id_prefix {
+        ui_icon(
+            clay,
+            ctx,
+            grip_prefix,
+            spec.index,
+            IconId::Grip,
+            t.icon_sm,
+            t.text_disabled,
+        );
+    }
+
+    ui_icon(
+        clay,
+        ctx,
+        spec.icon_id_prefix,
+        spec.index,
+        spec.icon,
+        t.icon_md,
+        shade.icon_fg,
+    );
+
+    ui_grow(clay, |clay| {
+        ui_row_center(clay, t.space_sm, |clay| {
+            ui_text_nowrap(clay, spec.name, FONT_SANS_BOLD, t.font_sm, t.text_primary);
+            if let Some(qty) = spec.qty_badge
+                && !qty.is_empty()
+            {
+                ui_text_nowrap(clay, qty, FONT_MONO, t.font_xs, t.text_secondary);
+            }
+            if let Some(cards_lbl) = spec.cards_count_label
+                && !cards_lbl.is_empty()
+            {
+                ui_text_nowrap(clay, cards_lbl, FONT_SANS, t.font_2xs, t.text_muted);
+            }
+        });
+    });
+
+    trailing(clay, ctx);
+
+    if let Some(w) = spec.metric_fixed_w {
+        ui_fixed_box(clay, w, LayoutAlignmentX::Right, |clay| {
+            ui_text_nowrap(clay, spec.metric_text, FONT_MONO, t.font_xs, spec.metric_color);
+        });
+    } else {
+        ui_text_nowrap(clay, spec.metric_text, FONT_MONO, t.font_xs, spec.metric_color);
+    }
+
+    ui_icon(
+        clay,
+        ctx,
+        spec.chev_id_prefix,
+        spec.index,
+        if spec.expanded {
+            IconId::ChevronDown
+        } else {
+            IconId::ChevronRight
+        },
+        t.icon_sm,
+        t.text_muted,
+    );
+}
+
+/// Renders the shared item strip header without a custom trailing slot.
+pub fn render_item_strip_header<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    spec: &ItemStripHeaderSpec<'render>,
+) {
+    render_item_strip_header_with_trailing(clay, ctx, spec, |_, _| {});
 }
 
 /// Renders a 2-column grid of **Karty 2** tactical RPG action cards with uniform 50/50 widths
