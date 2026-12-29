@@ -275,6 +275,7 @@ pub fn compute_inventory_spaces(
                 quiver_has_items = true;
             }
             ItemLocation::Stash => used_stash += space,
+            ItemLocation::Wagon => {}
             ItemLocation::Worn => {
                 if item.category == ItemCategory::Clothing && worn_outfit_id.is_none() {
                     worn_outfit_id = Some(item.id);

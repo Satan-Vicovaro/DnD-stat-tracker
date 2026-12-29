@@ -449,6 +449,8 @@ pub enum ItemLocation {
     Worn,
     /// Schowek (personal storage; unlimited by default, user-configurable optional limit).
     Stash,
+    /// Shared party Wagon ("Wóz"; server-authoritative shared storage with optional space limit).
+    Wagon,
     /// User-created custom category (unlimited by default, user-configurable optional limit).
     Custom { id: u64 },
 }
@@ -698,4 +700,126 @@ impl InventoryItem {
 
         true
     }
+
+    /// Validate `draft` and construct a new [`InventoryItem`] placed at `location`.
+    pub(crate) fn from_draft(
+        id: u64,
+        location: ItemLocation,
+        draft: ItemDraft,
+    ) -> Result<Self, crate::engine::GameError> {
+        let trimmed = validate_item_draft(&draft)?.to_string();
+        let max_uses = draft.consumable.map_or(1, |c| c.max_uses.max(1));
+        let is_repair_kit = draft.repair_kit_silver.is_some();
+        Ok(Self {
+            id,
+            template_id: None,
+            name: trimmed.clone(),
+            category: draft.category,
+            description: draft.description.trim().to_string(),
+            space_taken: draft.space_taken,
+            quantity: if is_repair_kit { 1 } else { draft.quantity },
+            location,
+            modifiers: crate::engine::normalize_status_modifiers(&trimmed, draft.modifiers),
+            actions: draft.actions,
+            armor_tier: draft.armor_tier,
+            armor_override: crate::engine::normalize_armor_override(
+                draft.armor_tier,
+                draft.armor_override,
+            ),
+            has_pockets: draft.category == ItemCategory::Clothing && draft.has_pockets,
+            container: draft.container,
+            consumable: draft.consumable,
+            current_uses: max_uses,
+            repair_kit_silver: draft.repair_kit_silver,
+            magic_capacity: draft.magic_capacity,
+        })
+    }
+
+    /// Validate and apply edited fields from `draft` in place.
+    pub(crate) fn apply_draft(
+        &mut self,
+        draft: ItemDraft,
+        force_single_qty: bool,
+    ) -> Result<(), crate::engine::GameError> {
+        let trimmed = validate_item_draft(&draft)?.to_string();
+        let is_repair_kit = draft.repair_kit_silver.is_some();
+        let max_uses = draft.consumable.map_or(1, |c| c.max_uses.max(1));
+
+        self.name = trimmed.clone();
+        self.category = draft.category;
+        self.description = draft.description.trim().to_string();
+        self.space_taken = draft.space_taken;
+        self.quantity = if is_repair_kit || force_single_qty {
+            1
+        } else {
+            draft.quantity
+        };
+        self.modifiers = crate::engine::normalize_status_modifiers(&trimmed, draft.modifiers);
+        self.actions = draft.actions;
+        self.armor_tier = draft.armor_tier;
+        self.armor_override =
+            crate::engine::normalize_armor_override(draft.armor_tier, draft.armor_override);
+        self.has_pockets = draft.category == ItemCategory::Clothing && draft.has_pockets;
+        self.container = draft.container;
+        self.consumable = draft.consumable;
+        self.current_uses = self.current_uses.clamp(1, max_uses);
+        self.repair_kit_silver = draft.repair_kit_silver;
+        self.magic_capacity = draft.magic_capacity;
+        Ok(())
+    }
+
+    /// Split `split_amount` units (or silver budget for repair kits) off `self` into a sibling item.
+    /// Caller must ensure `0 < split_amount < self.splittable_amount()`.
+    pub(crate) fn split_off(&mut self, new_id: u64, split_amount: u32) -> Self {
+        let mut new_item = self.clone();
+        new_item.id = new_id;
+        if let Some(rem_silver) = self.repair_kit_silver {
+            self.repair_kit_silver = Some(rem_silver - split_amount);
+            new_item.repair_kit_silver = Some(split_amount);
+            new_item.quantity = 1;
+        } else {
+            self.quantity -= split_amount;
+            new_item.quantity = split_amount;
+            if let Some(spec) = new_item.consumable {
+                new_item.current_uses = spec.max_uses.max(1);
+            }
+        }
+        new_item
+    }
+
+    /// Losslessly absorb a compatible `source` item into `self`.
+    pub(crate) fn absorb_merge(&mut self, source: Self) {
+        if let (Some(t_silver), Some(s_silver)) =
+            (self.repair_kit_silver, source.repair_kit_silver)
+        {
+            self.repair_kit_silver = Some(t_silver.saturating_add(s_silver));
+        } else {
+            self.quantity = self.quantity.saturating_add(source.quantity);
+            if let Some(spec) = self.consumable {
+                let max_uses = spec.max_uses.max(1);
+                if self.current_uses == max_uses && source.current_uses < max_uses {
+                    self.current_uses = source.current_uses;
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn validate_item_draft(draft: &ItemDraft) -> Result<&str, crate::engine::GameError> {
+    let trimmed = draft.name.trim();
+    if trimmed.is_empty() {
+        return Err(crate::engine::GameError::EmptyItemName);
+    }
+    if draft.quantity == 0 {
+        return Err(crate::engine::GameError::InvalidQuantity);
+    }
+    if !draft.space_taken.is_finite() || draft.space_taken < 0.0 {
+        return Err(crate::engine::GameError::InvalidSpaceValue);
+    }
+    if let Some(silver) = draft.repair_kit_silver
+        && silver == 0
+    {
+        return Err(crate::engine::GameError::InvalidRepairBudget);
+    }
+    Ok(trimmed)
 }

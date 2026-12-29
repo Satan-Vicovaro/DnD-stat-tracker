@@ -5,6 +5,7 @@ members = [
     "crates/ui-kit",
     "crates/app-web",
     "crates/app-cli",
+    "crates/app-server",
 ]
 
 [workspace.dependencies]

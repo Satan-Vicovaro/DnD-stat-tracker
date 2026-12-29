@@ -12,12 +12,16 @@ mod strip_showcase;
 #[cfg(target_arch = "wasm32")]
 mod wasm_bridge;
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use clay_layout::{
     Clay, ClayLayoutScope, Declaration, grow,
     layout::{Alignment, LayoutAlignmentX, LayoutAlignmentY, LayoutDirection, Padding},
     math::{Dimensions, Vector2},
 };
-use game_core::GameEngine;
+use game_core::{
+    ClientWsMessage, GameEngine, ItemLocation, ServerWsMessage, WagonCommand, WagonState,
+};
 use ui_kit::{
     context::{
         ElementMeta, FocusState, InputState, MetaRegistry, RenderSink, UiContext,
@@ -26,7 +30,8 @@ use ui_kit::{
     controls::{
         ButtonConfig, ButtonSize, ButtonStyle, SliderState, ToggleConfig, ui_button, ui_toggle,
     },
-    layout::{ScrollAreaConfig, ui_grow, ui_scroll_area, ui_text},
+    display::{ChipStyle, ui_chip},
+    layout::{ScrollAreaConfig, ui_grow, ui_scroll_area, ui_text, ui_text_nowrap},
     overlays::{TabItem, TabStyle, TabsConfig, ToastView, ui_tabs, ui_toast_viewport},
     theme::{FONT_SANS_BOLD, Theme, Tone},
 };
@@ -62,6 +67,7 @@ const MIN_VIEWPORT_HEIGHT: f32 = 240.0;
 const KEY_ESCAPE: i32 = 1;
 const KEY_ENTER: i32 = 2;
 const TOAST_DURATION_SECS: f32 = 3.0;
+const SNAPSHOT_TYPING_DEBOUNCE_SECS: f32 = 0.25;
 const TOAST_IDS: [&str; 4] = ["toast-0", "toast-1", "toast-2", "toast-3"];
 const TOAST_DISMISS_IDS: [&str; 4] = [
     "toast-dismiss-0",
@@ -77,11 +83,6 @@ const APP_TABS: [TabItem<'static>; 5] = [
         Some(ElementMeta::new("nav-tab-character", "tab")),
     ),
     TabItem::new(
-        "Walka",
-        Tone::Rose,
-        Some(ElementMeta::new("nav-tab-battle", "tab")),
-    ),
-    TabItem::new(
         "Przedmioty",
         Tone::Sky,
         Some(ElementMeta::new("nav-tab-inventory", "tab")),
@@ -90,6 +91,11 @@ const APP_TABS: [TabItem<'static>; 5] = [
         "Sklep",
         Tone::Emerald,
         Some(ElementMeta::new("nav-tab-shop", "tab")),
+    ),
+    TabItem::new(
+        "Walka",
+        Tone::Rose,
+        Some(ElementMeta::new("nav-tab-battle", "tab")),
     ),
     TabItem::new(
         "Warianty UI",
@@ -122,6 +128,18 @@ pub struct ShowcaseApp {
 
     pub view: AppView,
     pub engine: GameEngine,
+    pub wagon: WagonState,
+    pub online_mode: bool,
+    pub ws_connected: bool,
+    pub account_username: Option<String>,
+    pub snapshot_rev: u64,
+    snapshot_dirty: bool,
+    snapshot_debounce: f32,
+    next_request_id: u64,
+    pub pending_deposit_ids: BTreeSet<u64>,
+    pending_deposit_requests: BTreeMap<u64, u64>,
+    outgoing_ws: Vec<ClientWsMessage>,
+    pending_logout: bool,
     pub char_ui: CharacterScreenState,
     pub char_strings: CharacterScreenStrings,
     pub battle_ui: BattleScreenState,
@@ -157,6 +175,7 @@ impl ShowcaseApp {
         });
 
         let engine = GameEngine::default();
+        let wagon = WagonState::default();
         let char_ui = CharacterScreenState::from_engine(&engine);
         let mut char_strings = CharacterScreenStrings::default();
         char_strings.rebuild(&engine, &char_ui);
@@ -167,7 +186,7 @@ impl ShowcaseApp {
 
         let inv_ui = InventoryScreenState::default();
         let mut inv_strings = InventoryScreenStrings::default();
-        inv_strings.rebuild(&engine, &inv_ui);
+        inv_strings.rebuild(&engine, &wagon, &inv_ui);
 
         let shop_ui = ShopScreenState::default();
         let mut shop_strings = ShopScreenStrings::default();
@@ -191,6 +210,18 @@ impl ShowcaseApp {
             pending_enter: false,
             view: AppView::Character,
             engine,
+            wagon,
+            online_mode: false,
+            ws_connected: false,
+            account_username: None,
+            snapshot_rev: 0,
+            snapshot_dirty: false,
+            snapshot_debounce: 0.0,
+            next_request_id: 1,
+            pending_deposit_ids: BTreeSet::new(),
+            pending_deposit_requests: BTreeMap::new(),
+            outgoing_ws: Vec::new(),
+            pending_logout: false,
             char_ui,
             char_strings,
             battle_ui,
@@ -207,14 +238,280 @@ impl ShowcaseApp {
         }
     }
 
+    pub fn on_ws_status(&mut self, connected: bool) {
+        self.online_mode = true;
+        self.ws_connected = connected;
+        if !connected {
+            self.pending_deposit_ids.clear();
+            self.pending_deposit_requests.clear();
+        }
+    }
+
+    pub fn take_outgoing_ws(&mut self) -> Vec<ClientWsMessage> {
+        std::mem::take(&mut self.outgoing_ws)
+    }
+
+    pub fn take_pending_logout(&mut self) -> bool {
+        std::mem::take(&mut self.pending_logout)
+    }
+
+    fn alloc_request_id(&mut self) -> u64 {
+        let id = self.next_request_id;
+        self.next_request_id = self.next_request_id.saturating_add(1);
+        id
+    }
+
+    fn mark_snapshot_dirty(&mut self, debounce_secs: f32) {
+        if !self.online_mode {
+            return;
+        }
+        self.snapshot_dirty = true;
+        self.snapshot_debounce = if debounce_secs <= 0.0 {
+            0.0
+        } else {
+            debounce_secs
+        };
+    }
+
+    fn flush_snapshot_if_ready(&mut self, dt: f32) {
+        if !self.online_mode || !self.ws_connected || self.snapshot_rev == 0 || !self.snapshot_dirty
+        {
+            return;
+        }
+        if self.snapshot_debounce > 0.0 {
+            self.snapshot_debounce = (self.snapshot_debounce - dt).max(0.0);
+        }
+        if self.snapshot_debounce <= 0.0 {
+            self.snapshot_dirty = false;
+            self.outgoing_ws.push(ClientWsMessage::SaveSnapshot {
+                base_rev: self.snapshot_rev,
+                state: Box::new(self.engine.clone()),
+            });
+        }
+    }
+
+    fn sync_ui_after_remote_engine(&mut self) {
+        self.char_ui = CharacterScreenState::from_engine(&self.engine);
+        self.battle_ui = BattleScreenState::from_engine(&self.engine);
+        self.inv_ui.drag = None;
+    }
+
+    pub fn on_ws_message(&mut self, payload: &str) {
+        self.online_mode = true;
+        let msg: ServerWsMessage = match serde_json::from_str(payload) {
+            Ok(m) => m,
+            Err(err) => {
+                self.state.toasts.push(
+                    format!("Błąd wiadomości serwera: {err}"),
+                    Tone::Rose,
+                    TOAST_DURATION_SECS,
+                );
+                return;
+            }
+        };
+
+        match msg {
+            ServerWsMessage::WelcomePlayer {
+                username,
+                rev,
+                state,
+                wagon,
+            } => {
+                self.account_username = Some(username);
+                self.snapshot_rev = rev;
+                self.engine = *state;
+                self.wagon = wagon;
+                self.snapshot_dirty = false;
+                self.snapshot_debounce = 0.0;
+                self.pending_deposit_ids.clear();
+                self.pending_deposit_requests.clear();
+                self.sync_ui_after_remote_engine();
+            }
+            ServerWsMessage::SnapshotSaved { rev } => {
+                self.snapshot_rev = rev;
+            }
+            ServerWsMessage::CharacterSync { rev, state } => {
+                self.snapshot_rev = rev;
+                self.engine = *state;
+                self.snapshot_dirty = false;
+                self.sync_ui_after_remote_engine();
+            }
+            ServerWsMessage::WagonSync { wagon } => {
+                self.wagon = wagon;
+            }
+            ServerWsMessage::WagonDepositAck {
+                request_id,
+                local_item_id,
+                character_rev,
+                state,
+            } => {
+                self.pending_deposit_requests.remove(&request_id);
+                self.pending_deposit_ids.remove(&local_item_id);
+                self.inv_ui.expanded_item_ids.remove(&local_item_id);
+                self.snapshot_rev = character_rev;
+                self.engine = *state;
+                self.snapshot_dirty = false;
+                self.snapshot_debounce = 0.0;
+            }
+            ServerWsMessage::WagonWithdrawAck {
+                request_id: _,
+                item: _,
+                destination: _,
+                character_rev,
+                state,
+            } => {
+                self.snapshot_rev = character_rev;
+                self.engine = *state;
+                self.snapshot_dirty = false;
+                self.snapshot_debounce = 0.0;
+            }
+            ServerWsMessage::Error {
+                message,
+                request_id,
+            } => {
+                if let Some(req_id) = request_id
+                    && let Some(local_id) = self.pending_deposit_requests.remove(&req_id)
+                {
+                    self.pending_deposit_ids.remove(&local_id);
+                }
+                self.state
+                    .toasts
+                    .push(message, Tone::Rose, TOAST_DURATION_SECS);
+            }
+            ServerWsMessage::ForceLogout { reason } => {
+                self.state
+                    .toasts
+                    .push(reason, Tone::Rose, TOAST_DURATION_SECS);
+                self.pending_logout = true;
+            }
+            ServerWsMessage::Pong => {}
+        }
+    }
+
+    fn dispatch_wagon_command(&mut self, command: WagonCommand, expected_rev: Option<u64>) {
+        if self.online_mode {
+            if !self.ws_connected {
+                self.state.toasts.push(
+                    "Brak połączenia z serwerem — poczekaj na wznowienie.".to_string(),
+                    Tone::Amber,
+                    TOAST_DURATION_SECS,
+                );
+                return;
+            }
+            self.outgoing_ws.push(ClientWsMessage::WagonAction {
+                command,
+                expected_rev,
+            });
+        } else if let Err(err) = self.wagon.apply(command) {
+            self.state
+                .toasts
+                .push(err.to_string(), Tone::Rose, TOAST_DURATION_SECS);
+        }
+    }
+
+    fn dispatch_wagon_deposit(
+        &mut self,
+        local_item_id: u64,
+        anchor_id: Option<u64>,
+        after: bool,
+    ) {
+        if self.pending_deposit_ids.contains(&local_item_id) {
+            return;
+        }
+        let Some(item) = self
+            .engine
+            .inventory
+            .iter()
+            .find(|i| i.id == local_item_id)
+            .cloned()
+        else {
+            return;
+        };
+
+        if self.online_mode {
+            if !self.ws_connected {
+                self.state.toasts.push(
+                    "Brak połączenia z serwerem — nie można przenieść do Wozu.".to_string(),
+                    Tone::Amber,
+                    TOAST_DURATION_SECS,
+                );
+                return;
+            }
+            let request_id = self.alloc_request_id();
+            self.pending_deposit_ids.insert(local_item_id);
+            self.pending_deposit_requests
+                .insert(request_id, local_item_id);
+            self.snapshot_dirty = false;
+            self.snapshot_debounce = 0.0;
+            self.outgoing_ws.push(ClientWsMessage::WagonDeposit {
+                request_id,
+                local_item_id,
+                player_state: Some(Box::new(self.engine.clone())),
+                anchor_id,
+                after,
+            });
+        } else {
+            self.wagon.deposit_item(item, anchor_id, after);
+            let _ = self
+                .engine
+                .apply(game_core::GameCommand::RemoveItem { id: local_item_id });
+            self.inv_ui.expanded_item_ids.remove(&local_item_id);
+        }
+    }
+
+    fn dispatch_wagon_withdraw(
+        &mut self,
+        wagon_item_id: u64,
+        destination: ItemLocation,
+        anchor_id: Option<u64>,
+        after: bool,
+    ) {
+        if self.online_mode {
+            if !self.ws_connected {
+                self.state.toasts.push(
+                    "Brak połączenia z serwerem — nie można zabrać z Wozu.".to_string(),
+                    Tone::Amber,
+                    TOAST_DURATION_SECS,
+                );
+                return;
+            }
+            let request_id = self.alloc_request_id();
+            self.snapshot_dirty = false;
+            self.snapshot_debounce = 0.0;
+            self.outgoing_ws.push(ClientWsMessage::WagonWithdraw {
+                request_id,
+                wagon_item_id,
+                destination,
+                player_state: Some(Box::new(self.engine.clone())),
+                anchor_id,
+                after,
+            });
+        } else {
+            match self.wagon.withdraw_item(wagon_item_id) {
+                Ok(item) => {
+                    self.inv_ui.expanded_wagon_ids.remove(&wagon_item_id);
+                    self.engine
+                        .receive_external_item(item, destination, anchor_id, after);
+                }
+                Err(err) => {
+                    self.state
+                        .toasts
+                        .push(err.to_string(), Tone::Rose, TOAST_DURATION_SECS);
+                }
+            }
+        }
+    }
+
     pub fn on_text_input(&mut self, field_id: &str, text: &str) {
         if handle_economy_text_input(&mut self.engine, field_id, text) {
+            self.mark_snapshot_dirty(SNAPSHOT_TYPING_DEBOUNCE_SECS);
             return;
         }
         if self
             .char_ui
             .handle_text_input(&mut self.engine, field_id, text)
         {
+            self.mark_snapshot_dirty(SNAPSHOT_TYPING_DEBOUNCE_SECS);
             return;
         }
         if self.inv_ui.handle_text_input(field_id, text) {
@@ -224,6 +521,7 @@ impl ShowcaseApp {
             return;
         }
         if self.handle_battle_text_input(field_id, text) {
+            self.mark_snapshot_dirty(SNAPSHOT_TYPING_DEBOUNCE_SECS);
             return;
         }
         match field_id {
@@ -421,12 +719,18 @@ impl ShowcaseApp {
                     self.battle_ui.snap_bars(&self.engine.combat_snapshot());
                 }
             }
+            let prev_engine = self.online_mode.then(|| self.engine.clone());
             self.apply_actions(gallery_actions);
             self.apply_character_actions(char_actions);
             self.apply_battle_actions(battle_actions);
             self.apply_inventory_actions(inv_actions);
             self.apply_shop_actions(shop_actions);
             self.apply_strip_actions(strip_actions);
+            if let Some(prev) = prev_engine
+                && prev != self.engine
+            {
+                self.mark_snapshot_dirty(0.0);
+            }
             let settle_input = InputState {
                 pressed: false,
                 scroll_dx: 0.0,
@@ -439,6 +743,7 @@ impl ShowcaseApp {
             self.render_pass(settle_input, sink);
             self.clear_pending_actions();
         }
+        self.flush_snapshot_if_ready(dt);
     }
 
     fn render_pass(&mut self, input: InputState, sink: &mut impl RenderSink) {
@@ -453,7 +758,10 @@ impl ShowcaseApp {
                     .sync_from_engine(&self.engine, self.focus.is_focused(FIELD_BATTLE_AP));
                 self.battle_strings.rebuild(&self.engine, &self.battle_ui);
             }
-            AppView::Inventory => self.inv_strings.rebuild(&self.engine, &self.inv_ui),
+            AppView::Inventory => {
+                self.inv_strings
+                    .rebuild(&self.engine, &self.wagon, &self.inv_ui);
+            }
             AppView::Shop => self.shop_strings.rebuild(&self.engine, &self.shop_ui),
             AppView::StripVariants => {}
             AppView::Gallery => self.strings.rebuild(&self.state, &self.widgets),
@@ -470,6 +778,7 @@ impl ShowcaseApp {
         let mut shop_actions = Vec::new();
         let mut strip_actions = Vec::new();
         let mut next_view: Option<AppView> = None;
+        let mut logout_clicked = false;
 
         let pending_ov = {
             let mut ctx = UiContext::new(input, &self.theme, &mut self.meta, &mut self.focus);
@@ -479,6 +788,10 @@ impl ShowcaseApp {
 
             let mut root = RootRenderCtx {
                 view,
+                online_mode: self.online_mode,
+                ws_connected: self.ws_connected,
+                account_username: self.account_username.as_deref(),
+                logout_clicked: &mut logout_clicked,
                 engine: &self.engine,
                 char_ui: &self.char_ui,
                 status_controls: &mut status_controls,
@@ -520,6 +833,9 @@ impl ShowcaseApp {
         self.shop_ui.actions = shop_actions;
         self.strip_ui.actions = strip_actions;
         self.pending_view = next_view;
+        if logout_clicked {
+            self.pending_logout = true;
+        }
 
         emit_text_overlay(&self.clay, pending_ov.as_ref(), sink);
         self.focus.end_frame(input.pressed);
@@ -818,20 +1134,157 @@ impl ShowcaseApp {
         }
     }
 
-    fn apply_inventory_actions(&mut self, actions: Vec<InventoryUiAction>) {
-        for action in actions {
-            match action {
-                InventoryUiAction::Command(cmd) => {
+    fn command_touches_pending_deposit(&self, cmd: &game_core::GameCommand) -> bool {
+        match cmd {
+            game_core::GameCommand::UpdateItem { id, .. }
+            | game_core::GameCommand::RemoveItem { id }
+            | game_core::GameCommand::MoveItem { id, .. }
+            | game_core::GameCommand::EquipItem { id }
+            | game_core::GameCommand::UnequipItem { id }
+            | game_core::GameCommand::SplitItem { id, .. }
+            | game_core::GameCommand::UseItem { id, .. }
+            | game_core::GameCommand::ModifyItemQuantity { id, .. }
+            | game_core::GameCommand::MoveItemRelative { id, .. } => {
+                self.pending_deposit_ids.contains(id)
+            }
+            game_core::GameCommand::SwapItems {
+                first_id,
+                second_id,
+            } => {
+                self.pending_deposit_ids.contains(first_id)
+                    || self.pending_deposit_ids.contains(second_id)
+            }
+            game_core::GameCommand::MergeItems {
+                target_id,
+                source_id,
+            } => {
+                self.pending_deposit_ids.contains(target_id)
+                    || self.pending_deposit_ids.contains(source_id)
+            }
+            _ => false,
+        }
+    }
+
+    fn toggle_inventory_expand(&mut self, id: u64, is_wagon: bool) {
+        let set = if is_wagon {
+            &mut self.inv_ui.expanded_wagon_ids
+        } else {
+            &mut self.inv_ui.expanded_item_ids
+        };
+        if !set.remove(&id) {
+            set.insert(id);
+        }
+    }
+
+    fn handle_inventory_drop(
+        &mut self,
+        dragged_id: u64,
+        from_location: ItemLocation,
+        target_item: Option<(u64, ItemLocation, inventory_screen::ItemDropZone)>,
+        target_section: Option<ItemLocation>,
+    ) {
+        let from_wagon = from_location == ItemLocation::Wagon;
+
+        if let Some((other_id, other_loc, zone)) = target_item {
+            let to_wagon = other_loc == ItemLocation::Wagon;
+            match (from_wagon, to_wagon) {
+                (true, true) => {
+                    let wcmd = match zone {
+                        inventory_screen::ItemDropZone::Swap => WagonCommand::SwapItems {
+                            first_id: dragged_id,
+                            second_id: other_id,
+                        },
+                        inventory_screen::ItemDropZone::Before => WagonCommand::MoveItemRelative {
+                            id: dragged_id,
+                            anchor_id: other_id,
+                            after: false,
+                        },
+                        inventory_screen::ItemDropZone::After => WagonCommand::MoveItemRelative {
+                            id: dragged_id,
+                            anchor_id: other_id,
+                            after: true,
+                        },
+                    };
+                    self.dispatch_wagon_command(wcmd, None);
+                }
+                (false, true) => {
+                    let after = matches!(zone, inventory_screen::ItemDropZone::After);
+                    self.dispatch_wagon_deposit(dragged_id, Some(other_id), after);
+                }
+                (true, false) => {
+                    let after = matches!(zone, inventory_screen::ItemDropZone::After);
+                    self.dispatch_wagon_withdraw(dragged_id, other_loc, Some(other_id), after);
+                }
+                (false, false) => {
+                    let cmd = match zone {
+                        inventory_screen::ItemDropZone::Swap => game_core::GameCommand::SwapItems {
+                            first_id: dragged_id,
+                            second_id: other_id,
+                        },
+                        inventory_screen::ItemDropZone::Before => {
+                            game_core::GameCommand::MoveItemRelative {
+                                id: dragged_id,
+                                anchor_id: other_id,
+                                after: false,
+                            }
+                        }
+                        inventory_screen::ItemDropZone::After => {
+                            game_core::GameCommand::MoveItemRelative {
+                                id: dragged_id,
+                                anchor_id: other_id,
+                                after: true,
+                            }
+                        }
+                    };
                     if let Err(err) = self.engine.apply(cmd) {
                         self.state
                             .toasts
                             .push(err.to_string(), Tone::Rose, TOAST_DURATION_SECS);
                     }
                 }
-                InventoryUiAction::ToggleExpand(id) => {
-                    if !self.inv_ui.expanded_item_ids.remove(&id) {
-                        self.inv_ui.expanded_item_ids.insert(id);
+            }
+        } else if let Some(dest) = target_section
+            && dest != from_location
+        {
+            if from_wagon {
+                self.dispatch_wagon_withdraw(dragged_id, dest, None, false);
+            } else if dest == ItemLocation::Wagon {
+                self.dispatch_wagon_deposit(dragged_id, None, false);
+            } else if let Err(err) = self.engine.apply(game_core::GameCommand::MoveItem {
+                id: dragged_id,
+                destination: dest,
+            }) {
+                self.state
+                    .toasts
+                    .push(err.to_string(), Tone::Rose, TOAST_DURATION_SECS);
+            }
+        }
+    }
+
+    fn apply_inventory_actions(&mut self, actions: Vec<InventoryUiAction>) {
+        for action in actions {
+            match action {
+                InventoryUiAction::Command(cmd) => {
+                    if self.command_touches_pending_deposit(&cmd) {
+                        continue;
                     }
+                    if let Err(err) = self.engine.apply(cmd) {
+                        self.state
+                            .toasts
+                            .push(err.to_string(), Tone::Rose, TOAST_DURATION_SECS);
+                    }
+                }
+                InventoryUiAction::WagonCommand(cmd) => {
+                    self.dispatch_wagon_command(cmd, None);
+                }
+                InventoryUiAction::DepositToWagon(local_id) => {
+                    self.dispatch_wagon_deposit(local_id, None, false);
+                }
+                InventoryUiAction::WithdrawFromWagon { id, destination } => {
+                    self.dispatch_wagon_withdraw(id, destination, None, false);
+                }
+                InventoryUiAction::ToggleExpand { id, is_wagon } => {
+                    self.toggle_inventory_expand(id, is_wagon);
                 }
                 InventoryUiAction::StartDrag {
                     item_id,
@@ -840,6 +1293,11 @@ impl ShowcaseApp {
                     start_x,
                     start_y,
                 } => {
+                    if from_location != ItemLocation::Wagon
+                        && self.pending_deposit_ids.contains(&item_id)
+                    {
+                        continue;
+                    }
                     self.inv_ui.drag = Some(inventory_screen::InventoryDragState {
                         item_id,
                         from_location,
@@ -854,11 +1312,9 @@ impl ShowcaseApp {
                         drag.active = true;
                     }
                 }
-                InventoryUiAction::FinishClick(id) => {
+                InventoryUiAction::FinishClick { id, is_wagon } => {
                     self.inv_ui.drag = None;
-                    if !self.inv_ui.expanded_item_ids.remove(&id) {
-                        self.inv_ui.expanded_item_ids.insert(id);
-                    }
+                    self.toggle_inventory_expand(id, is_wagon);
                 }
                 InventoryUiAction::FinishDrop {
                     dragged_id,
@@ -867,52 +1323,26 @@ impl ShowcaseApp {
                     target_section,
                 } => {
                     self.inv_ui.drag = None;
-                    let cmd = if let Some((other_id, zone)) = target_item {
-                        match zone {
-                            inventory_screen::ItemDropZone::Swap => {
-                                Some(game_core::GameCommand::SwapItems {
-                                    first_id: dragged_id,
-                                    second_id: other_id,
-                                })
-                            }
-                            inventory_screen::ItemDropZone::Before => {
-                                Some(game_core::GameCommand::MoveItemRelative {
-                                    id: dragged_id,
-                                    anchor_id: other_id,
-                                    after: false,
-                                })
-                            }
-                            inventory_screen::ItemDropZone::After => {
-                                Some(game_core::GameCommand::MoveItemRelative {
-                                    id: dragged_id,
-                                    anchor_id: other_id,
-                                    after: true,
-                                })
-                            }
-                        }
-                    } else if let Some(dest) = target_section
-                        && dest != from_location
-                    {
-                        Some(game_core::GameCommand::MoveItem {
-                            id: dragged_id,
-                            destination: dest,
-                        })
-                    } else {
-                        None
-                    };
-                    if let Some(cmd) = cmd
-                        && let Err(err) = self.engine.apply(cmd)
-                    {
-                        self.state
-                            .toasts
-                            .push(err.to_string(), Tone::Rose, TOAST_DURATION_SECS);
-                    }
+                    self.handle_inventory_drop(
+                        dragged_id,
+                        from_location,
+                        target_item,
+                        target_section,
+                    );
                 }
                 InventoryUiAction::CancelDrag => {
                     self.inv_ui.drag = None;
                 }
-                InventoryUiAction::OpenSplitModal(id) => {
-                    if let Some(item) = self.engine.inventory.iter().find(|i| i.id == id) {
+                InventoryUiAction::OpenSplitModal { id, is_wagon } => {
+                    if !is_wagon && self.pending_deposit_ids.contains(&id) {
+                        continue;
+                    }
+                    let found = if is_wagon {
+                        self.wagon.items.iter().find(|i| i.id == id)
+                    } else {
+                        self.engine.inventory.iter().find(|i| i.id == id)
+                    };
+                    if let Some(item) = found {
                         self.focus.blur();
                         self.inv_ui.split_modal.open_for(item);
                     }
@@ -925,19 +1355,31 @@ impl ShowcaseApp {
                     self.inv_ui.split_modal.set_amount(amount);
                 }
                 InventoryUiAction::ConfirmSplit => {
-                    let cmd = game_core::GameCommand::SplitItem {
-                        id: self.inv_ui.split_modal.item_id,
-                        split_amount: self.inv_ui.split_modal.split_amount,
-                    };
-                    match self.engine.apply(cmd) {
-                        Ok(_) => {
-                            self.inv_ui.split_modal.close();
-                            self.focus.blur();
-                        }
-                        Err(err) => {
-                            self.state
-                                .toasts
-                                .push(err.to_string(), Tone::Rose, TOAST_DURATION_SECS);
+                    if self.inv_ui.split_modal.is_wagon {
+                        let cmd = WagonCommand::SplitItem {
+                            id: self.inv_ui.split_modal.item_id,
+                            split_amount: self.inv_ui.split_modal.split_amount,
+                        };
+                        self.dispatch_wagon_command(cmd, None);
+                        self.inv_ui.split_modal.close();
+                        self.focus.blur();
+                    } else {
+                        let cmd = game_core::GameCommand::SplitItem {
+                            id: self.inv_ui.split_modal.item_id,
+                            split_amount: self.inv_ui.split_modal.split_amount,
+                        };
+                        match self.engine.apply(cmd) {
+                            Ok(_) => {
+                                self.inv_ui.split_modal.close();
+                                self.focus.blur();
+                            }
+                            Err(err) => {
+                                self.state.toasts.push(
+                                    err.to_string(),
+                                    Tone::Rose,
+                                    TOAST_DURATION_SECS,
+                                );
+                            }
                         }
                     }
                 }
@@ -953,8 +1395,9 @@ impl ShowcaseApp {
                 }
                 InventoryUiAction::OpenLimitModal(loc) => {
                     let current = match loc {
-                        game_core::ItemLocation::Stash => self.engine.stash_max_space,
-                        game_core::ItemLocation::Custom { id } => self
+                        ItemLocation::Stash => self.engine.stash_max_space,
+                        ItemLocation::Wagon => self.wagon.max_space,
+                        ItemLocation::Custom { id } => self
                             .engine
                             .custom_categories
                             .iter()
@@ -973,22 +1416,40 @@ impl ShowcaseApp {
                     self.inv_ui.cat_modal.unlimited = !self.inv_ui.cat_modal.unlimited;
                 }
                 InventoryUiAction::ConfirmCategoryModal => {
-                    match self.inv_ui.cat_modal.build_command() {
-                        Ok(cmd) => match self.engine.apply(cmd) {
-                            Ok(_) => {
+                    if self.inv_ui.cat_modal.mode
+                        == inventory_screen::CategoryModalMode::SetLimit(ItemLocation::Wagon)
+                    {
+                        match self.inv_ui.cat_modal.parse_limit() {
+                            Ok(max_space) => {
+                                self.dispatch_wagon_command(
+                                    WagonCommand::SetSpaceLimit { max_space },
+                                    None,
+                                );
                                 self.inv_ui.cat_modal.close();
                                 self.focus.blur();
                             }
-                            Err(err) => {
-                                self.state.toasts.push(
-                                    err.to_string(),
-                                    Tone::Rose,
-                                    TOAST_DURATION_SECS,
-                                );
+                            Err(msg) => {
+                                self.state.toasts.push(msg, Tone::Rose, TOAST_DURATION_SECS);
                             }
-                        },
-                        Err(msg) => {
-                            self.state.toasts.push(msg, Tone::Rose, TOAST_DURATION_SECS);
+                        }
+                    } else {
+                        match self.inv_ui.cat_modal.build_command() {
+                            Ok(cmd) => match self.engine.apply(cmd) {
+                                Ok(_) => {
+                                    self.inv_ui.cat_modal.close();
+                                    self.focus.blur();
+                                }
+                                Err(err) => {
+                                    self.state.toasts.push(
+                                        err.to_string(),
+                                        Tone::Rose,
+                                        TOAST_DURATION_SECS,
+                                    );
+                                }
+                            },
+                            Err(msg) => {
+                                self.state.toasts.push(msg, Tone::Rose, TOAST_DURATION_SECS);
+                            }
                         }
                     }
                 }
@@ -996,10 +1457,23 @@ impl ShowcaseApp {
                     self.focus.blur();
                     self.inv_ui.item_modal.open_new();
                 }
-                InventoryUiAction::OpenEditItemModal(id) => {
-                    if let Some(item) = self.engine.inventory.iter().find(|i| i.id == id) {
+                InventoryUiAction::OpenNewWagonItemModal => {
+                    self.focus.blur();
+                    self.inv_ui.item_modal.open_new_in_wagon();
+                }
+                InventoryUiAction::OpenEditItemModal { id, is_wagon } => {
+                    if !is_wagon && self.pending_deposit_ids.contains(&id) {
+                        continue;
+                    }
+                    let found = if is_wagon {
+                        self.wagon.items.iter().find(|i| i.id == id)
+                    } else {
+                        self.engine.inventory.iter().find(|i| i.id == id)
+                    };
+                    if let Some(item) = found {
                         self.focus.blur();
-                        self.inv_ui.item_modal.open_edit(item);
+                        let rev = is_wagon.then_some(self.wagon.rev);
+                        self.inv_ui.item_modal.open_edit(item, rev);
                     }
                 }
                 InventoryUiAction::CloseItemModal => {
@@ -1054,22 +1528,36 @@ impl ShowcaseApp {
                     self.inv_ui.item_modal.remove_action(idx);
                 }
                 InventoryUiAction::ConfirmItemModal => {
-                    match self.inv_ui.item_modal.build_command() {
-                        Ok(cmd) => match self.engine.apply(cmd) {
-                            Ok(_) => {
+                    if self.inv_ui.item_modal.is_wagon {
+                        let expected_rev = self.inv_ui.item_modal.wagon_edit_rev;
+                        match self.inv_ui.item_modal.build_wagon_command() {
+                            Ok(wcmd) => {
+                                self.dispatch_wagon_command(wcmd, expected_rev);
                                 self.inv_ui.item_modal.close();
                                 self.focus.blur();
                             }
-                            Err(err) => {
-                                self.state.toasts.push(
-                                    err.to_string(),
-                                    Tone::Rose,
-                                    TOAST_DURATION_SECS,
-                                );
+                            Err(msg) => {
+                                self.state.toasts.push(msg, Tone::Rose, TOAST_DURATION_SECS);
                             }
-                        },
-                        Err(msg) => {
-                            self.state.toasts.push(msg, Tone::Rose, TOAST_DURATION_SECS);
+                        }
+                    } else {
+                        match self.inv_ui.item_modal.build_command() {
+                            Ok(cmd) => match self.engine.apply(cmd) {
+                                Ok(_) => {
+                                    self.inv_ui.item_modal.close();
+                                    self.focus.blur();
+                                }
+                                Err(err) => {
+                                    self.state.toasts.push(
+                                        err.to_string(),
+                                        Tone::Rose,
+                                        TOAST_DURATION_SECS,
+                                    );
+                                }
+                            },
+                            Err(msg) => {
+                                self.state.toasts.push(msg, Tone::Rose, TOAST_DURATION_SECS);
+                            }
                         }
                     }
                 }
@@ -1237,6 +1725,10 @@ impl ShowcaseApp {
 
 struct RootRenderCtx<'render, 'frame> {
     view: AppView,
+    online_mode: bool,
+    ws_connected: bool,
+    account_username: Option<&'render str>,
+    logout_clicked: &'frame mut bool,
     engine: &'render GameEngine,
     char_ui: &'render CharacterScreenState,
     status_controls: &'frame mut StatusModalControls,
@@ -1261,10 +1753,15 @@ struct RootRenderCtx<'render, 'frame> {
     next_view: &'frame mut Option<AppView>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_top_toolbar<'clay: 'render, 'render>(
     clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
     ctx: &mut UiContext<'render>,
     view: AppView,
+    online_mode: bool,
+    ws_connected: bool,
+    account_username: Option<&'render str>,
+    logout_clicked: &mut bool,
     widgets: &mut GalleryWidgets,
     next_view: &mut Option<AppView>,
 ) {
@@ -1302,9 +1799,9 @@ fn render_top_toolbar<'clay: 'render, 'render>(
 
         let selected_tab = match view {
             AppView::Character => 0,
-            AppView::Battle => 1,
-            AppView::Inventory => 2,
-            AppView::Shop => 3,
+            AppView::Inventory => 1,
+            AppView::Shop => 2,
+            AppView::Battle => 3,
             AppView::StripVariants => 4,
             AppView::Gallery => usize::MAX,
         };
@@ -1325,9 +1822,9 @@ fn render_top_toolbar<'clay: 'render, 'render>(
             ) {
                 let target = match picked {
                     0 => AppView::Character,
-                    1 => AppView::Battle,
-                    2 => AppView::Inventory,
-                    3 => AppView::Shop,
+                    1 => AppView::Inventory,
+                    2 => AppView::Shop,
+                    3 => AppView::Battle,
                     _ => AppView::StripVariants,
                 };
                 if target != view {
@@ -1337,6 +1834,40 @@ fn render_top_toolbar<'clay: 'render, 'render>(
         });
 
         ui_grow(clay, |_| {});
+
+        if online_mode {
+            ui_chip(
+                clay,
+                ctx,
+                if ws_connected {
+                    "● Online"
+                } else {
+                    "○ Łączenie…"
+                },
+                if ws_connected {
+                    Tone::Emerald
+                } else {
+                    Tone::Amber
+                },
+                ChipStyle::Subtle,
+            );
+            if let Some(uname) = account_username {
+                ui_text_nowrap(clay, uname, FONT_SANS_BOLD, t.font_xs, t.text_secondary);
+            }
+            if ui_button(
+                clay,
+                ctx,
+                &ButtonConfig {
+                    style: ButtonStyle::Subtle(Tone::Rose),
+                    size: ButtonSize::Sm,
+                    bypass_readonly: true,
+                    meta: Some(ElementMeta::new("tb-logout", "button")),
+                    ..ButtonConfig::new("tb-logout", "Wyloguj")
+                },
+            ) {
+                *logout_clicked = true;
+            }
+        }
 
         if ui_toggle(
             clay,
@@ -1429,7 +1960,17 @@ fn render_root<'clay: 'render, 'render>(
         .background_color(t.bg_canvas);
 
     clay.with(&root_decl, |clay| {
-        render_top_toolbar(clay, ctx, root.view, root.widgets, root.next_view);
+        render_top_toolbar(
+            clay,
+            ctx,
+            root.view,
+            root.online_mode,
+            root.ws_connected,
+            root.account_username,
+            root.logout_clicked,
+            root.widgets,
+            root.next_view,
+        );
 
         if root.view == AppView::Battle {
             render_battle_ap_bar(
@@ -2904,5 +3445,170 @@ mod tests {
         click_test_id(&mut app, &mut sink, "battle-next-round");
         assert!(app.engine.combat.weapon_slots.is_empty());
         assert!(app.battle_ui.slot_drafts.is_empty());
+    }
+
+    #[test]
+    fn online_ws_sync_and_shared_wagon_operations_in_inventory_tab() {
+        use game_core::{
+            ClientWsMessage, GameCommand, ItemCategory, ItemDraft, ItemLocation, Payment,
+            ServerWsMessage, WagonCommand, WagonState,
+        };
+
+        let (mut app, mut sink) = new_test_app();
+        app.on_ws_status(true);
+
+        // Simulate WelcomePlayer from Rust server with a saved character + shared Wagon item
+        let mut remote_engine = GameEngine::new("Khorak");
+        remote_engine
+            .apply(GameCommand::AddCustomItem {
+                draft: ItemDraft {
+                    name: "Bochnek chleba".to_string(),
+                    category: ItemCategory::Supply,
+                    description: String::new(),
+                    space_taken: 1.0,
+                    quantity: 3,
+                    modifiers: Vec::new(),
+                    actions: Vec::new(),
+                    armor_tier: None,
+                    armor_override: None,
+                    has_pockets: false,
+                    container: None,
+                    consumable: None,
+                    repair_kit_silver: None,
+                    magic_capacity: None,
+                },
+                location: ItemLocation::Backpack,
+                payment: Payment::ZERO,
+            })
+            .unwrap();
+        let mut remote_wagon = WagonState::default();
+        remote_wagon
+            .apply(WagonCommand::AddCustomItem {
+                draft: ItemDraft {
+                    name: "Lina".to_string(),
+                    category: ItemCategory::Supply,
+                    description: String::new(),
+                    space_taken: 2.0,
+                    quantity: 4,
+                    modifiers: Vec::new(),
+                    actions: Vec::new(),
+                    armor_tier: None,
+                    armor_override: None,
+                    has_pockets: false,
+                    container: None,
+                    consumable: None,
+                    repair_kit_silver: None,
+                    magic_capacity: None,
+                },
+            })
+            .unwrap();
+
+        let welcome_json = serde_json::to_string(&ServerWsMessage::WelcomePlayer {
+            username: "khorak".to_string(),
+            rev: 7,
+            state: Box::new(remote_engine),
+            wagon: remote_wagon.clone(),
+        })
+        .unwrap();
+        app.on_ws_message(&welcome_json);
+        assert_eq!(app.engine.character.name, "Khorak");
+        assert_eq!(app.wagon.items.len(), 1);
+        assert_eq!(app.snapshot_rev, 7);
+
+        // Toolbar shows Logout button in online mode
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+        assert!(sink.has_test_id("tb-logout"));
+
+        // Switch to Przedmioty and verify Wóz section renders with Limit & Add buttons
+        click_test_id(&mut app, &mut sink, "nav-tab-inventory");
+        app.on_wheel(0.0, 600.0);
+        app.update(TEST_W, TEST_H, 640.0, 400.0, false, TEST_DT, &mut sink);
+        assert!(sink.has_test_id("inv-sec-wagon"));
+        assert!(sink.has_test_id("inv-wagon-limit-btn"));
+        assert!(sink.has_test_id("inv-wagon-add-btn"));
+
+        // Set Wagon space limit = 150 -> emits ClientWsMessage::WagonAction(SetSpaceLimit)
+        click_test_id(&mut app, &mut sink, "inv-wagon-limit-btn");
+        assert!(app.inv_ui.cat_modal.open);
+        click_test_id(&mut app, &mut sink, "inv-cat-unlimited");
+        app.on_text_input(inventory_screen::FIELD_CAT_LIMIT, "150");
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+        click_test_id(&mut app, &mut sink, "inv-cat-save");
+
+        let outgoing = app.take_outgoing_ws();
+        assert!(outgoing.iter().any(|m| matches!(
+            m,
+            ClientWsMessage::WagonAction {
+                command: WagonCommand::SetSpaceLimit {
+                    max_space: Some(v)
+                },
+                expected_rev: None,
+            } if (*v - 150.0).abs() < 1e-6
+        )));
+
+        // Clicking "Do Wozu" twice rapidly sends ONLY ONE WagonDeposit (in-flight lock!)
+        app.widgets.page_scroll.offset_y = 0.0;
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+        let bread_id = app.engine.inventory[0].id;
+        click_test_id(&mut app, &mut sink, "inv-item-0");
+        click_test_id(&mut app, &mut sink, "inv-wmv-0");
+        assert!(app.pending_deposit_ids.contains(&bread_id));
+        // Second click while deposit is in flight must be ignored
+        click_test_id(&mut app, &mut sink, "inv-wmv-0");
+
+        let deposit_msgs = app.take_outgoing_ws();
+        let deposit_count = deposit_msgs
+            .iter()
+            .filter(|m| matches!(m, ClientWsMessage::WagonDeposit { .. }))
+            .count();
+        assert_eq!(deposit_count, 1);
+
+        let req_id = deposit_msgs
+            .iter()
+            .find_map(|m| match m {
+                ClientWsMessage::WagonDeposit {
+                    request_id,
+                    local_item_id,
+                    player_state: Some(_),
+                    ..
+                } if *local_item_id == bread_id => Some(*request_id),
+                _ => None,
+            })
+            .expect("expected WagonDeposit message with player_state");
+
+        // Server commits both character removal & wagon insert atomically and replies with committed state
+        let mut committed_engine = app.engine.clone();
+        committed_engine
+            .apply(GameCommand::RemoveItem { id: bread_id })
+            .unwrap();
+        let ack_json = serde_json::to_string(&ServerWsMessage::WagonDepositAck {
+            request_id: req_id,
+            local_item_id: bread_id,
+            character_rev: 8,
+            state: Box::new(committed_engine),
+        })
+        .unwrap();
+        app.on_ws_message(&ack_json);
+        assert!(app.engine.inventory.is_empty());
+        assert_eq!(app.snapshot_rev, 8);
+        assert!(!app.pending_deposit_ids.contains(&bread_id));
+
+        // Editing a Wagon item sends expected_rev = Some(wagon.rev) for optimistic concurrency
+        let wagon_rev_before_edit = app.wagon.rev;
+        let wagon_item_id = app.wagon.items[0].id;
+        app.inv_ui
+            .item_modal
+            .open_edit(&app.wagon.items[0], Some(wagon_rev_before_edit));
+        app.inv_ui.item_modal.name = "Lina jedwabna".to_string();
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+        click_test_id(&mut app, &mut sink, "inv-item-save");
+        let edit_msgs = app.take_outgoing_ws();
+        assert!(edit_msgs.iter().any(|m| matches!(
+            m,
+            ClientWsMessage::WagonAction {
+                command: WagonCommand::UpdateItem { id, .. },
+                expected_rev: Some(r),
+            } if *id == wagon_item_id && *r == wagon_rev_before_edit
+        )));
     }
 }

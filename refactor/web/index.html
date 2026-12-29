@@ -3,7 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Giera Kajzera • Karta Postaci</title>
+  <title>Giera Kajzera</title>
+  <link rel="stylesheet" href="/gm.css" />
   <style>
     :root {
       --bg-canvas: #000000;
@@ -32,11 +33,120 @@
     }
 
     #clay-root {
+      display: none;
       position: relative;
       width: 100vw;
       height: 100vh;
       overflow: hidden;
       user-select: none;
+    }
+
+    #login-screen {
+      position: fixed;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: radial-gradient(circle at 50% 25%, #171724 0%, #07070a 65%, #000000 100%);
+      z-index: 500;
+    }
+
+    .login-card {
+      width: 100%;
+      max-width: 390px;
+      background: #101016;
+      border: 1px solid #262635;
+      border-radius: 16px;
+      padding: 28px 26px;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.7);
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .login-title {
+      margin: 0;
+      font-size: 24px;
+      font-weight: 800;
+      color: #f59e0b;
+      letter-spacing: 0.02em;
+      text-align: center;
+    }
+
+    .login-subtitle {
+      margin: 4px 0 0;
+      font-size: 13px;
+      color: #8b90a3;
+      text-align: center;
+    }
+
+    .login-form {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .login-field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .login-field label {
+      font-size: 12px;
+      font-weight: 600;
+      color: #c7cbd8;
+    }
+
+    .login-field input {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid #303042;
+      background: #0a0a0f;
+      color: #ffffff;
+      font-size: 14px;
+      outline: none;
+      transition: border-color 0.15s;
+    }
+
+    .login-field input:focus {
+      border-color: #f59e0b;
+    }
+
+    .login-submit {
+      width: 100%;
+      padding: 11px 14px;
+      border-radius: 10px;
+      border: none;
+      background: #f59e0b;
+      color: #09090d;
+      font-size: 14px;
+      font-weight: 800;
+      cursor: pointer;
+      transition: filter 0.15s;
+      margin-top: 4px;
+    }
+
+    .login-submit:hover {
+      filter: brightness(1.08);
+    }
+
+    .login-submit:disabled {
+      opacity: 0.55;
+      cursor: wait;
+    }
+
+    .login-error {
+      display: none;
+      padding: 10px 12px;
+      border-radius: 9px;
+      background: rgba(244, 63, 94, 0.14);
+      border: 1px solid rgba(244, 63, 94, 0.35);
+      color: #fda4af;
+      font-size: 13px;
+      text-align: center;
     }
 
     .clay-node {
@@ -99,11 +209,33 @@
   </style>
 </head>
 <body>
+  <div id="login-screen">
+    <div class="login-card">
+      <div>
+        <h1 class="login-title">Giera Kajzera</h1>
+        <p class="login-subtitle">Zaloguj się kontem otrzymanym od GM</p>
+      </div>
+      <form id="login-form" class="login-form">
+        <div class="login-field">
+          <label for="login-username">Login</label>
+          <input id="login-username" name="username" type="text" autocomplete="username" required />
+        </div>
+        <div class="login-field">
+          <label for="login-password">Hasło</label>
+          <input id="login-password" name="password" type="password" autocomplete="current-password" required />
+        </div>
+        <div id="login-error" class="login-error"></div>
+        <button id="login-submit" class="login-submit" type="submit">Zaloguj się</button>
+      </form>
+    </div>
+  </div>
+  <div id="gm-root"></div>
   <div id="clay-root"></div>
   <input id="clay-overlay-input" type="text" autocomplete="off" spellcheck="false" />
   <textarea id="clay-overlay-textarea" autocomplete="off" spellcheck="false"></textarea>
-  <div id="boot-status">Ładowanie interfejsu Rust + Clay Wasm…</div>
+  <div id="boot-status">Sprawdzanie sesji…</div>
 
+  <script src="/gm.js"></script>
   <script>
     (() => {
       "use strict";
@@ -200,6 +332,10 @@
 
       let wasmMemory = null;
       let wasmExports = null;
+      let playerWs = null;
+      let playerWsReconnectTimer = null;
+      let playerActive = false;
+      let loggingOut = false;
 
       let activeNodes = new Map();
       let prevNodes = new Map();
@@ -356,6 +492,43 @@
             wasmExports.wasm_free(vPtr, valBytes.length);
           }
         }
+      }
+
+      function sendWsMessageToWasm(jsonStr) {
+        if (!wasmExports || !wasmMemory || !jsonStr) {
+          return;
+        }
+        const bytes = utf8Encoder.encode(jsonStr);
+        const ptr = wasmExports.wasm_alloc(bytes.length);
+        if (!ptr) {
+          return;
+        }
+        try {
+          const mem = new Uint8Array(wasmMemory.buffer);
+          mem.set(bytes, ptr >>> 0);
+          wasmExports.wasm_on_ws_message(ptr, bytes.length);
+        } finally {
+          wasmExports.wasm_free(ptr, bytes.length);
+        }
+      }
+
+      async function performLogout() {
+        if (loggingOut) return;
+        loggingOut = true;
+        if (playerWsReconnectTimer) {
+          clearTimeout(playerWsReconnectTimer);
+          playerWsReconnectTimer = null;
+        }
+        if (playerWs) {
+          try {
+            playerWs.close();
+          } catch (_) {}
+          playerWs = null;
+        }
+        try {
+          await fetch("/api/logout", { method: "POST", credentials: "same-origin" });
+        } catch (_) {}
+        window.location.reload();
       }
 
       function hideOverlays() {
@@ -606,6 +779,17 @@
           }
         },
 
+        js_ws_send(ptr, len) {
+          const payload = readWasmString(ptr, len);
+          if (payload && playerWs && playerWs.readyState === WebSocket.OPEN) {
+            playerWs.send(payload);
+          }
+        },
+
+        js_logout() {
+          performLogout();
+        },
+
         js_sync_text_overlay(
           active,
           kind,
@@ -681,12 +865,13 @@
       };
 
       window.addEventListener("pointermove", (e) => {
+        if (!playerActive) return;
         pointer.x = e.clientX;
         pointer.y = e.clientY;
       });
 
       window.addEventListener("pointerdown", (e) => {
-        if (e.button !== 0) {
+        if (!playerActive || e.button !== 0) {
           return;
         }
         pointer.x = e.clientX;
@@ -698,17 +883,19 @@
       });
 
       window.addEventListener("pointerup", () => {
+        if (!playerActive) return;
         pointer.down = 0;
       });
 
       window.addEventListener("pointercancel", () => {
+        if (!playerActive) return;
         pointer.down = 0;
       });
 
       window.addEventListener(
         "wheel",
         (e) => {
-          if (e.ctrlKey || e.metaKey) {
+          if (!playerActive || e.ctrlKey || e.metaKey) {
             return;
           }
           if (wasmExports) {
@@ -722,7 +909,7 @@
       );
 
       window.addEventListener("keydown", (e) => {
-        if (!wasmExports) {
+        if (!playerActive || !wasmExports) {
           return;
         }
         const editingOverlay =
@@ -753,9 +940,48 @@
         }
       });
 
-      async function boot() {
+      function connectPlayerWs() {
+        if (loggingOut) return;
+        if (playerWsReconnectTimer) {
+          clearTimeout(playerWsReconnectTimer);
+          playerWsReconnectTimer = null;
+        }
+        const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+        const ws = new WebSocket(`${proto}//${window.location.host}/ws/player`);
+        playerWs = ws;
+
+        ws.onopen = () => {
+          if (wasmExports) {
+            wasmExports.wasm_on_ws_status(1);
+          }
+        };
+
+        ws.onmessage = (ev) => {
+          if (typeof ev.data === "string") {
+            sendWsMessageToWasm(ev.data);
+          }
+        };
+
+        ws.onclose = () => {
+          if (wasmExports) {
+            wasmExports.wasm_on_ws_status(0);
+          }
+          if (!loggingOut) {
+            playerWsReconnectTimer = setTimeout(connectPlayerWs, 2000);
+          }
+        };
+      }
+
+      async function bootPlayerWasm() {
+        const loginScreen = document.getElementById("login-screen");
+        if (loginScreen) loginScreen.style.display = "none";
+        rootEl.style.display = "block";
+        bootStatusEl.style.display = "flex";
+        bootStatusEl.classList.remove("error");
+        bootStatusEl.textContent = "Ładowanie karty postaci (Rust + Clay Wasm)…";
+
         try {
-          const resp = await fetch("./app.wasm", { cache: "no-store" });
+          const resp = await fetch("/app.wasm", { cache: "no-store" });
           if (!resp.ok) {
             throw new Error(`HTTP ${resp.status} while fetching app.wasm`);
           }
@@ -763,10 +989,20 @@
           const { instance } = await WebAssembly.instantiate(bytes, { env: envImports });
           wasmExports = instance.exports;
           wasmMemory = wasmExports.memory;
+          playerActive = true;
           bootStatusEl.style.display = "none";
+
+          // Initialize ShowcaseApp inside Wasm before opening WebSocket so WelcomePlayer lands cleanly.
+          const initW = window.innerWidth || FALLBACK_W;
+          const initH = window.innerHeight || FALLBACK_H;
+          wasmExports.update(initW, initH, -1000, -1000, 0, MIN_DT);
+          sweepUnusedNodes();
+          wasmExports.wasm_on_ws_status(0);
+          connectPlayerWs();
 
           let prevTs = performance.now();
           function frame(ts) {
+            if (!playerActive) return;
             const dt = Math.min(MAX_DT, Math.max(MIN_DT, (ts - prevTs) / 1000));
             prevTs = ts;
 
@@ -788,6 +1024,81 @@
           console.error("Failed to boot Wasm UI:", err);
           bootStatusEl.classList.add("error");
           bootStatusEl.textContent = `Błąd uruchamiania WebAssembly: ${err.message || err}`;
+        }
+      }
+
+      function showLoginScreen() {
+        bootStatusEl.style.display = "none";
+        const loginScreen = document.getElementById("login-screen");
+        const form = document.getElementById("login-form");
+        const userInput = document.getElementById("login-username");
+        const passInput = document.getElementById("login-password");
+        const errBox = document.getElementById("login-error");
+        const submitBtn = document.getElementById("login-submit");
+
+        loginScreen.style.display = "flex";
+        setTimeout(() => userInput.focus(), 20);
+
+        form.onsubmit = async (e) => {
+          e.preventDefault();
+          errBox.style.display = "none";
+          submitBtn.disabled = true;
+          try {
+            const resp = await fetch("/api/login", {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                username: userInput.value.trim(),
+                password: passInput.value,
+              }),
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) {
+              throw new Error(data.error || "Błąd logowania.");
+            }
+            loginScreen.style.display = "none";
+            if (data.role === "gm") {
+              document.title = "Giera Kajzera • Panel GM";
+              window.bootGmPanel(data, performLogout);
+            } else {
+              document.title = `Giera Kajzera • ${data.character_name || data.username}`;
+              await bootPlayerWasm();
+            }
+          } catch (err) {
+            errBox.textContent = err.message || "Nie udało się zalogować.";
+            errBox.style.display = "block";
+            passInput.value = "";
+            passInput.focus();
+          } finally {
+            submitBtn.disabled = false;
+          }
+        };
+      }
+
+      async function boot() {
+        try {
+          const resp = await fetch("/api/me", { credentials: "same-origin", cache: "no-store" });
+          if (!resp.ok) {
+            showLoginScreen();
+            return;
+          }
+          const me = await resp.json();
+          if (!me.authenticated) {
+            showLoginScreen();
+            return;
+          }
+          if (me.role === "gm") {
+            bootStatusEl.style.display = "none";
+            document.title = "Giera Kajzera • Panel GM";
+            window.bootGmPanel(me, performLogout);
+          } else {
+            document.title = `Giera Kajzera • ${me.character_name || me.username}`;
+            await bootPlayerWasm();
+          }
+        } catch (err) {
+          console.error("Session check failed:", err);
+          showLoginScreen();
         }
       }
 

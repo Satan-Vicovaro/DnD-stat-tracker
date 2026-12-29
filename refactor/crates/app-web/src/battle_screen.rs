@@ -900,7 +900,7 @@ pub fn render_battle_ap_bar<'clay: 'render, 'render>(
                 ctx,
                 &AnimatedProgressBarConfig {
                     id: "battle-ap-progress",
-                    label: Some("Punkty Akcji (PA)"),
+                    label: Some("Punkty Akcji"),
                     value_text: Some(&strings.ap_ratio_label),
                     state: ui.ap_bar,
                     tone: Tone::Amber,
@@ -1126,11 +1126,11 @@ fn render_battle_sidebar<'clay: 'render, 'render>(
 
             // 3. Derived Combat Stat Pills (Icon + Colored Label + Matching Value Badge)
             let derived_rows = [
-                (IconId::Heart, "Zdrowie (HP)", strings.side_hp_val.as_str(), Tone::Emerald),
-                (IconId::Shield, "Obrona (DEF)", strings.side_def_val.as_str(), Tone::Primary),
-                (IconId::Zap, "Punkty Akcji (PA)", strings.side_ap_val.as_str(), Tone::Amber),
+                (IconId::Heart, "Zdrowie", strings.side_hp_val.as_str(), Tone::Emerald),
+                (IconId::Shield, "Obrona", strings.side_def_val.as_str(), Tone::Primary),
+                (IconId::Zap, "Punkty Akcji", strings.side_ap_val.as_str(), Tone::Amber),
                 (IconId::Flame, "Wytrwałość", strings.side_stam_val.as_str(), Tone::Rose),
-                (IconId::Footprints, "Ruch (ft)", strings.side_move_val.as_str(), Tone::Sky),
+                (IconId::Footprints, "Ruch", strings.side_move_val.as_str(), Tone::Sky),
             ];
             for (idx, (icon, label, val, tone)) in derived_rows.into_iter().enumerate() {
                 let pal = t.palette(tone);
@@ -1404,13 +1404,6 @@ fn render_survival_card<'clay: 'render, 'render>(
                             rose.text,
                         );
                     });
-                    ui_text_nowrap(
-                        clay,
-                        "* Pancerz redukuje tylko fizyczne.",
-                        FONT_SANS,
-                        t.font_2xs,
-                        t.text_muted,
-                    );
                 });
 
                 ui_hairline(clay, ctx);

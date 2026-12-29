@@ -9,7 +9,7 @@ use clay_layout::{
 use game_core::{
     ActionCard, ArmorTier, ArmorTierStats, BonusScope, ConsumableSpec, ContainerKind,
     ContainerSpec, GameCommand, GameEngine, InventoryItem, ItemCategory, ItemDraft, ItemLocation,
-    Modifier, ModifierOp, Payment, REPAIR_KIT_SPACE_PER_SILVER, StatKey,
+    Modifier, ModifierOp, Payment, REPAIR_KIT_SPACE_PER_SILVER, StatKey, WagonCommand, WagonState,
 };
 use ui_kit::{
     context::{ElementMeta, UiContext},
@@ -89,7 +89,7 @@ pub const FIELD_ITEM_PAY_GOLD: &str = "inv-item-pay-g";
 pub const FIELD_ITEM_PAY_SILVER: &str = "inv-item-pay-s";
 pub const FIELD_ITEM_PAY_COPPER: &str = "inv-item-pay-c";
 
-const MAX_INV_SLOTS: usize = 48;
+const MAX_INV_SLOTS: usize = 64;
 const MAX_CUSTOM_CATS: usize = 12;
 const MAX_MODAL_MODS: usize = 16;
 const MAX_MODAL_ACTIONS: usize = 12;
@@ -112,18 +112,19 @@ const ITEM_ACT_DEL_IDS: [&str; MAX_MODAL_ACTIONS] = [
 
 macro_rules! static_id_table {
     ($name:ident, $prefix:literal, $($n:literal),+) => {
-        const $name: [&str; 48] = [$(concat!($prefix, $n)),+];
+        const $name: [&str; 64] = [$(concat!($prefix, $n)),+];
     };
 }
 
-static_id_table!(INV_ITEM_HDR_IDS, "inv-item-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47);
-static_id_table!(INV_EQUIP_IDS, "inv-equip-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47);
-static_id_table!(INV_SPLIT_IDS, "inv-split-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47);
-static_id_table!(INV_MERGE_IDS, "inv-merge-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47);
-static_id_table!(INV_USE_IDS, "inv-use-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47);
-static_id_table!(INV_EDIT_IDS, "inv-edit-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47);
-static_id_table!(INV_DEL_IDS, "inv-del-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47);
-static_id_table!(INV_ARMOR_TBL_IDS, "inv-atbl-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47);
+static_id_table!(INV_ITEM_HDR_IDS, "inv-item-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63);
+static_id_table!(INV_EQUIP_IDS, "inv-equip-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63);
+static_id_table!(INV_WAGON_MV_IDS, "inv-wmv-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63);
+static_id_table!(INV_SPLIT_IDS, "inv-split-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63);
+static_id_table!(INV_MERGE_IDS, "inv-merge-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63);
+static_id_table!(INV_USE_IDS, "inv-use-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63);
+static_id_table!(INV_EDIT_IDS, "inv-edit-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63);
+static_id_table!(INV_DEL_IDS, "inv-del-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63);
+static_id_table!(INV_ARMOR_TBL_IDS, "inv-atbl-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63);
 
 const CUSTOM_CAT_LIMIT_IDS: [&str; MAX_CUSTOM_CATS] = [
     "inv-cat-lim-0", "inv-cat-lim-1", "inv-cat-lim-2", "inv-cat-lim-3", "inv-cat-lim-4",
@@ -164,7 +165,7 @@ const ITEM_CATEGORY_OPTS: [ChoiceOption<'static>; 12] = [
     ChoiceOption { label: "Zbroje", meta: Some(ElementMeta::new("ie-cat-armor", "option")) },
     ChoiceOption { label: "Ubrania", meta: Some(ElementMeta::new("ie-cat-clothing", "option")) },
     ChoiceOption { label: "Pojemniki i Paski", meta: Some(ElementMeta::new("ie-cat-container", "option")) },
-    ChoiceOption { label: "Naprawa (Zestaw)", meta: Some(ElementMeta::new("ie-cat-repair", "option")) },
+    ChoiceOption { label: "Zestaw naprawczy", meta: Some(ElementMeta::new("ie-cat-repair", "option")) },
     ChoiceOption { label: "Medykamenty / Mikstury", meta: Some(ElementMeta::new("ie-cat-cons", "option")) },
     ChoiceOption { label: "Zaopatrzenie", meta: Some(ElementMeta::new("ie-cat-supply", "option")) },
     ChoiceOption { label: "Kamienie magiczne", meta: Some(ElementMeta::new("ie-cat-magic", "option")) },
@@ -283,6 +284,7 @@ fn modifier_value_label(m: &Modifier) -> String {
 pub struct SplitModalState {
     pub open: bool,
     pub item_id: u64,
+    pub is_wagon: bool,
     pub item_name: String,
     pub is_repair_kit: bool,
     pub total_available: u32,
@@ -298,6 +300,7 @@ impl SplitModalState {
         }
         self.open = true;
         self.item_id = item.id;
+        self.is_wagon = item.location == ItemLocation::Wagon;
         self.item_name = item.name.clone();
         self.is_repair_kit = item.is_repair_kit();
         self.total_available = total;
@@ -373,21 +376,24 @@ impl CategoryModalState {
         self.open = false;
     }
 
+    pub fn parse_limit(&self) -> Result<Option<f64>, String> {
+        if self.unlimited {
+            return Ok(None);
+        }
+        let v = self
+            .limit_input
+            .trim()
+            .replace(',', ".")
+            .parse::<f64>()
+            .map_err(|_| "Wpisz poprawny limit miejsca (liczba ≥ 0).".to_string())?;
+        if v < 0.0 || !v.is_finite() {
+            return Err("Limit miejsca musi być nieujemny.".to_string());
+        }
+        Ok(Some(v))
+    }
+
     pub fn build_command(&self) -> Result<GameCommand, String> {
-        let parsed_limit = if self.unlimited {
-            None
-        } else {
-            let v = self
-                .limit_input
-                .trim()
-                .replace(',', ".")
-                .parse::<f64>()
-                .map_err(|_| "Wpisz poprawny limit miejsca (liczba ≥ 0).".to_string())?;
-            if v < 0.0 || !v.is_finite() {
-                return Err("Limit miejsca musi być nieujemny.".to_string());
-            }
-            Some(v)
-        };
+        let parsed_limit = self.parse_limit()?;
 
         match self.mode {
             CategoryModalMode::Create => Ok(GameCommand::CreateCustomCategory {
@@ -443,6 +449,8 @@ impl ItemModalControls {
 pub struct ItemEditorModalState {
     pub open: bool,
     pub editing_id: Option<u64>,
+    pub is_wagon: bool,
+    pub wagon_edit_rev: Option<u64>,
     pub name: String,
     pub category_idx: usize,
     pub description: String,
@@ -491,6 +499,8 @@ impl Default for ItemEditorModalState {
         let mut s = Self {
             open: false,
             editing_id: None,
+            is_wagon: false,
+            wagon_edit_rev: None,
             name: String::new(),
             category_idx: 11, // Misc
             description: String::new(),
@@ -534,6 +544,15 @@ impl ItemEditorModalState {
     pub fn open_new(&mut self) {
         *self = Self {
             open: true,
+            is_wagon: false,
+            ..Self::default()
+        };
+    }
+
+    pub fn open_new_in_wagon(&mut self) {
+        *self = Self {
+            open: true,
+            is_wagon: true,
             ..Self::default()
         };
     }
@@ -603,7 +622,7 @@ impl ItemEditorModalState {
         self.select_action(next_sel);
     }
 
-    pub fn open_edit(&mut self, item: &InventoryItem) {
+    pub fn open_edit(&mut self, item: &InventoryItem, wagon_rev: Option<u64>) {
         let cat_idx = ItemCategory::ALL
             .iter()
             .position(|c| *c == item.category)
@@ -626,6 +645,12 @@ impl ItemEditorModalState {
         let mut next = Self {
             open: true,
             editing_id: Some(item.id),
+            is_wagon: item.location == ItemLocation::Wagon,
+            wagon_edit_rev: if item.location == ItemLocation::Wagon {
+                wagon_rev
+            } else {
+                None
+            },
             name: item.name.clone(),
             category_idx: cat_idx,
             description: item.description.clone(),
@@ -731,7 +756,7 @@ impl ItemEditorModalState {
         }
     }
 
-    pub fn build_command(&self) -> Result<GameCommand, String> {
+    pub fn build_draft(&self) -> Result<ItemDraft, String> {
         let cat = self.selected_category();
         let space_taken = self
             .space_input
@@ -775,7 +800,7 @@ impl ItemEditorModalState {
             None
         };
 
-        let draft = ItemDraft {
+        Ok(ItemDraft {
             name: self.name.clone(),
             category: cat,
             description: self.description.clone(),
@@ -802,8 +827,11 @@ impl ItemEditorModalState {
             } else {
                 None
             },
-        };
+        })
+    }
 
+    pub fn build_command(&self) -> Result<GameCommand, String> {
+        let draft = self.build_draft()?;
         match self.editing_id {
             Some(id) => Ok(GameCommand::UpdateItem { id, draft }),
             None => {
@@ -821,6 +849,14 @@ impl ItemEditorModalState {
                     payment,
                 })
             }
+        }
+    }
+
+    pub fn build_wagon_command(&self) -> Result<WagonCommand, String> {
+        let draft = self.build_draft()?;
+        match self.editing_id {
+            Some(id) => Ok(WagonCommand::UpdateItem { id, draft }),
+            None => Ok(WagonCommand::AddCustomItem { draft }),
         }
     }
 }
@@ -851,6 +887,7 @@ pub struct InventoryDragState {
 #[derive(Debug, Clone, Default)]
 pub struct InventoryScreenState {
     pub expanded_item_ids: BTreeSet<u64>,
+    pub expanded_wagon_ids: BTreeSet<u64>,
     pub drag: Option<InventoryDragState>,
     pub split_modal: SplitModalState,
     pub cat_modal: CategoryModalState,
@@ -933,7 +970,16 @@ impl InventoryScreenState {
 #[derive(Debug, Clone)]
 pub enum InventoryUiAction {
     Command(GameCommand),
-    ToggleExpand(u64),
+    WagonCommand(WagonCommand),
+    DepositToWagon(u64),
+    WithdrawFromWagon {
+        id: u64,
+        destination: ItemLocation,
+    },
+    ToggleExpand {
+        id: u64,
+        is_wagon: bool,
+    },
     StartDrag {
         item_id: u64,
         from_location: ItemLocation,
@@ -942,15 +988,21 @@ pub enum InventoryUiAction {
         start_y: f32,
     },
     ActivateDrag,
-    FinishClick(u64),
+    FinishClick {
+        id: u64,
+        is_wagon: bool,
+    },
     FinishDrop {
         dragged_id: u64,
         from_location: ItemLocation,
-        target_item: Option<(u64, ItemDropZone)>,
+        target_item: Option<(u64, ItemLocation, ItemDropZone)>,
         target_section: Option<ItemLocation>,
     },
     CancelDrag,
-    OpenSplitModal(u64),
+    OpenSplitModal {
+        id: u64,
+        is_wagon: bool,
+    },
     CloseSplitModal,
     SetSplitAmount(u32),
     ConfirmSplit,
@@ -961,7 +1013,11 @@ pub enum InventoryUiAction {
     ToggleCategoryUnlimited,
     ConfirmCategoryModal,
     OpenNewItemModal,
-    OpenEditItemModal(u64),
+    OpenNewWagonItemModal,
+    OpenEditItemModal {
+        id: u64,
+        is_wagon: bool,
+    },
     CloseItemModal,
     SetItemCategory(usize),
     SetItemArmorTier(usize),
@@ -1041,8 +1097,11 @@ pub struct InventoryScreenStrings {
     drag_ghost_label: String,
 }
 
-fn build_card(engine: &GameEngine, item: &InventoryItem, slot_idx: usize) -> FormattedInvCard {
-    let merge_target_peer = engine.mergeable_peer_ids(item.id).first().copied();
+fn build_card(
+    item: &InventoryItem,
+    merge_target_peer: Option<u64>,
+    slot_idx: usize,
+) -> FormattedInvCard {
     let qty_badge = if let Some(silver) = item.repair_kit_silver {
         format!("{silver} Ag")
     } else if item.quantity > 1 {
@@ -1111,7 +1170,7 @@ fn build_card(engine: &GameEngine, item: &InventoryItem, slot_idx: usize) -> For
 }
 
 impl InventoryScreenStrings {
-    pub fn rebuild(&mut self, engine: &GameEngine, ui: &InventoryScreenState) {
+    pub fn rebuild(&mut self, engine: &GameEngine, wagon: &WagonState, ui: &InventoryScreenState) {
         self.economy.rebuild(engine);
         let armor = engine.armor_snapshot();
         let spaces = engine.inventory_spaces();
@@ -1143,7 +1202,8 @@ impl InventoryScreenStrings {
                 if next_slot >= MAX_INV_SLOTS {
                     break;
                 }
-                out.push(build_card(engine, item, next_slot));
+                let peer = engine.mergeable_peer_ids(item.id).first().copied();
+                out.push(build_card(item, peer, next_slot));
                 next_slot += 1;
             }
             out
@@ -1157,6 +1217,7 @@ impl InventoryScreenStrings {
                             tone: Tone,
                             used: f64,
                             max: Option<f64>,
+                            has_duplicates: bool,
                             custom_slot_idx: Option<usize>,
                             items: Vec<FormattedInvCard>|
          -> FormattedSection {
@@ -1185,7 +1246,7 @@ impl InventoryScreenStrings {
                 ratio,
                 over_capacity: over,
                 has_limit: max.is_some(),
-                has_duplicates: engine.section_has_mergeable_duplicates(loc),
+                has_duplicates,
                 custom_slot_idx,
                 items,
             }
@@ -1198,6 +1259,7 @@ impl InventoryScreenStrings {
             Tone::Emerald,
             spaces.equipped.used,
             spaces.equipped.max,
+            engine.section_has_mergeable_duplicates(ItemLocation::Equipped),
             None,
             eq_items,
         ));
@@ -1209,6 +1271,7 @@ impl InventoryScreenStrings {
             Tone::Amber,
             spaces.backpack.used,
             spaces.backpack.max,
+            engine.section_has_mergeable_duplicates(ItemLocation::Backpack),
             None,
             bp_items,
         ));
@@ -1220,6 +1283,7 @@ impl InventoryScreenStrings {
             Tone::Sky,
             spaces.back.used,
             spaces.back.max,
+            engine.section_has_mergeable_duplicates(ItemLocation::Back),
             None,
             bk_items,
         ));
@@ -1232,6 +1296,7 @@ impl InventoryScreenStrings {
                 Tone::Rose,
                 spaces.quiver.used,
                 spaces.quiver.max,
+                engine.section_has_mergeable_duplicates(ItemLocation::Quiver),
                 None,
                 qv_items,
             ));
@@ -1244,6 +1309,7 @@ impl InventoryScreenStrings {
             Tone::Neutral,
             spaces.stash.used,
             spaces.stash.max,
+            engine.section_has_mergeable_duplicates(ItemLocation::Stash),
             None,
             st_items,
         ));
@@ -1257,10 +1323,33 @@ impl InventoryScreenStrings {
                 Tone::Purple,
                 cat.space.used,
                 cat.space.max,
+                engine.section_has_mergeable_duplicates(loc),
                 Some(c_idx),
                 c_items,
             ));
         }
+
+        // Shared Party Wagon ("Wóz") — behaves identically to an inventory section, synced via WS
+        let wagon_space = wagon.space_snapshot();
+        let mut wagon_cards = Vec::new();
+        for item in &wagon.items {
+            if next_slot >= MAX_INV_SLOTS {
+                break;
+            }
+            let peer = wagon.first_merge_target(item.id);
+            wagon_cards.push(build_card(item, peer, next_slot));
+            next_slot += 1;
+        }
+        self.sections.push(make_section(
+            "Wóz".to_string(),
+            ItemLocation::Wagon,
+            Tone::Amber,
+            wagon_space.used,
+            wagon_space.max,
+            wagon.has_mergeable_duplicates(),
+            None,
+            wagon_cards,
+        ));
 
         // Split modal labels
         let sm = &ui.split_modal;
@@ -1336,7 +1425,13 @@ impl InventoryScreenStrings {
         self.drag_ghost_label = ui
             .drag
             .as_ref()
-            .and_then(|d| engine.inventory.iter().find(|i| i.id == d.item_id))
+            .and_then(|d| {
+                if d.from_location == ItemLocation::Wagon {
+                    wagon.items.iter().find(|i| i.id == d.item_id)
+                } else {
+                    engine.inventory.iter().find(|i| i.id == d.item_id)
+                }
+            })
             .map(|item| {
                 if let Some(s) = item.repair_kit_silver {
                     format!("⠿ {} ({s} Ag)", item.name)
@@ -1352,7 +1447,7 @@ impl InventoryScreenStrings {
 
 #[derive(Default)]
 struct DragHoverTracker<'render> {
-    hovered_item: Option<(u64, &'render str, ItemDropZone)>,
+    hovered_item: Option<(u64, ItemLocation, &'render str, ItemDropZone)>,
     hovered_section: Option<(ItemLocation, &'render str)>,
 }
 
@@ -1364,6 +1459,7 @@ fn section_test_id(location: ItemLocation, custom_slot_idx: Option<usize>) -> &'
         ItemLocation::Back => "inv-sec-bk",
         ItemLocation::Quiver => "inv-sec-qv",
         ItemLocation::Stash => "inv-sec-st",
+        ItemLocation::Wagon => "inv-sec-wagon",
         ItemLocation::Custom { .. } => custom_slot_idx
             .filter(|&i| i < MAX_CUSTOM_CATS)
             .map_or("inv-sec-cat-0", |i| CUSTOM_CAT_SEC_IDS[i]),
@@ -1396,22 +1492,13 @@ pub fn render_inventory_screen<'clay: 'render, 'render>(
         // Header action bar
             ui_row_center(clay, t.space_sm, |clay| {
                 ui_grow(clay, |clay| {
-                    ui_row_center(clay, t.space_sm, |clay| {
-                        ui_text_nowrap(
-                            clay,
-                            "EKWIPUNEK I WYPOSAŻENIE",
-                            FONT_SANS_BOLD,
-                            t.font_md,
-                            t.palette(Tone::Sky).text,
-                        );
-                        ui_text_nowrap(
-                            clay,
-                            "(przeciągnij przedmiot, aby przenieść lub zamienić)",
-                            FONT_SANS,
-                            t.font_2xs,
-                            t.text_muted,
-                        );
-                    });
+                    ui_text_nowrap(
+                        clay,
+                        "EKWIPUNEK",
+                        FONT_SANS_BOLD,
+                        t.font_md,
+                        t.palette(Tone::Sky).text,
+                    );
                 });
                 if ui_button(
                     clay,
@@ -1476,11 +1563,16 @@ pub fn render_inventory_screen<'clay: 'render, 'render>(
             actions_out.push(InventoryUiAction::FinishDrop {
                 dragged_id: drag.item_id,
                 from_location: drag.from_location,
-                target_item: tracker.hovered_item.map(|(id, _, zone)| (id, zone)),
+                target_item: tracker
+                    .hovered_item
+                    .map(|(id, loc, _, zone)| (id, loc, zone)),
                 target_section: tracker.hovered_section.map(|(loc, _)| loc),
             });
         } else {
-            actions_out.push(InventoryUiAction::FinishClick(drag.item_id));
+            actions_out.push(InventoryUiAction::FinishClick {
+                id: drag.item_id,
+                is_wagon: drag.from_location == ItemLocation::Wagon,
+            });
         }
     }
 }
@@ -1494,7 +1586,7 @@ fn render_drag_ghost<'clay: 'render, 'render>(
 ) {
     let t = ctx.theme;
     let (prefix, hint_text, hint_tone): (&'static str, &'render str, Tone) =
-        if let Some((_, target_name, zone)) = tracker.hovered_item {
+        if let Some((_, _, target_name, zone)) = tracker.hovered_item {
             match zone {
                 ItemDropZone::Swap => ("⇄", target_name, Tone::Emerald),
                 ItemDropZone::Before => ("↳ Przed:", target_name, Tone::Amber),
@@ -1624,10 +1716,8 @@ fn render_worn_section<'clay: 'render, 'render>(
                     ctx,
                     &SectionHeaderConfig {
                         id: "inv-worn-hdr",
-                        title: "NA SOBIE (UBRANIE I OPORZĄDZENIE)",
-                        subtitle: Some(
-                            "Założona zbroja, ubranie, plecak (max 1), kołczan (max 1) i pasek (max 1) — bez wagi",
-                        ),
+                        title: "NA SOBIE",
+                        subtitle: None,
                         badge: Some((strings.armor_slots_badge.as_str(), Tone::Sky)),
                         tone: Some(Tone::Sky),
                     },
@@ -1668,13 +1758,7 @@ fn render_worn_section<'clay: 'render, 'render>(
         });
 
         if strings.worn_items.is_empty() {
-            ui_text(
-                clay,
-                "Nic nie jest założone. Przeciągnij tu zbroję/ubranie/pojemnik lub kliknij „Załóż”.",
-                FONT_SANS,
-                t.font_xs,
-                t.text_muted,
-            );
+            ui_text(clay, "Pusto", FONT_SANS, t.font_xs, t.text_muted);
         } else {
             for item_card in &strings.worn_items {
                 render_item_card(clay, ctx, item_card, ui, strings, tracker, actions_out);
@@ -1763,6 +1847,7 @@ fn render_inventory_section<'clay: 'render, 'render>(
                     ItemLocation::Back => "inv-mrg-all-bk",
                     ItemLocation::Quiver => "inv-mrg-all-qv",
                     ItemLocation::Stash => "inv-mrg-all-st",
+                    ItemLocation::Wagon => "inv-mrg-all-wagon",
                     ItemLocation::Custom { .. } => section
                         .custom_slot_idx
                         .map_or("inv-mrg-all-st", |ci| CUSTOM_CAT_MERGE_IDS[ci]),
@@ -1778,11 +1863,45 @@ fn render_inventory_section<'clay: 'render, 'render>(
                         ..ButtonConfig::new(btn_id, "Połącz duplikaty")
                     },
                 ) {
-                    actions_out.push(InventoryUiAction::Command(
-                        GameCommand::MergeAllDuplicates {
-                            location: section.location,
-                        },
-                    ));
+                    if section.location == ItemLocation::Wagon {
+                        actions_out.push(InventoryUiAction::WagonCommand(
+                            WagonCommand::MergeAllDuplicates,
+                        ));
+                    } else {
+                        actions_out.push(InventoryUiAction::Command(
+                            GameCommand::MergeAllDuplicates {
+                                location: section.location,
+                            },
+                        ));
+                    }
+                }
+            }
+
+            // Shared Wagon controls (Limit + Add custom item directly to Wagon)
+            if section.location == ItemLocation::Wagon {
+                if ui_button(
+                    clay,
+                    ctx,
+                    &ButtonConfig {
+                        style: ButtonStyle::Outline(Tone::Amber),
+                        size: ButtonSize::Sm,
+                        meta: Some(ElementMeta::new("inv-wagon-limit-btn", "button")),
+                        ..ButtonConfig::new("inv-wagon-limit-btn", "Limit")
+                    },
+                ) {
+                    actions_out.push(InventoryUiAction::OpenLimitModal(ItemLocation::Wagon));
+                }
+                if ui_button(
+                    clay,
+                    ctx,
+                    &ButtonConfig {
+                        style: ButtonStyle::Subtle(Tone::Amber),
+                        size: ButtonSize::Sm,
+                        meta: Some(ElementMeta::new("inv-wagon-add-btn", "button")),
+                        ..ButtonConfig::new("inv-wagon-add-btn", "+ Dodaj do wozu")
+                    },
+                ) {
+                    actions_out.push(InventoryUiAction::OpenNewWagonItemModal);
                 }
             }
 
@@ -1858,6 +1977,7 @@ fn render_inventory_section<'clay: 'render, 'render>(
                         ItemLocation::Back => "inv-bar-bk",
                         ItemLocation::Quiver => "inv-bar-qv",
                         ItemLocation::Stash => "inv-bar-st",
+                        ItemLocation::Wagon => "inv-bar-wagon",
                         ItemLocation::Custom { .. } => section
                             .custom_slot_idx
                             .map_or("inv-bar-custom", |ci| CUSTOM_CAT_BAR_IDS[ci]),
@@ -1895,7 +2015,12 @@ fn detect_item_drop_zone<'clay: 'render, 'render>(
     ui: &InventoryScreenState,
     tracker: &DragHoverTracker<'render>,
 ) -> Option<ItemDropZone> {
-    if tracker.hovered_item.is_some() || !ui.drag.as_ref().is_some_and(|d| d.item_id != card.id) {
+    if tracker.hovered_item.is_some()
+        || !ui
+            .drag
+            .as_ref()
+            .is_some_and(|d| !(d.item_id == card.id && d.from_location == card.location))
+    {
         return None;
     }
     let bbox = clay.bounding_box(card_box_id)?;
@@ -1991,36 +2116,80 @@ fn render_item_options_column<'clay: 'render, 'render>(
 
     clay.with(&options_col, |clay| {
         let mut has_gameplay_actions = false;
+        let is_wagon = card.location == ItemLocation::Wagon;
 
-        if card.is_worn {
+        if is_wagon {
             has_gameplay_actions = true;
             if render_item_option_btn(
                 clay,
                 ctx,
-                INV_EQUIP_IDS[card.slot_idx],
-                "Zdejmij",
-                ButtonStyle::Subtle(Tone::Amber),
+                INV_WAGON_MV_IDS[card.slot_idx],
+                "Do Plecaka",
+                ButtonStyle::Solid(Tone::Amber),
             ) {
-                actions_out.push(InventoryUiAction::Command(GameCommand::UnequipItem {
+                actions_out.push(InventoryUiAction::WithdrawFromWagon {
                     id: card.id,
-                }));
+                    destination: ItemLocation::Backpack,
+                });
             }
-        } else if card.is_wearable {
-            has_gameplay_actions = true;
-            if render_item_option_btn(
-                clay,
-                ctx,
-                INV_EQUIP_IDS[card.slot_idx],
-                "Załóż",
-                ButtonStyle::Solid(Tone::Sky),
-            ) {
-                actions_out.push(InventoryUiAction::Command(GameCommand::EquipItem {
+            if card.is_wearable
+                && render_item_option_btn(
+                    clay,
+                    ctx,
+                    INV_EQUIP_IDS[card.slot_idx],
+                    "Zabierz i załóż",
+                    ButtonStyle::Subtle(Tone::Sky),
+                )
+            {
+                actions_out.push(InventoryUiAction::WithdrawFromWagon {
                     id: card.id,
-                }));
+                    destination: ItemLocation::Worn,
+                });
+            }
+        } else {
+            if card.is_worn {
+                has_gameplay_actions = true;
+                if render_item_option_btn(
+                    clay,
+                    ctx,
+                    INV_EQUIP_IDS[card.slot_idx],
+                    "Zdejmij",
+                    ButtonStyle::Subtle(Tone::Amber),
+                ) {
+                    actions_out.push(InventoryUiAction::Command(GameCommand::UnequipItem {
+                        id: card.id,
+                    }));
+                }
+            } else if card.is_wearable {
+                has_gameplay_actions = true;
+                if render_item_option_btn(
+                    clay,
+                    ctx,
+                    INV_EQUIP_IDS[card.slot_idx],
+                    "Załóż",
+                    ButtonStyle::Solid(Tone::Sky),
+                ) {
+                    actions_out.push(InventoryUiAction::Command(GameCommand::EquipItem {
+                        id: card.id,
+                    }));
+                }
+            }
+
+            if !card.is_worn {
+                has_gameplay_actions = true;
+                if render_item_option_btn(
+                    clay,
+                    ctx,
+                    INV_WAGON_MV_IDS[card.slot_idx],
+                    "Do Wozu",
+                    ButtonStyle::Subtle(Tone::Amber),
+                ) {
+                    actions_out.push(InventoryUiAction::DepositToWagon(card.id));
+                }
             }
         }
 
-        if card.is_repair_kit && armor_damaged {
+        if !is_wagon && card.is_repair_kit && armor_damaged {
             has_gameplay_actions = true;
             if render_item_option_btn(
                 clay,
@@ -2042,10 +2211,16 @@ fn render_item_options_column<'clay: 'render, 'render>(
                 "Użyj",
                 ButtonStyle::Solid(Tone::Emerald),
             ) {
-                actions_out.push(InventoryUiAction::Command(GameCommand::UseItem {
-                    id: card.id,
-                    heal_override: None,
-                }));
+                if is_wagon {
+                    actions_out.push(InventoryUiAction::WagonCommand(WagonCommand::UseItem {
+                        id: card.id,
+                    }));
+                } else {
+                    actions_out.push(InventoryUiAction::Command(GameCommand::UseItem {
+                        id: card.id,
+                        heal_override: None,
+                    }));
+                }
             }
         }
 
@@ -2058,7 +2233,10 @@ fn render_item_options_column<'clay: 'render, 'render>(
                 "Podziel",
                 ButtonStyle::Subtle(Tone::Primary),
             ) {
-                actions_out.push(InventoryUiAction::OpenSplitModal(card.id));
+                actions_out.push(InventoryUiAction::OpenSplitModal {
+                    id: card.id,
+                    is_wagon,
+                });
             }
         }
 
@@ -2071,10 +2249,17 @@ fn render_item_options_column<'clay: 'render, 'render>(
                 "Połącz",
                 ButtonStyle::Subtle(Tone::Purple),
             ) {
-                actions_out.push(InventoryUiAction::Command(GameCommand::MergeItems {
-                    target_id: card.id,
-                    source_id: peer_id,
-                }));
+                if is_wagon {
+                    actions_out.push(InventoryUiAction::WagonCommand(WagonCommand::MergeItems {
+                        target_id: card.id,
+                        source_id: peer_id,
+                    }));
+                } else {
+                    actions_out.push(InventoryUiAction::Command(GameCommand::MergeItems {
+                        target_id: card.id,
+                        source_id: peer_id,
+                    }));
+                }
             }
         }
 
@@ -2089,7 +2274,10 @@ fn render_item_options_column<'clay: 'render, 'render>(
             "Edytuj",
             ButtonStyle::Outline(Tone::Neutral),
         ) {
-            actions_out.push(InventoryUiAction::OpenEditItemModal(card.id));
+            actions_out.push(InventoryUiAction::OpenEditItemModal {
+                id: card.id,
+                is_wagon,
+            });
         }
 
         if render_item_option_btn(
@@ -2099,9 +2287,15 @@ fn render_item_options_column<'clay: 'render, 'render>(
             "Wyrzuć",
             ButtonStyle::Subtle(Tone::Rose),
         ) {
-            actions_out.push(InventoryUiAction::Command(GameCommand::RemoveItem {
-                id: card.id,
-            }));
+            if is_wagon {
+                actions_out.push(InventoryUiAction::WagonCommand(WagonCommand::RemoveItem {
+                    id: card.id,
+                }));
+            } else {
+                actions_out.push(InventoryUiAction::Command(GameCommand::RemoveItem {
+                    id: card.id,
+                }));
+            }
         }
     });
 }
@@ -2172,7 +2366,12 @@ fn render_item_card<'clay: 'render, 'render>(
     actions_out: &mut Vec<InventoryUiAction>,
 ) {
     let t = ctx.theme;
-    let expanded = ui.expanded_item_ids.contains(&card.id);
+    let is_wagon = card.location == ItemLocation::Wagon;
+    let expanded = if is_wagon {
+        ui.expanded_wagon_ids.contains(&card.id)
+    } else {
+        ui.expanded_item_ids.contains(&card.id)
+    };
     let hdr_str = INV_ITEM_HDR_IDS[card.slot_idx];
     let idx = card.slot_idx as u32 + 1;
     let card_box_id = clay.id_index("inv-card", idx);
@@ -2180,10 +2379,10 @@ fn render_item_card<'clay: 'render, 'render>(
     let is_drag_source = ui
         .drag
         .as_ref()
-        .is_some_and(|d| d.active && d.item_id == card.id);
+        .is_some_and(|d| d.active && d.item_id == card.id && d.from_location == card.location);
     let drop_zone = detect_item_drop_zone(clay, ctx, card, card_box_id, ui, tracker);
     if let Some(zone) = drop_zone {
-        tracker.hovered_item = Some((card.id, card.name.as_str(), zone));
+        tracker.hovered_item = Some((card.id, card.location, card.name.as_str(), zone));
     }
 
     let active_drag = ui.drag.as_ref().is_some_and(|d| d.active);
@@ -2323,7 +2522,7 @@ fn render_split_modal<'clay: 'render, 'render>(
         &ModalConfig {
             id: "inv-split-modal",
             title: if sm.is_repair_kit {
-                "Podziel zestaw naprawczy (srebro)"
+                "Podziel zestaw naprawczy"
             } else {
                 "Podziel stos"
             },
@@ -2501,6 +2700,7 @@ fn render_category_modal<'clay: 'render, 'render>(
         CategoryModalMode::Create => "Nowa kategoria ekwipunku",
         CategoryModalMode::Rename(_) => "Zmień nazwę kategorii",
         CategoryModalMode::SetLimit(ItemLocation::Stash) => "Limit miejsca: Schowek",
+        CategoryModalMode::SetLimit(ItemLocation::Wagon) => "Limit miejsca: Wóz",
         CategoryModalMode::SetLimit(_) => "Limit miejsca kategorii",
     };
 
@@ -2544,7 +2744,7 @@ fn render_category_modal<'clay: 'render, 'render>(
                     ctx,
                     &CheckboxConfig {
                         id: "inv-cat-unlimited",
-                        label: "Bez limitu miejsca (domyślnie)",
+                        label: "Bez limitu miejsca",
                         checked: cm.unlimited,
                         disabled: false,
                         tone: Tone::Purple,
@@ -2675,7 +2875,7 @@ fn render_item_editor_armor_section<'clay: 'render, 'render>(
         ui_grow(clay, |clay| {
             ui_text_nowrap(
                 clay,
-                "Właściwości zbroi (preset typu + edycja)",
+                "Właściwości zbroi",
                 FONT_SANS_BOLD,
                 t.font_xs,
                 t.palette(Tone::Sky).text,
@@ -2695,7 +2895,7 @@ fn render_item_editor_armor_section<'clay: 'render, 'render>(
         }
     });
 
-    ui_field_group(clay, ctx, "Kategoria pancerza (preset)", None, |clay, ctx| {
+    ui_field_group(clay, ctx, "Typ zbroi", None, |clay, ctx| {
         if let Some(picked) = ui_select(
             clay,
             ctx,
@@ -2789,7 +2989,7 @@ fn render_item_editor_actions_section<'clay: 'render, 'render>(
         ui_grow(clay, |clay| {
             ui_text_nowrap(
                 clay,
-                "Karty akcji (Broń / Tarcza / Amunicja)",
+                "Karty akcji",
                 FONT_SANS_BOLD,
                 t.font_xs,
                 t.palette(Tone::Rose).text,
@@ -2998,7 +3198,7 @@ fn render_item_editor_actions_section<'clay: 'render, 'render>(
             // Row 3: Targets, Turn execution
             let act_cols_3 = [
                 FormTableCol::new("CELE", fixed!(140.0)),
-                FormTableCol::new("TURA (GRACZA / WROGA / SOJUSZNIKA)", grow!()),
+                FormTableCol::new("TURA", grow!()),
             ];
             ui_form_table(
                 clay,
@@ -3039,10 +3239,7 @@ fn render_item_editor_actions_section<'clay: 'render, 'render>(
             );
 
             // Row 4: Description (auto-growing vertically for long descriptions)
-            let act_cols_4 = [FormTableCol::new(
-                "OPIS EFEKTU (PUNKTY ODDZIEL ||)",
-                grow!(),
-            )];
+            let act_cols_4 = [FormTableCol::new("OPIS EFEKTU", grow!())];
             ui_form_table(clay, ctx, "ie-act-tbl-4", &act_cols_4, None, |clay, ctx, _| {
                 let _ = ui_auto_text_area(
                     clay,
@@ -3487,7 +3684,7 @@ fn render_item_editor_modal<'clay: 'render, 'render>(
                             ctx,
                             &CheckboxConfig {
                                 id: "ie-pockets-chk",
-                                label: "Z kieszeniami (+5 Podręczne lub +5 Plecak w zbroi)",
+                                label: "Z kieszeniami (+5)",
                                 checked: im.has_pockets,
                                 disabled: false,
                                 tone: Tone::Teal,

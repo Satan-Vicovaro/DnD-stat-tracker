@@ -467,9 +467,7 @@ pub fn render_shop_screen<'clay: 'render, 'render>(
                                 &SectionHeaderConfig {
                                     id: "shop-hdr",
                                     title: "SKLEP",
-                                    subtitle: Some(
-                                        "5 głównych zakładek z podkategoriami i płatnością w dokładnych monetach",
-                                    ),
+                                    subtitle: None,
                                     badge: None,
                                     tone: Some(Tone::Emerald),
                                 },
@@ -800,7 +798,7 @@ pub fn render_shop_payment_modal<'clay: 'render, 'render>(
                     ctx,
                     &CheckboxConfig {
                         id: "shop-pay-pockets",
-                        label: "Z kieszeniami (+20% ceny · +5 Podręczne / +5 Plecak w zbroi)",
+                        label: "Z kieszeniami (+20%)",
                         checked: pm.with_pockets,
                         disabled: false,
                         tone: Tone::Teal,
@@ -818,7 +816,7 @@ pub fn render_shop_payment_modal<'clay: 'render, 'render>(
                         ui_grow(clay, |clay| {
                             ui_text_nowrap(
                                 clay,
-                                "Budżet napraw X (Ag)",
+                                "Budżet napraw (Ag)",
                                 FONT_SANS_BOLD,
                                 t.font_sm,
                                 t.palette(Tone::Amber).text,

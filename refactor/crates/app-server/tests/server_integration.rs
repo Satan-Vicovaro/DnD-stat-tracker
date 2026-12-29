@@ -1,0 +1,568 @@
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use app_server::{AppState, Database, Hub, build_router};
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use futures_util::{SinkExt, StreamExt};
+use game_core::{
+    ClientWsMessage, GameCommand, GmWsMessage, ItemCategory, ItemDraft, ItemLocation,
+    ServerWsMessage, WagonCommand,
+};
+use http_body_util::BodyExt;
+use tokio_tungstenite::tungstenite::{Message as WsMsg, client::IntoClientRequest};
+use tower::ServiceExt;
+
+fn temp_db_path(label: &str) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    std::env::temp_dir().join(format!(
+        "gk_test_{label}_{}_{nanos}.sqlite",
+        std::process::id()
+    ))
+}
+
+fn setup_state(label: &str) -> (AppState, PathBuf) {
+    let path = temp_db_path(label);
+    let db = Database::open(&path).unwrap();
+    db.ensure_seed_gm("gm", "gm_secret_123").unwrap();
+    let state = AppState {
+        db,
+        hub: Hub::new(),
+        web_dir: PathBuf::from("./web"),
+        secure_cookies: false,
+    };
+    (state, path)
+}
+
+async fn login_cookie(app: &axum::Router, username: &str, password: &str) -> (StatusCode, Option<String>) {
+    let body = serde_json::json!({ "username": username, "password": password }).to_string();
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/login")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body))
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    let status = resp.status();
+    let cookie = resp
+        .headers()
+        .get(header::SET_COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.split(';').next())
+        .map(str::to_string);
+    (status, cookie)
+}
+
+async fn read_json(resp: axum::response::Response) -> serde_json::Value {
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+#[tokio::test]
+async fn auth_gm_accounts_and_sqlite_viewer_end_to_end() {
+    let (state, db_path) = setup_state("http_flow");
+    let app = build_router(state);
+
+    // Bad login rejected
+    let (st, _) = login_cookie(&app, "gm", "wrong").await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+
+    // GM login succeeds
+    let (st, gm_cookie) = login_cookie(&app, "gm", "gm_secret_123").await;
+    assert_eq!(st, StatusCode::OK);
+    let gm_cookie = gm_cookie.unwrap();
+
+    // GM creates a player account (1 account = 1 character)
+    let create_req = Request::builder()
+        .method("POST")
+        .uri("/api/gm/accounts")
+        .header(header::COOKIE, &gm_cookie)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            serde_json::json!({
+                "username": "khorak",
+                "password": "player_pass",
+                "character_name": "Khorak Żelazny"
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let create_resp = app.clone().oneshot(create_req).await.unwrap();
+    assert_eq!(create_resp.status(), StatusCode::CREATED);
+    let created = read_json(create_resp).await;
+    let player_id = created["id"].as_i64().unwrap();
+    assert_eq!(created["username"], "khorak");
+    assert_eq!(created["character_name"], "Khorak Żelazny");
+
+    // Player logs in and cannot access GM endpoints
+    let (st, player_cookie) = login_cookie(&app, "khorak", "player_pass").await;
+    assert_eq!(st, StatusCode::OK);
+    let player_cookie = player_cookie.unwrap();
+
+    let forbidden_req = Request::builder()
+        .method("GET")
+        .uri("/api/gm/accounts")
+        .header(header::COOKIE, &player_cookie)
+        .body(Body::empty())
+        .unwrap();
+    let forbidden_resp = app.clone().oneshot(forbidden_req).await.unwrap();
+    assert_eq!(forbidden_resp.status(), StatusCode::FORBIDDEN);
+
+    // GM SQLite viewer: list tables & browse characters
+    let tables_req = Request::builder()
+        .uri("/api/gm/db/tables")
+        .header(header::COOKIE, &gm_cookie)
+        .body(Body::empty())
+        .unwrap();
+    let tables_resp = app.clone().oneshot(tables_req).await.unwrap();
+    assert_eq!(tables_resp.status(), StatusCode::OK);
+    let tables_json = read_json(tables_resp).await;
+    let table_names: Vec<&str> = tables_json["tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert!(table_names.contains(&"accounts"));
+    assert!(table_names.contains(&"characters"));
+    assert!(table_names.contains(&"wagon"));
+    assert!(table_names.contains(&"wagon_items"));
+
+    let browse_req = Request::builder()
+        .uri("/api/gm/db/tables/characters?search=Khorak")
+        .header(header::COOKIE, &gm_cookie)
+        .body(Body::empty())
+        .unwrap();
+    let browse_resp = app.clone().oneshot(browse_req).await.unwrap();
+    assert_eq!(browse_resp.status(), StatusCode::OK);
+    let browse_json = read_json(browse_resp).await;
+    assert_eq!(browse_json["total_rows"], 1);
+
+    // Read-only SQL query works for SELECT
+    let select_req = Request::builder()
+        .method("POST")
+        .uri("/api/gm/db/query")
+        .header(header::COOKIE, &gm_cookie)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            serde_json::json!({ "sql": "SELECT username, role FROM accounts ORDER BY id" })
+                .to_string(),
+        ))
+        .unwrap();
+    let select_resp = app.clone().oneshot(select_req).await.unwrap();
+    assert_eq!(select_resp.status(), StatusCode::OK);
+    let select_json = read_json(select_resp).await;
+    assert_eq!(select_json["row_count"], 2);
+
+    // Read-only SQL console strictly blocks write queries!
+    let write_req = Request::builder()
+        .method("POST")
+        .uri("/api/gm/db/query")
+        .header(header::COOKIE, &gm_cookie)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            serde_json::json!({ "sql": "DELETE FROM accounts" }).to_string(),
+        ))
+        .unwrap();
+    let write_resp = app.clone().oneshot(write_req).await.unwrap();
+    assert_eq!(write_resp.status(), StatusCode::BAD_REQUEST);
+
+    // Online .sqlite backup produces valid SQLite header
+    let backup_req = Request::builder()
+        .uri("/api/gm/db/backup")
+        .header(header::COOKIE, &gm_cookie)
+        .body(Body::empty())
+        .unwrap();
+    let backup_resp = app.clone().oneshot(backup_req).await.unwrap();
+    assert_eq!(backup_resp.status(), StatusCode::OK);
+    let backup_bytes = backup_resp.into_body().collect().await.unwrap().to_bytes();
+    assert!(backup_bytes.starts_with(b"SQLite format 3\0"));
+
+    // Reset player password revokes old player session
+    let reset_req = Request::builder()
+        .method("POST")
+        .uri(format!("/api/gm/accounts/{player_id}/reset-password"))
+        .header(header::COOKIE, &gm_cookie)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            serde_json::json!({ "new_password": "new_pass_99" }).to_string(),
+        ))
+        .unwrap();
+    let reset_resp = app.clone().oneshot(reset_req).await.unwrap();
+    assert_eq!(reset_resp.status(), StatusCode::OK);
+
+    let me_req = Request::builder()
+        .uri("/api/me")
+        .header(header::COOKIE, &player_cookie)
+        .body(Body::empty())
+        .unwrap();
+    let me_json = read_json(app.clone().oneshot(me_req).await.unwrap()).await;
+    assert_eq!(me_json["authenticated"], false);
+
+    // Login works with new password
+    let (st, _) = login_cookie(&app, "khorak", "new_pass_99").await;
+    assert_eq!(st, StatusCode::OK);
+
+    // Delete player account
+    let del_req = Request::builder()
+        .method("DELETE")
+        .uri(format!("/api/gm/accounts/{player_id}"))
+        .header(header::COOKIE, &gm_cookie)
+        .body(Body::empty())
+        .unwrap();
+    let del_resp = app.clone().oneshot(del_req).await.unwrap();
+    assert_eq!(del_resp.status(), StatusCode::OK);
+
+    let _ = std::fs::remove_file(&db_path);
+}
+
+async fn connect_ws(addr: SocketAddr, path: &str, cookie: &str) -> tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>> {
+    let url = format!("ws://{addr}{path}");
+    let mut req = url.into_client_request().unwrap();
+    req.headers_mut()
+        .insert(header::COOKIE, cookie.parse().unwrap());
+    let (stream, _) = tokio_tungstenite::connect_async(req).await.unwrap();
+    stream
+}
+
+#[tokio::test]
+async fn live_websocket_sync_presence_and_atomic_shared_wagon() {
+    let (state, db_path) = setup_state("ws_flow");
+    let db_check = state.db.clone();
+    let (alice_acc, _, _) = state
+        .db
+        .create_player_account("alice", "pass1234", Some("Alicja"))
+        .unwrap();
+    let (bob_acc, _, _) = state
+        .db
+        .create_player_account("bob", "pass1234", Some("Boromir"))
+        .unwrap();
+
+    let app = build_router(state);
+    let (_, gm_cookie) = login_cookie(&app, "gm", "gm_secret_123").await;
+    let (_, alice_cookie) = login_cookie(&app, "alice", "pass1234").await;
+    let (_, bob_cookie) = login_cookie(&app, "bob", "pass1234").await;
+    let gm_cookie = gm_cookie.unwrap();
+    let alice_cookie = alice_cookie.unwrap();
+    let bob_cookie = bob_cookie.unwrap();
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server_handle = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    // 1. GM connects and gets InitialState with both players offline
+    let mut gm_ws = connect_ws(addr, "/ws/gm", &gm_cookie).await;
+    let first_gm = gm_ws.next().await.unwrap().unwrap();
+    let gm_init: GmWsMessage = serde_json::from_str(first_gm.to_text().unwrap()).unwrap();
+    match gm_init {
+        GmWsMessage::InitialState { players, wagon } => {
+            assert_eq!(players.len(), 2);
+            assert!(players.iter().all(|p| !p.online));
+            assert!(wagon.items.is_empty());
+        }
+        other => panic!("Expected InitialState, got {other:?}"),
+    }
+
+    // 2. Alice connects -> receives WelcomePlayer; GM receives PlayerPresence(online=true)
+    let mut alice_ws = connect_ws(addr, "/ws/player", &alice_cookie).await;
+    let welcome_msg: ServerWsMessage =
+        serde_json::from_str(alice_ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    let (mut alice_engine, alice_rev) = match welcome_msg {
+        ServerWsMessage::WelcomePlayer {
+            username,
+            rev,
+            state,
+            ..
+        } => {
+            assert_eq!(username, "alice");
+            assert_eq!(state.character.name, "Alicja");
+            (*state, rev)
+        }
+        other => panic!("Expected WelcomePlayer, got {other:?}"),
+    };
+
+    let presence_msg: GmWsMessage =
+        serde_json::from_str(gm_ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert!(matches!(
+        presence_msg,
+        GmWsMessage::PlayerPresence {
+            online: true,
+            active_connections: 1,
+            ..
+        }
+    ));
+
+    // 3. Alice levels up and adds an item, then pushes SaveSnapshot -> GM sees updated level & stats immediately
+    alice_engine
+        .apply(GameCommand::SetLevel { level: 5 })
+        .unwrap();
+    alice_engine
+        .apply(GameCommand::AddCustomItem {
+            draft: ItemDraft {
+                name: "Pochodnia".to_string(),
+                category: ItemCategory::Supply,
+                description: String::new(),
+                space_taken: 0.5,
+                quantity: 4,
+                modifiers: Vec::new(),
+                actions: Vec::new(),
+                armor_tier: None,
+                armor_override: None,
+                has_pockets: false,
+                container: None,
+                consumable: None,
+                repair_kit_silver: None,
+                magic_capacity: None,
+            },
+            location: ItemLocation::Backpack,
+            payment: Default::default(),
+        })
+        .unwrap();
+
+    alice_ws
+        .send(WsMsg::Text(
+            serde_json::to_string(&ClientWsMessage::SaveSnapshot {
+                base_rev: alice_rev,
+                state: Box::new(alice_engine.clone()),
+            })
+            .unwrap()
+            .into(),
+        ))
+        .await
+        .unwrap();
+
+    let saved: ServerWsMessage =
+        serde_json::from_str(alice_ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert!(matches!(saved, ServerWsMessage::SnapshotSaved { rev } if rev > alice_rev));
+
+    let gm_upd: GmWsMessage =
+        serde_json::from_str(gm_ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    match gm_upd {
+        GmWsMessage::PlayerUpdated { player } => {
+            assert_eq!(player.username, "alice");
+            assert_eq!(player.level, 5);
+            assert_eq!(player.item_count, 1);
+        }
+        other => panic!("Expected PlayerUpdated, got {other:?}"),
+    }
+
+    // 4. Bob connects too; Alice deposits Pochodnia x4 into shared Wagon and sets Wagon size limit = 80
+    let mut bob_ws = connect_ws(addr, "/ws/player", &bob_cookie).await;
+    let _bob_welcome = bob_ws.next().await.unwrap().unwrap();
+    let _gm_bob_presence = gm_ws.next().await.unwrap().unwrap();
+
+    let torch = alice_engine.inventory[0].clone();
+    alice_ws
+        .send(WsMsg::Text(
+            serde_json::to_string(&ClientWsMessage::WagonDeposit {
+                request_id: 1,
+                local_item_id: torch.id,
+                player_state: Some(Box::new(alice_engine.clone())),
+                anchor_id: None,
+                after: false,
+            })
+            .unwrap()
+            .into(),
+        ))
+        .await
+        .unwrap();
+
+    let ack: ServerWsMessage =
+        serde_json::from_str(alice_ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert!(matches!(
+        ack,
+        ServerWsMessage::WagonDepositAck {
+            request_id: 1,
+            ref state,
+            ..
+        } if state.inventory.is_empty()
+    ));
+
+    // Single-transaction guarantee: Alice's character in SQLite already has 0 items without any separate SaveSnapshot!
+    let (_, alice_db_after_deposit, _) = db_check.load_character(alice_acc.id).unwrap();
+    assert!(alice_db_after_deposit.inventory.is_empty());
+
+    let alice_wagon: ServerWsMessage =
+        serde_json::from_str(alice_ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    let (wagon_item_id, wagon_rev_after_deposit) = match alice_wagon {
+        ServerWsMessage::WagonSync { wagon } => {
+            assert_eq!(wagon.items.len(), 1);
+            assert_eq!(wagon.items[0].name, "Pochodnia");
+            (wagon.items[0].id, wagon.rev)
+        }
+        other => panic!("Expected WagonSync, got {other:?}"),
+    };
+
+    // Bob immediately received WagonSync too!
+    let bob_wagon: ServerWsMessage =
+        serde_json::from_str(bob_ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert!(matches!(bob_wagon, ServerWsMessage::WagonSync { wagon } if wagon.items.len() == 1));
+
+    // Optimistic concurrency on Wagon UpdateItem:
+    // Bob edits Pochodnia with current expected_rev -> succeeds and bumps rev;
+    // Alice tries to edit Pochodnia with stale expected_rev -> rejected with Error + fresh WagonSync!
+    bob_ws
+        .send(WsMsg::Text(
+            serde_json::to_string(&ClientWsMessage::WagonAction {
+                command: WagonCommand::UpdateItem {
+                    id: wagon_item_id,
+                    draft: ItemDraft {
+                        name: "Pochodnia Bobowa".to_string(),
+                        category: ItemCategory::Supply,
+                        description: "Edycja Boba".to_string(),
+                        space_taken: 0.5,
+                        quantity: 4,
+                        modifiers: Vec::new(),
+                        actions: Vec::new(),
+                        armor_tier: None,
+                        armor_override: None,
+                        has_pockets: false,
+                        container: None,
+                        consumable: None,
+                        repair_kit_silver: None,
+                        magic_capacity: None,
+                    },
+                },
+                expected_rev: Some(wagon_rev_after_deposit),
+            })
+            .unwrap()
+            .into(),
+        ))
+        .await
+        .unwrap();
+    let bob_edit_sync: ServerWsMessage =
+        serde_json::from_str(bob_ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert!(matches!(
+        bob_edit_sync,
+        ServerWsMessage::WagonSync { ref wagon } if wagon.items[0].name == "Pochodnia Bobowa"
+    ));
+    let _alice_edit_sync = alice_ws.next().await.unwrap().unwrap();
+
+    // Alice sends stale edit using old `wagon_rev_after_deposit` -> rejected cleanly!
+    alice_ws
+        .send(WsMsg::Text(
+            serde_json::to_string(&ClientWsMessage::WagonAction {
+                command: WagonCommand::UpdateItem {
+                    id: wagon_item_id,
+                    draft: ItemDraft {
+                        name: "Nadpisana Pochodnia".to_string(),
+                        category: ItemCategory::Supply,
+                        description: String::new(),
+                        space_taken: 0.5,
+                        quantity: 4,
+                        modifiers: Vec::new(),
+                        actions: Vec::new(),
+                        armor_tier: None,
+                        armor_override: None,
+                        has_pockets: false,
+                        container: None,
+                        consumable: None,
+                        repair_kit_silver: None,
+                        magic_capacity: None,
+                    },
+                },
+                expected_rev: Some(wagon_rev_after_deposit),
+            })
+            .unwrap()
+            .into(),
+        ))
+        .await
+        .unwrap();
+    let stale_err: ServerWsMessage =
+        serde_json::from_str(alice_ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert!(matches!(stale_err, ServerWsMessage::Error { .. }));
+    let resync_after_stale: ServerWsMessage =
+        serde_json::from_str(alice_ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert!(matches!(
+        resync_after_stale,
+        ServerWsMessage::WagonSync { ref wagon } if wagon.items[0].name == "Pochodnia Bobowa"
+    ));
+
+    // Bob sets Wagon limit to 80
+    bob_ws
+        .send(WsMsg::Text(
+            serde_json::to_string(&ClientWsMessage::WagonAction {
+                command: WagonCommand::SetSpaceLimit {
+                    max_space: Some(80.0),
+                },
+                expected_rev: None,
+            })
+            .unwrap()
+            .into(),
+        ))
+        .await
+        .unwrap();
+    let bob_sync1: ServerWsMessage =
+        serde_json::from_str(bob_ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert!(matches!(bob_sync1, ServerWsMessage::WagonSync { wagon } if wagon.max_space == Some(80.0)));
+    let _alice_sync1 = alice_ws.next().await.unwrap().unwrap();
+
+    // Bob withdraws wagon_item_id atomically; SQLite commits both wagon removal & Bob's character addition!
+    bob_ws
+        .send(WsMsg::Text(
+            serde_json::to_string(&ClientWsMessage::WagonWithdraw {
+                request_id: 42,
+                wagon_item_id,
+                destination: ItemLocation::Backpack,
+                player_state: None,
+                anchor_id: None,
+                after: false,
+            })
+            .unwrap()
+            .into(),
+        ))
+        .await
+        .unwrap();
+
+    let bob_withdraw_ack: ServerWsMessage =
+        serde_json::from_str(bob_ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert!(matches!(
+        bob_withdraw_ack,
+        ServerWsMessage::WagonWithdrawAck {
+            request_id: 42,
+            ref state,
+            ..
+        } if state.inventory.len() == 1 && state.inventory[0].name == "Pochodnia Bobowa"
+    ));
+    let (_, bob_db_after_withdraw, _) = db_check.load_character(bob_acc.id).unwrap();
+    assert_eq!(bob_db_after_withdraw.inventory.len(), 1);
+    assert_eq!(bob_db_after_withdraw.inventory[0].name, "Pochodnia Bobowa");
+
+    let _bob_empty_wagon = bob_ws.next().await.unwrap().unwrap();
+    let _alice_empty_wagon = alice_ws.next().await.unwrap().unwrap();
+
+    // Alice tries to withdraw same already-taken item -> rejected cleanly!
+    alice_ws
+        .send(WsMsg::Text(
+            serde_json::to_string(&ClientWsMessage::WagonWithdraw {
+                request_id: 99,
+                wagon_item_id,
+                destination: ItemLocation::Backpack,
+                player_state: None,
+                anchor_id: None,
+                after: false,
+            })
+            .unwrap()
+            .into(),
+        ))
+        .await
+        .unwrap();
+    let alice_err: ServerWsMessage =
+        serde_json::from_str(alice_ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert!(matches!(
+        alice_err,
+        ServerWsMessage::Error {
+            request_id: Some(99),
+            ..
+        }
+    ));
+
+    server_handle.abort();
+    let _ = std::fs::remove_file(&db_path);
+}

@@ -99,6 +99,8 @@ unsafe extern "C" {
     );
     fn js_push_clip(x: f32, y: f32, w: f32, h: f32);
     fn js_pop_clip();
+    fn js_ws_send(ptr: *const u8, len: i32);
+    fn js_logout();
     #[allow(clippy::too_many_arguments)]
     fn js_sync_text_overlay(
         active: i32,
@@ -413,6 +415,58 @@ pub extern "C" fn wasm_on_wheel(dx: f32, dy: f32) {
     });
 }
 
+fn flush_host_side_effects() {
+    let (outgoing, should_logout) = APP.with(|cell| {
+        if let Some(app) = cell.borrow_mut().as_mut() {
+            (app.take_outgoing_ws(), app.take_pending_logout())
+        } else {
+            (Vec::new(), false)
+        }
+    });
+
+    for msg in outgoing {
+        if let Ok(json) = serde_json::to_string(&msg) {
+            let (ptr, len) = str_ffi(&json);
+            // SAFETY: `json` is valid UTF-8 for the synchronous duration of `js_ws_send`,
+            // and `APP` is not borrowed during the host call.
+            unsafe { js_ws_send(ptr, len) };
+        }
+    }
+
+    if should_logout {
+        // SAFETY: `js_logout` takes no pointers and `APP` is not borrowed.
+        unsafe { js_logout() };
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn wasm_on_ws_status(connected: i32) {
+    APP.with(|cell| {
+        if let Some(app) = cell.borrow_mut().as_mut() {
+            app.on_ws_status(connected != 0);
+        }
+    });
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn wasm_on_ws_message(ptr: *const u8, len: i32) {
+    if ptr.is_null() || len <= 0 {
+        return;
+    }
+    // SAFETY: Host allocates and populates valid Wasm linear memory for `len` bytes
+    // before invoking this export, with no concurrent mutation.
+    let bytes = unsafe { core::slice::from_raw_parts(ptr, len as usize) };
+    let Ok(text) = core::str::from_utf8(bytes) else {
+        return;
+    };
+    APP.with(|cell| {
+        if let Some(app) = cell.borrow_mut().as_mut() {
+            app.on_ws_message(text);
+        }
+    });
+    flush_host_side_effects();
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn update(
     width: f32,
@@ -445,4 +499,5 @@ pub extern "C" fn update(
             &mut sink,
         );
     });
+    flush_host_side_effects();
 }

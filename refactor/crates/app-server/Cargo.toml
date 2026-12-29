@@ -1,0 +1,22 @@
+[package]
+name = "app-server"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+game-core = { path = "../game-core" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+axum = { version = "0.8", features = ["ws"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "fs", "net", "signal", "time"] }
+futures-util = "0.3"
+rusqlite = { version = "0.32", features = ["bundled"] }
+argon2 = "0.5"
+rand = "0.8"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+tokio-tungstenite = "0.26"
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"

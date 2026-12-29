@@ -100,7 +100,7 @@ const STAT_SELECT_OPTS: [ChoiceOption<'static>; 17] = [
         meta: Some(ElementMeta::new("se-stat-cha", "option")),
     },
     ChoiceOption {
-        label: "Max HP (Zdrowie)",
+        label: "Max HP",
         meta: Some(ElementMeta::new("se-stat-hp", "option")),
     },
     ChoiceOption {
@@ -2106,9 +2106,7 @@ pub fn render_status_modal<'clay: 'render, 'render>(
         &ModalConfig {
             id: "se-modal",
             title: title_str,
-            subtitle: Some(
-                "Dodaj modyfikatory dla dowolnego atrybutu, parametru lub własnej statystyki",
-            ),
+            subtitle: None,
             size: ModalSize::Lg,
             tone: Tone::Amber,
             backdrop_meta: Some(ElementMeta::new("se-modal-backdrop", "presentation")),

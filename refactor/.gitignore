@@ -11,3 +11,7 @@ test-results/
 playwright-report/
 blob-report/
 playwright/.cache/
+
+# Server SQLite database & local secrets
+/data/
+.env

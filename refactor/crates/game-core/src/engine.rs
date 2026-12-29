@@ -640,7 +640,7 @@ fn validate_status_title(title: &str) -> Result<&str, GameError> {
     Ok(trimmed)
 }
 
-fn normalize_status_modifiers(title: &str, modifiers: Vec<Modifier>) -> Vec<Modifier> {
+pub(crate) fn normalize_status_modifiers(title: &str, modifiers: Vec<Modifier>) -> Vec<Modifier> {
     modifiers
         .into_iter()
         .map(|mut m| {
@@ -652,7 +652,7 @@ fn normalize_status_modifiers(title: &str, modifiers: Vec<Modifier>) -> Vec<Modi
         .collect()
 }
 
-fn validate_optional_space(max_space: Option<f64>) -> Result<Option<f64>, GameError> {
+pub(crate) fn validate_optional_space(max_space: Option<f64>) -> Result<Option<f64>, GameError> {
     match max_space {
         None => Ok(None),
         Some(v) if !v.is_finite() || v < 0.0 => Err(GameError::InvalidSpaceValue),
@@ -1273,22 +1273,8 @@ impl GameEngine {
         location: ItemLocation,
         payment: Payment,
     ) -> Result<Vec<DomainEvent>, GameError> {
-        let trimmed = draft.name.trim();
-        if trimmed.is_empty() {
-            return Err(GameError::EmptyItemName);
-        }
-        if draft.quantity == 0 {
-            return Err(GameError::InvalidQuantity);
-        }
-        if !draft.space_taken.is_finite() || draft.space_taken < 0.0 {
-            return Err(GameError::InvalidSpaceValue);
-        }
+        crate::items::validate_item_draft(&draft)?;
         self.ensure_location_exists(location)?;
-        if let Some(silver) = draft.repair_kit_silver
-            && silver == 0
-        {
-            return Err(GameError::InvalidRepairBudget);
-        }
         if !self.wallet.can_afford(payment) {
             return Err(GameError::InsufficientFunds {
                 wallet: self.wallet,
@@ -1296,34 +1282,13 @@ impl GameEngine {
             });
         }
 
-        let max_uses = draft.consumable.map_or(1, |c| c.max_uses.max(1));
-        let is_repair_kit = draft.repair_kit_silver.is_some();
         let initial_location = if location == ItemLocation::Worn {
             ItemLocation::Backpack
         } else {
             location
         };
         let id = self.alloc_item_id();
-        let item = InventoryItem {
-            id,
-            template_id: None,
-            name: trimmed.to_string(),
-            category: draft.category,
-            description: draft.description.trim().to_string(),
-            space_taken: draft.space_taken,
-            quantity: if is_repair_kit { 1 } else { draft.quantity },
-            location: initial_location,
-            modifiers: normalize_status_modifiers(trimmed, draft.modifiers),
-            actions: draft.actions,
-            armor_tier: draft.armor_tier,
-            armor_override: normalize_armor_override(draft.armor_tier, draft.armor_override),
-            has_pockets: draft.category == ItemCategory::Clothing && draft.has_pockets,
-            container: draft.container,
-            consumable: draft.consumable,
-            current_uses: max_uses,
-            repair_kit_silver: draft.repair_kit_silver,
-            magic_capacity: draft.magic_capacity,
-        };
+        let item = InventoryItem::from_draft(id, initial_location, draft)?;
 
         if location == ItemLocation::Worn && !item.is_wearable() {
             return Err(GameError::ItemNotWearable { id });
@@ -1361,50 +1326,14 @@ impl GameEngine {
     }
 
     fn update_item(&mut self, id: u64, draft: ItemDraft) -> Result<Vec<DomainEvent>, GameError> {
-        let trimmed = draft.name.trim();
-        if trimmed.is_empty() {
-            return Err(GameError::EmptyItemName);
-        }
-        if draft.quantity == 0 {
-            return Err(GameError::InvalidQuantity);
-        }
-        if !draft.space_taken.is_finite() || draft.space_taken < 0.0 {
-            return Err(GameError::InvalidSpaceValue);
-        }
-        if let Some(silver) = draft.repair_kit_silver
-            && silver == 0
-        {
-            return Err(GameError::InvalidRepairBudget);
-        }
-
+        crate::items::validate_item_draft(&draft)?;
         let Some(pos) = self.inventory.iter().position(|i| i.id == id) else {
             return Err(GameError::ItemNotFound { id });
         };
 
         let existing_loc = self.inventory[pos].location;
-        let is_repair_kit = draft.repair_kit_silver.is_some();
-        let max_uses = draft.consumable.map_or(1, |c| c.max_uses.max(1));
-
         let item = &mut self.inventory[pos];
-        item.name = trimmed.to_string();
-        item.category = draft.category;
-        item.description = draft.description.trim().to_string();
-        item.space_taken = draft.space_taken;
-        item.quantity = if is_repair_kit || existing_loc == ItemLocation::Worn {
-            1
-        } else {
-            draft.quantity
-        };
-        item.modifiers = normalize_status_modifiers(trimmed, draft.modifiers);
-        item.actions = draft.actions;
-        item.armor_tier = draft.armor_tier;
-        item.armor_override = normalize_armor_override(draft.armor_tier, draft.armor_override);
-        item.has_pockets = draft.category == ItemCategory::Clothing && draft.has_pockets;
-        item.container = draft.container;
-        item.consumable = draft.consumable;
-        item.current_uses = item.current_uses.clamp(1, max_uses);
-        item.repair_kit_silver = draft.repair_kit_silver;
-        item.magic_capacity = draft.magic_capacity;
+        item.apply_draft(draft, existing_loc == ItemLocation::Worn)?;
 
         // If a worn item is edited to no longer be wearable, return it to Backpack.
         if item.location == ItemLocation::Worn && !item.is_wearable() {
@@ -1759,23 +1688,7 @@ impl GameEngine {
         }
 
         let new_id = self.alloc_item_id();
-        let mut new_item = self.inventory[pos].clone();
-        new_item.id = new_id;
-
-        if let Some(rem_silver) = self.inventory[pos].repair_kit_silver {
-            // Unified Repair Kit splits by remaining_silver, staying in the same section.
-            self.inventory[pos].repair_kit_silver = Some(rem_silver - split_amount);
-            new_item.repair_kit_silver = Some(split_amount);
-            new_item.quantity = 1;
-        } else {
-            self.inventory[pos].quantity -= split_amount;
-            new_item.quantity = split_amount;
-            // Any partial uses on an opened consumable stay on the original stack;
-            // the split-off stack gets full uses.
-            if let Some(spec) = new_item.consumable {
-                new_item.current_uses = spec.max_uses.max(1);
-            }
-        }
+        let new_item = self.inventory[pos].split_off(new_id, split_amount);
 
         // Insert right after the original card so both stacks stay adjacent in the same section.
         self.inventory.insert(pos + 1, new_item.clone());
@@ -1819,21 +1732,7 @@ impl GameEngine {
         } else {
             target_pos
         };
-        let target = &mut self.inventory[adjusted_target];
-
-        if let (Some(t_silver), Some(s_silver)) =
-            (target.repair_kit_silver, source.repair_kit_silver)
-        {
-            target.repair_kit_silver = Some(t_silver.saturating_add(s_silver));
-        } else {
-            target.quantity = target.quantity.saturating_add(source.quantity);
-            if let Some(spec) = target.consumable {
-                let max_uses = spec.max_uses.max(1);
-                if target.current_uses == max_uses && source.current_uses < max_uses {
-                    target.current_uses = source.current_uses;
-                }
-            }
-        }
+        self.inventory[adjusted_target].absorb_merge(source);
 
         Ok(vec![DomainEvent::ItemsMerged {
             target_id,
@@ -1863,23 +1762,7 @@ impl GameEngine {
                 {
                     let src = self.inventory.remove(j);
                     removed_ids.push(src.id);
-                    if let (Some(t_silver), Some(s_silver)) =
-                        (self.inventory[i].repair_kit_silver, src.repair_kit_silver)
-                    {
-                        self.inventory[i].repair_kit_silver =
-                            Some(t_silver.saturating_add(s_silver));
-                    } else {
-                        self.inventory[i].quantity =
-                            self.inventory[i].quantity.saturating_add(src.quantity);
-                        if let Some(spec) = self.inventory[i].consumable {
-                            let max_uses = spec.max_uses.max(1);
-                            if self.inventory[i].current_uses == max_uses
-                                && src.current_uses < max_uses
-                            {
-                                self.inventory[i].current_uses = src.current_uses;
-                            }
-                        }
-                    }
+                    self.inventory[i].absorb_merge(src);
                 } else {
                     j += 1;
                 }
@@ -2516,6 +2399,52 @@ impl GameEngine {
             })
             .collect()
     }
+
+    /// Receive an item transferred from an external shared container (such as the party Wagon).
+    /// Assigns a fresh local ID and places it at `destination` (falling back to `Backpack` if
+    /// `destination` is invalid or cannot be equipped, so withdrawn items are never lost).
+    pub fn receive_external_item(
+        &mut self,
+        mut item: InventoryItem,
+        destination: ItemLocation,
+        anchor_id: Option<u64>,
+        after: bool,
+    ) -> u64 {
+        let new_id = self.alloc_item_id();
+        item.id = new_id;
+
+        let safe_dest = match destination {
+            ItemLocation::Wagon => ItemLocation::Backpack,
+            ItemLocation::Custom { id }
+                if !self.custom_categories.iter().any(|c| c.id == id) =>
+            {
+                ItemLocation::Backpack
+            }
+            other => other,
+        };
+
+        if safe_dest == ItemLocation::Worn {
+            item.location = ItemLocation::Backpack;
+            self.inventory.push(item);
+            if self.equip_item(new_id).is_ok()
+                && let Some(anchor) = anchor_id
+            {
+                let _ = self.move_item_relative(new_id, anchor, after);
+            }
+            return new_id;
+        }
+
+        item.location = safe_dest;
+        if let Some(anchor) = anchor_id
+            && let Some(pos) = self.inventory.iter().position(|i| i.id == anchor)
+        {
+            let idx = if after { pos + 1 } else { pos };
+            self.inventory.insert(idx.min(self.inventory.len()), item);
+        } else {
+            self.inventory.push(item);
+        }
+        new_id
+    }
 }
 
 impl Default for GameEngine {
@@ -2524,7 +2453,7 @@ impl Default for GameEngine {
     }
 }
 
-fn normalize_armor_override(
+pub(crate) fn normalize_armor_override(
     tier: Option<crate::items::ArmorTier>,
     override_stats: Option<Box<crate::items::ArmorTierStats>>,
 ) -> Option<Box<crate::items::ArmorTierStats>> {

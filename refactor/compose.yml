@@ -1,0 +1,12 @@
+services:
+  server:
+    build: .
+    image: giera-kajzera-rust-server
+    container_name: giera-kajzera-server
+    restart: unless-stopped
+    ports:
+      - "2137:8000"
+    env_file:
+      - .env
+    volumes:
+      - "./data:/app/data"

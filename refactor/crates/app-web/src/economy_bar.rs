@@ -121,7 +121,7 @@ pub fn render_economy_bar<'clay: 'render, 'render>(
                 &SectionHeaderConfig {
                     id: "eco-hdr",
                     title: "FINANSE",
-                    subtitle: Some("Płatności w dokładnych nominałach (bez automatycznej wymiany)"),
+                    subtitle: None,
                     badge: Some(("1 Au = 10 Ag = 100 Cu", Tone::Neutral)),
                     tone: Some(Tone::Amber),
                 },
