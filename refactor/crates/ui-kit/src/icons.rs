@@ -29,6 +29,14 @@ pub enum IconId {
     Check = 21,
     Plus = 22,
     Swap = 23,
+    BarChart = 24,
+    Heart = 25,
+    Zap = 26,
+    Flame = 27,
+    Footprints = 28,
+    ShieldAlert = 29,
+    Sliders = 30,
+    Hourglass = 31,
 }
 
 impl IconId {

@@ -1,5 +1,6 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
+mod battle_screen;
 mod character_screen;
 mod economy_bar;
 mod gallery;
@@ -31,6 +32,11 @@ use ui_kit::{
 };
 
 use crate::{
+    battle_screen::{
+        BattleScreenState, BattleScreenStrings, BattleUiAction, FIELD_BATTLE_AP,
+        FIELD_BATTLE_ARMOR_STEP, FIELD_BATTLE_DMG, FIELD_BATTLE_HP_STEP, parse_slot_input_field,
+        render_battle_ap_bar, render_battle_screen,
+    },
     character_screen::{
         CharacterScreenState, CharacterScreenStrings, CharacterUiAction, StatusModalControls,
         render_character_screen, render_status_modal,
@@ -64,11 +70,16 @@ const TOAST_DISMISS_IDS: [&str; 4] = [
     "toast-dismiss-3",
 ];
 
-const APP_TABS: [TabItem<'static>; 4] = [
+const APP_TABS: [TabItem<'static>; 5] = [
     TabItem::new(
         "Postać",
         Tone::Amber,
         Some(ElementMeta::new("nav-tab-character", "tab")),
+    ),
+    TabItem::new(
+        "Walka",
+        Tone::Rose,
+        Some(ElementMeta::new("nav-tab-battle", "tab")),
     ),
     TabItem::new(
         "Przedmioty",
@@ -90,6 +101,7 @@ const APP_TABS: [TabItem<'static>; 4] = [
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppView {
     Character,
+    Battle,
     Inventory,
     Shop,
     StripVariants,
@@ -112,6 +124,8 @@ pub struct ShowcaseApp {
     pub engine: GameEngine,
     pub char_ui: CharacterScreenState,
     pub char_strings: CharacterScreenStrings,
+    pub battle_ui: BattleScreenState,
+    pub battle_strings: BattleScreenStrings,
     pub inv_ui: InventoryScreenState,
     pub inv_strings: InventoryScreenStrings,
     pub shop_ui: ShopScreenState,
@@ -147,6 +161,10 @@ impl ShowcaseApp {
         let mut char_strings = CharacterScreenStrings::default();
         char_strings.rebuild(&engine, &char_ui);
 
+        let battle_ui = BattleScreenState::from_engine(&engine);
+        let mut battle_strings = BattleScreenStrings::default();
+        battle_strings.rebuild(&engine, &battle_ui);
+
         let inv_ui = InventoryScreenState::default();
         let mut inv_strings = InventoryScreenStrings::default();
         inv_strings.rebuild(&engine, &inv_ui);
@@ -175,6 +193,8 @@ impl ShowcaseApp {
             engine,
             char_ui,
             char_strings,
+            battle_ui,
+            battle_strings,
             inv_ui,
             inv_strings,
             shop_ui,
@@ -201,6 +221,9 @@ impl ShowcaseApp {
             return;
         }
         if self.shop_ui.handle_text_input(field_id, text) {
+            return;
+        }
+        if self.handle_battle_text_input(field_id, text) {
             return;
         }
         match field_id {
@@ -233,10 +256,54 @@ impl ShowcaseApp {
     fn clear_pending_actions(&mut self) {
         self.widgets.actions.clear();
         self.char_ui.actions.clear();
+        self.battle_ui.actions.clear();
         self.inv_ui.actions.clear();
         self.shop_ui.actions.clear();
         self.strip_ui.actions.clear();
         self.pending_view = None;
+    }
+
+    fn handle_battle_text_input(&mut self, field_id: &str, text: &str) -> bool {
+        match field_id {
+            FIELD_BATTLE_AP => {
+                self.battle_ui.ap_draft = text.to_string();
+                true
+            }
+            FIELD_BATTLE_DMG => {
+                self.battle_ui.damage_draft = text.to_string();
+                true
+            }
+            FIELD_BATTLE_HP_STEP => {
+                self.battle_ui.hp_step_draft = text.to_string();
+                true
+            }
+            FIELD_BATTLE_ARMOR_STEP => {
+                self.battle_ui.armor_step_draft = text.to_string();
+                true
+            }
+            _ => {
+                if let Some(slot_in_idx) = parse_slot_input_field(field_id)
+                    && let Some(&(item_id, slot_index)) =
+                        self.battle_strings.slot_input_map.get(slot_in_idx)
+                {
+                    let key = (item_id, slot_index);
+                    self.battle_ui.slot_drafts.insert(key, text.to_string());
+                    self.battle_ui.slot_errors.remove(&key);
+                    let card_value = if text.trim().is_empty() {
+                        None
+                    } else {
+                        text.trim().parse::<i32>().ok()
+                    };
+                    let _ = self.engine.apply(game_core::GameCommand::SetWeaponSlotCard {
+                        item_id,
+                        slot_index,
+                        card_value,
+                    });
+                    return true;
+                }
+                false
+            }
+        }
     }
 
     fn is_modal_open(&self) -> bool {
@@ -296,7 +363,10 @@ impl ShowcaseApp {
 
         self.widgets.ro_toggle.tick(dt);
         self.widgets.demo_toggle.tick(dt);
+        self.widgets.slider.tick(dt);
+        self.inv_ui.split_modal.slider.tick(dt);
         self.char_ui.status_modal.controls.active_toggle.tick(dt);
+        self.battle_ui.tick_bars(&self.engine, dt);
         self.state.toasts.tick(dt);
 
         self.clay
@@ -309,6 +379,11 @@ impl ShowcaseApp {
                 let c = &mut self.char_ui.status_modal.controls;
                 if !c.any_dropdown_open() {
                     c.draft_scroll.apply_wheel(&self.clay, scroll_dy);
+                }
+            } else if self.view == AppView::Inventory && self.inv_ui.item_modal.open {
+                let c = &mut self.inv_ui.item_modal.controls;
+                if !c.any_dropdown_open() {
+                    c.scroll.apply_wheel(&self.clay, scroll_dy);
                 }
             } else if !self.is_modal_open() {
                 let consumed = self.view == AppView::Gallery
@@ -323,6 +398,7 @@ impl ShowcaseApp {
 
         let gallery_actions = std::mem::take(&mut self.widgets.actions);
         let char_actions = std::mem::take(&mut self.char_ui.actions);
+        let battle_actions = std::mem::take(&mut self.battle_ui.actions);
         let inv_actions = std::mem::take(&mut self.inv_ui.actions);
         let shop_actions = std::mem::take(&mut self.shop_ui.actions);
         let strip_actions = std::mem::take(&mut self.strip_ui.actions);
@@ -330,6 +406,7 @@ impl ShowcaseApp {
 
         if !gallery_actions.is_empty()
             || !char_actions.is_empty()
+            || !battle_actions.is_empty()
             || !inv_actions.is_empty()
             || !shop_actions.is_empty()
             || !strip_actions.is_empty()
@@ -340,9 +417,13 @@ impl ShowcaseApp {
                 self.widgets.page_scroll.offset_y = 0.0;
                 self.inv_ui.drag = None;
                 self.focus.blur();
+                if target_view == AppView::Battle {
+                    self.battle_ui.snap_bars(&self.engine.combat_snapshot());
+                }
             }
             self.apply_actions(gallery_actions);
             self.apply_character_actions(char_actions);
+            self.apply_battle_actions(battle_actions);
             self.apply_inventory_actions(inv_actions);
             self.apply_shop_actions(shop_actions);
             self.apply_strip_actions(strip_actions);
@@ -367,6 +448,11 @@ impl ShowcaseApp {
 
         match self.view {
             AppView::Character => self.char_strings.rebuild(&self.engine, &self.char_ui),
+            AppView::Battle => {
+                self.battle_ui
+                    .sync_from_engine(&self.engine, self.focus.is_focused(FIELD_BATTLE_AP));
+                self.battle_strings.rebuild(&self.engine, &self.battle_ui);
+            }
             AppView::Inventory => self.inv_strings.rebuild(&self.engine, &self.inv_ui),
             AppView::Shop => self.shop_strings.rebuild(&self.engine, &self.shop_ui),
             AppView::StripVariants => {}
@@ -377,6 +463,7 @@ impl ShowcaseApp {
         let overlay_blocking = self.is_modal_open();
         let mut status_controls = self.char_ui.status_modal.controls;
         let mut char_actions = Vec::new();
+        let mut battle_actions = Vec::new();
         let mut split_slider = self.inv_ui.split_modal.slider;
         let mut item_controls = self.inv_ui.item_modal.controls;
         let mut inv_actions = Vec::new();
@@ -397,6 +484,9 @@ impl ShowcaseApp {
                 status_controls: &mut status_controls,
                 char_strings: &self.char_strings,
                 char_actions: &mut char_actions,
+                battle_ui: &self.battle_ui,
+                battle_strings: &self.battle_strings,
+                battle_actions: &mut battle_actions,
                 inv_ui: &self.inv_ui,
                 inv_strings: &self.inv_strings,
                 split_slider: &mut split_slider,
@@ -423,6 +513,7 @@ impl ShowcaseApp {
 
         self.char_ui.status_modal.controls = status_controls;
         self.char_ui.actions = char_actions;
+        self.battle_ui.actions = battle_actions;
         self.inv_ui.split_modal.slider = split_slider;
         self.inv_ui.item_modal.controls = item_controls;
         self.inv_ui.actions = inv_actions;
@@ -440,6 +531,12 @@ impl ShowcaseApp {
                 .status_modal
                 .controls
                 .draft_scroll
+                .sync_metrics(&self.clay);
+        } else if self.view == AppView::Inventory && self.inv_ui.item_modal.open {
+            self.inv_ui
+                .item_modal
+                .controls
+                .scroll
                 .sync_metrics(&self.clay);
         }
     }
@@ -498,6 +595,222 @@ impl ShowcaseApp {
                             self.state
                                 .toasts
                                 .push(err.to_string(), Tone::Rose, TOAST_DURATION_SECS);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn apply_battle_actions(&mut self, actions: Vec<BattleUiAction>) {
+        use game_core::GameCommand;
+        for action in actions {
+            match action {
+                BattleUiAction::Command(cmd) => {
+                    let is_next_round = matches!(cmd, GameCommand::NextRound);
+                    let is_end_day = matches!(cmd, GameCommand::EndDay);
+                    match self.engine.apply(cmd) {
+                        Ok(_) => {
+                            if is_next_round {
+                                self.battle_ui.clear_round_ui();
+                                self.focus.blur();
+                                self.state.toasts.push(
+                                    format!(
+                                        "Runda {} — PA i karty zresetowane.",
+                                        self.engine.combat.round_number
+                                    ),
+                                    Tone::Emerald,
+                                    TOAST_DURATION_SECS,
+                                );
+                            } else if is_end_day {
+                                self.battle_ui.planned_mana_buffs.clear();
+                                self.state.toasts.push(
+                                    "Koniec Dnia — pula many odnowiona.".to_string(),
+                                    Tone::Purple,
+                                    TOAST_DURATION_SECS,
+                                );
+                            }
+                        }
+                        Err(err) => {
+                            self.state
+                                .toasts
+                                .push(err.to_string(), Tone::Rose, TOAST_DURATION_SECS);
+                        }
+                    }
+                }
+                BattleUiAction::ApplyDamageDraft => {
+                    let raw = self.battle_ui.damage_draft.trim().parse::<i32>();
+                    match raw {
+                        Ok(amount) if amount > 0 => {
+                            let damage_type = self.battle_ui.damage_type;
+                            match self.engine.apply(GameCommand::ApplyDamage {
+                                damage_type,
+                                amount,
+                            }) {
+                                Ok(_) => {
+                                    self.battle_ui.damage_draft = "1".to_string();
+                                    self.focus.blur();
+                                }
+                                Err(err) => {
+                                    self.state.toasts.push(
+                                        err.to_string(),
+                                        Tone::Rose,
+                                        TOAST_DURATION_SECS,
+                                    );
+                                }
+                            }
+                        }
+                        _ => {
+                            self.state.toasts.push(
+                                "Wpisz poprawną wartość obrażeń (> 0).".to_string(),
+                                Tone::Rose,
+                                TOAST_DURATION_SECS,
+                            );
+                        }
+                    }
+                }
+                BattleUiAction::SetApFromDraft => {
+                    let normalized = self.battle_ui.ap_draft.trim().replace(',', ".");
+                    match normalized.parse::<f64>() {
+                        Ok(value) if value.is_finite() && value >= 0.0 => {
+                            if let Err(err) =
+                                self.engine.apply(GameCommand::SetActionPoints { value })
+                            {
+                                self.state.toasts.push(
+                                    err.to_string(),
+                                    Tone::Rose,
+                                    TOAST_DURATION_SECS,
+                                );
+                            }
+                            self.focus.blur();
+                        }
+                        _ => {
+                            self.state.toasts.push(
+                                "Wpisz poprawną wartość PA (≥ 0).".to_string(),
+                                Tone::Rose,
+                                TOAST_DURATION_SECS,
+                            );
+                        }
+                    }
+                }
+                BattleUiAction::AdjustHpByDraft { heal } => {
+                    let step = self
+                        .battle_ui
+                        .hp_step_draft
+                        .trim()
+                        .parse::<i32>()
+                        .unwrap_or(1)
+                        .abs();
+                    if step > 0 {
+                        let delta = if heal { step } else { -step };
+                        if let Err(err) =
+                            self.engine.apply(GameCommand::AdjustBaseHealth { delta })
+                        {
+                            self.state
+                                .toasts
+                                .push(err.to_string(), Tone::Rose, TOAST_DURATION_SECS);
+                        }
+                    }
+                }
+                BattleUiAction::AdjustArmorByDraft { repair } => {
+                    let step = self
+                        .battle_ui
+                        .armor_step_draft
+                        .trim()
+                        .parse::<i32>()
+                        .unwrap_or(1)
+                        .abs();
+                    if step > 0 {
+                        // AdjustArmorDamage: positive increases damage taken, negative repairs
+                        let delta = if repair { -step } else { step };
+                        if let Err(err) =
+                            self.engine.apply(GameCommand::AdjustArmorDamage { delta })
+                        {
+                            self.state
+                                .toasts
+                                .push(err.to_string(), Tone::Rose, TOAST_DURATION_SECS);
+                        }
+                    }
+                }
+                BattleUiAction::SetDamageType(damage_type) => {
+                    self.battle_ui.damage_type = damage_type;
+                }
+                BattleUiAction::AdjustPlannedMana { kind, delta } => {
+                    let snap = self.engine.combat_snapshot();
+                    let cur_total = self.battle_ui.planned_mana_total();
+                    let cur = self
+                        .battle_ui
+                        .planned_mana_buffs
+                        .get(&kind)
+                        .copied()
+                        .unwrap_or(0);
+                    let next = if delta > 0 {
+                        if cur_total < snap.turn_mana_available {
+                            cur.saturating_add(delta)
+                        } else {
+                            cur
+                        }
+                    } else {
+                        (cur + delta).max(0)
+                    };
+                    if next <= 0 {
+                        self.battle_ui.planned_mana_buffs.remove(&kind);
+                    } else {
+                        self.battle_ui.planned_mana_buffs.insert(kind, next);
+                    }
+                }
+                BattleUiAction::ActivatePlannedMana => {
+                    let buffs = self.battle_ui.planned_mana_buffs.clone();
+                    match self
+                        .engine
+                        .apply(GameCommand::ActivateManaEffects { buffs })
+                    {
+                        Ok(_) => {
+                            self.battle_ui.planned_mana_buffs.clear();
+                        }
+                        Err(err) => {
+                            self.state
+                                .toasts
+                                .push(err.to_string(), Tone::Rose, TOAST_DURATION_SECS);
+                        }
+                    }
+                }
+                BattleUiAction::ToggleCheatsheet(item_id) => {
+                    if !self.battle_ui.open_cheatsheets.remove(&item_id) {
+                        self.battle_ui.open_cheatsheets.insert(item_id);
+                    }
+                }
+                BattleUiAction::ToggleQuiverAmmo(item_id) => {
+                    if !self.battle_ui.closed_quiver_ammo.remove(&item_id) {
+                        self.battle_ui.closed_quiver_ammo.insert(item_id);
+                    }
+                }
+                BattleUiAction::ToggleUnravelSlot {
+                    item_id,
+                    slot_index,
+                } => {
+                    let key = (item_id, slot_index);
+                    if !self.battle_ui.unraveled_slots.remove(&key) {
+                        self.battle_ui.unraveled_slots.insert(key);
+                    }
+                }
+                BattleUiAction::UseWeaponSlot {
+                    item_id,
+                    slot_index,
+                } => {
+                    let key = (item_id, slot_index);
+                    match self.engine.apply(GameCommand::UseWeaponSlotAction {
+                        item_id,
+                        slot_index,
+                    }) {
+                        Ok(_) => {
+                            self.battle_ui.slot_errors.remove(&key);
+                            self.battle_ui.unraveled_slots.remove(&key);
+                        }
+                        Err(err) => {
+                            let msg = err.to_string();
+                            self.battle_ui.slot_errors.insert(key, msg.clone());
+                            self.state.toasts.push(msg, Tone::Rose, TOAST_DURATION_SECS);
                         }
                     }
                 }
@@ -697,13 +1010,23 @@ impl ShowcaseApp {
                     self.inv_ui.item_modal.category_idx = idx;
                 }
                 InventoryUiAction::SetItemArmorTier(idx) => {
-                    self.inv_ui.item_modal.armor_tier_idx = idx;
+                    self.inv_ui.item_modal.apply_armor_tier_preset(idx);
+                }
+                InventoryUiAction::ResetItemArmorPreset => {
+                    let tier_idx = self.inv_ui.item_modal.armor_tier_idx;
+                    self.inv_ui.item_modal.apply_armor_tier_preset(tier_idx);
                 }
                 InventoryUiAction::SetItemContainerKind(idx) => {
-                    self.inv_ui.item_modal.container_kind_idx = idx;
+                    self.inv_ui.item_modal.apply_container_kind_preset(idx);
                 }
                 InventoryUiAction::SetItemModStat(idx) => {
                     self.inv_ui.item_modal.mod_stat_idx = idx;
+                }
+                InventoryUiAction::SetItemModOp(idx) => {
+                    self.inv_ui.item_modal.mod_op_idx = idx;
+                }
+                InventoryUiAction::SetItemModScope(idx) => {
+                    self.inv_ui.item_modal.mod_scope_idx = idx;
                 }
                 InventoryUiAction::ToggleItemPockets => {
                     self.inv_ui.item_modal.has_pockets = !self.inv_ui.item_modal.has_pockets;
@@ -720,6 +1043,15 @@ impl ShowcaseApp {
                     if idx < self.inv_ui.item_modal.modifiers.len() {
                         self.inv_ui.item_modal.modifiers.remove(idx);
                     }
+                }
+                InventoryUiAction::AddItemDraftAction => {
+                    self.inv_ui.item_modal.add_action();
+                }
+                InventoryUiAction::SelectItemDraftAction(idx) => {
+                    self.inv_ui.item_modal.select_action(Some(idx));
+                }
+                InventoryUiAction::RemoveItemDraftAction(idx) => {
+                    self.inv_ui.item_modal.remove_action(idx);
                 }
                 InventoryUiAction::ConfirmItemModal => {
                     match self.inv_ui.item_modal.build_command() {
@@ -876,9 +1208,23 @@ impl ShowcaseApp {
                 StripShowcaseAction::SetFilter(filter) => {
                     self.strip_ui.filter = filter;
                 }
-                StripShowcaseAction::ToggleExpand(key) => {
-                    if !self.strip_ui.expanded_keys.remove(&key) {
-                        self.strip_ui.expanded_keys.insert(key);
+                StripShowcaseAction::ToggleSortA(col) => {
+                    self.strip_ui.sort_a = Some(ui_kit::table::TableSort::toggled(
+                        self.strip_ui.sort_a,
+                        col,
+                    ));
+                }
+                StripShowcaseAction::ToggleCheckB(idx) => {
+                    if !self.strip_ui.checked_b.remove(&idx) {
+                        self.strip_ui.checked_b.insert(idx);
+                    }
+                }
+                StripShowcaseAction::ToggleCheckAllB => {
+                    self.strip_ui.toggle_check_all_b();
+                }
+                StripShowcaseAction::ToggleExpandC(idx) => {
+                    if !self.strip_ui.expanded_c.remove(&idx) {
+                        self.strip_ui.expanded_c.insert(idx);
                     }
                 }
                 StripShowcaseAction::DemoFeedback(msg) => {
@@ -896,6 +1242,9 @@ struct RootRenderCtx<'render, 'frame> {
     status_controls: &'frame mut StatusModalControls,
     char_strings: &'render CharacterScreenStrings,
     char_actions: &'frame mut Vec<CharacterUiAction>,
+    battle_ui: &'render BattleScreenState,
+    battle_strings: &'render BattleScreenStrings,
+    battle_actions: &'frame mut Vec<BattleUiAction>,
     inv_ui: &'render InventoryScreenState,
     inv_strings: &'render InventoryScreenStrings,
     split_slider: &'frame mut SliderState,
@@ -953,9 +1302,10 @@ fn render_top_toolbar<'clay: 'render, 'render>(
 
         let selected_tab = match view {
             AppView::Character => 0,
-            AppView::Inventory => 1,
-            AppView::Shop => 2,
-            AppView::StripVariants => 3,
+            AppView::Battle => 1,
+            AppView::Inventory => 2,
+            AppView::Shop => 3,
+            AppView::StripVariants => 4,
             AppView::Gallery => usize::MAX,
         };
 
@@ -975,8 +1325,9 @@ fn render_top_toolbar<'clay: 'render, 'render>(
             ) {
                 let target = match picked {
                     0 => AppView::Character,
-                    1 => AppView::Inventory,
-                    2 => AppView::Shop,
+                    1 => AppView::Battle,
+                    2 => AppView::Inventory,
+                    3 => AppView::Shop,
                     _ => AppView::StripVariants,
                 };
                 if target != view {
@@ -1080,6 +1431,16 @@ fn render_root<'clay: 'render, 'render>(
     clay.with(&root_decl, |clay| {
         render_top_toolbar(clay, ctx, root.view, root.widgets, root.next_view);
 
+        if root.view == AppView::Battle {
+            render_battle_ap_bar(
+                clay,
+                ctx,
+                root.battle_ui,
+                root.battle_strings,
+                root.battle_actions,
+            );
+        }
+
         let mut page_scroll = root.widgets.page_scroll;
         ui_scroll_area(
             clay,
@@ -1101,6 +1462,15 @@ fn render_root<'clay: 'render, 'render>(
                         root.char_ui,
                         root.char_strings,
                         root.char_actions,
+                    );
+                }
+                AppView::Battle => {
+                    render_battle_screen(
+                        clay,
+                        ctx,
+                        root.battle_ui,
+                        root.battle_strings,
+                        root.battle_actions,
                     );
                 }
                 AppView::Inventory => {
@@ -1712,10 +2082,12 @@ mod tests {
         app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
         assert!(sink.has_text("Kieszenie: +5 Plecak (w zbroi)"));
 
-        // Verify Postać -> ZBROJA panel reflects the worn Leather armor (1 / 6, HP: 5 / 5)
+        // Verify Postać -> ZBROJA panel reflects the worn Leather armor (1 / 6, 5/5 HP card + legend)
         click_test_id(&mut app, &mut sink, "nav-tab-character");
         assert!(sink.has_text("1 / 6"));
-        assert!(sink.has_text("HP: 5 / 5"));
+        assert!(sink.has_text("5/5 HP"));
+        assert!(sink.has_text("CAŁE"));
+        assert!(sink.has_text("ZNISZCZONE"));
 
         // 4) Back to Przedmioty: create custom category, set Stash limit, block deleting non-empty custom category
         click_test_id(&mut app, &mut sink, "nav-tab-inventory");
@@ -1974,7 +2346,7 @@ mod tests {
     }
 
     #[test]
-    fn strip_variants_tab_renders_all_three_variations_and_filters_cleanly() {
+    fn table_variants_tab_renders_all_four_variants_and_interacts_cleanly() {
         let (mut app, mut sink) = new_test_app();
         app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
 
@@ -1983,33 +2355,56 @@ mod tests {
         assert!(sink.has_test_id("var-sec-a"));
         assert!(sink.has_test_id("var-sec-b"));
         assert!(sink.has_test_id("var-sec-c"));
-        assert!(sink.has_icon(ui_kit::icons::IconId::Sword));
-        assert!(sink.has_icon(ui_kit::icons::IconId::Armor));
-        assert!(sink.has_icon(ui_kit::icons::IconId::Flask));
-        assert!(sink.has_icon(ui_kit::icons::IconId::Wrench));
-        assert!(sink.has_icon(ui_kit::icons::IconId::Grip));
-        assert!(sink.has_text("Karty 1 — Paski akcji (Compact Action Strips)"));
-        assert!(sink.has_text("Ścięcie"));
+        assert!(sink.has_test_id("var-sec-d"));
+        assert!(sink.has_test_id("tbl-variant-a"));
 
-        // Filter to Variant C only -> brings Karty 3 into viewport
-        click_test_id(&mut app, &mut sink, "var-filter-c");
-        assert!(!sink.has_test_id("var-sec-a"));
-        assert!(!sink.has_test_id("var-sec-b"));
-        assert!(sink.has_test_id("var-sec-c"));
-        assert!(sink.has_text("Karty 3 — Zwijane mini-paski (Accordion Cards)"));
+        // Variant A: clicking sortable Price header flips Desc -> Asc
+        assert_eq!(
+            app.strip_ui.sort_a,
+            Some(ui_kit::table::TableSort {
+                col: 4,
+                dir: ui_kit::table::SortDirection::Desc,
+            })
+        );
+        click_test_id(&mut app, &mut sink, "tbl-a-sort-price");
+        assert_eq!(
+            app.strip_ui.sort_a,
+            Some(ui_kit::table::TableSort {
+                col: 4,
+                dir: ui_kit::table::SortDirection::Asc,
+            })
+        );
 
-        // Filter to Variant B only -> brings Karty 2 into viewport
+        // Filter to Variant B: multi-select checkboxes + select all
         click_test_id(&mut app, &mut sink, "var-filter-b");
         assert!(!sink.has_test_id("var-sec-a"));
         assert!(sink.has_test_id("var-sec-b"));
-        assert!(!sink.has_test_id("var-sec-c"));
-        assert!(sink.has_text("Karty 2 — Siatka kart taktycznych (2-Column RPG Cards)"));
+        assert!(sink.has_test_id("tbl-variant-b"));
+        assert_eq!(app.strip_ui.checked_b.len(), 1);
+        click_test_id(&mut app, &mut sink, "tbl-b-chk-all");
+        assert_eq!(app.strip_ui.checked_b.len(), 4);
+
+        // Filter to Variant C: expandable detail drawer rows
+        click_test_id(&mut app, &mut sink, "var-filter-c");
+        assert!(sink.has_test_id("var-sec-c"));
+        assert!(sink.has_test_id("tbl-variant-c"));
+        assert!(app.strip_ui.expanded_c.contains(&0));
+        assert!(!app.strip_ui.expanded_c.contains(&1));
+        click_test_id(&mut app, &mut sink, "tbl-c-row-1");
+        assert!(app.strip_ui.expanded_c.contains(&1));
+
+        // Filter to Variant D: compact striped ledger with totals footer
+        click_test_id(&mut app, &mut sink, "var-filter-d");
+        assert!(sink.has_test_id("var-sec-d"));
+        assert!(sink.has_test_id("tbl-variant-d"));
+        assert!(sink.has_text("BILANS SESJI"));
 
         // Filter back to All
         click_test_id(&mut app, &mut sink, "var-filter-all");
         assert!(sink.has_test_id("var-sec-a"));
         assert!(sink.has_test_id("var-sec-b"));
         assert!(sink.has_test_id("var-sec-c"));
+        assert!(sink.has_test_id("var-sec-d"));
     }
 
     #[test]
@@ -2073,5 +2468,441 @@ mod tests {
             b2.height,
             b3.height
         );
+    }
+
+    #[test]
+    fn item_editor_preserves_adds_edits_and_deletes_action_cards() {
+        use game_core::{GameCommand, Payment};
+
+        let (mut app, mut sink) = new_test_app();
+        app.engine
+            .apply(GameCommand::BuyCatalogItem {
+                template_id: "melee-morningstar".to_string(),
+                quantity: 1,
+                payment: Payment::ZERO,
+                with_pockets: false,
+                repair_budget_silver: None,
+            })
+            .expect("buy morningstar");
+        assert_eq!(app.engine.inventory[0].actions.len(), 4);
+
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+        click_test_id(&mut app, &mut sink, "nav-tab-inventory");
+        click_test_id(&mut app, &mut sink, "inv-item-0");
+        click_test_id(&mut app, &mut sink, "inv-edit-0");
+        assert!(app.inv_ui.item_modal.open);
+        assert_eq!(app.inv_ui.item_modal.actions.len(), 4);
+
+        // Regression test: saving without touching cards must NOT wipe existing action cards!
+        click_test_id(&mut app, &mut sink, "inv-item-save");
+        assert!(!app.inv_ui.item_modal.open);
+        assert_eq!(
+            app.engine.inventory[0].actions.len(),
+            4,
+            "editing an item must preserve existing action cards"
+        );
+
+        // Re-open, add a 5th action card, edit its fields, and save
+        click_test_id(&mut app, &mut sink, "inv-edit-0");
+        click_test_id(&mut app, &mut sink, "ie-act-add-btn");
+        assert_eq!(app.inv_ui.item_modal.actions.len(), 5);
+        assert_eq!(app.inv_ui.item_modal.selected_action_idx, Some(4));
+
+        app.on_text_input(inventory_screen::FIELD_ACT_NAME, "Specjalny Cios");
+        app.on_text_input(inventory_screen::FIELD_ACT_COST, "2.5");
+        app.on_text_input(inventory_screen::FIELD_ACT_VAL, "7");
+        app.on_text_input(inventory_screen::FIELD_ACT_HIT, "1k20+3");
+        app.on_text_input(inventory_screen::FIELD_ACT_DMG, "2k8+4");
+        app.on_text_input(inventory_screen::FIELD_ACT_RANGE, "2m");
+        app.on_text_input(inventory_screen::FIELD_ACT_TARGETS, "2");
+        app.on_text_input(inventory_screen::FIELD_ACT_TURN, "Gracza/Wroga");
+        app.on_text_input(inventory_screen::FIELD_ACT_DESC, "Ogłusza||Odrzuca");
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+
+        click_test_id(&mut app, &mut sink, "inv-item-save");
+        assert_eq!(app.engine.inventory[0].actions.len(), 5);
+        let added = &app.engine.inventory[0].actions[4];
+        assert_eq!(added.action_name, "Specjalny Cios");
+        assert!((added.action_cost - 2.5).abs() < 1e-6);
+        assert_eq!(added.card_value, 7);
+        assert_eq!(added.hit_roll, "1k20+3");
+        assert_eq!(added.damage_roll, "2k8+4");
+        // Scroll page down so the 3rd row of action cards is inside the 800px viewport
+        app.on_wheel(0.0, 350.0);
+        app.update(TEST_W, TEST_H, 640.0, 450.0, false, TEST_DT, &mut sink);
+        assert!(sink.has_text("Specjalny Cios"));
+
+        // Scroll back up so inv-edit-0 is visible, delete the first action card, and save
+        app.on_wheel(0.0, -350.0);
+        app.update(TEST_W, TEST_H, 640.0, 450.0, false, TEST_DT, &mut sink);
+        click_test_id(&mut app, &mut sink, "inv-edit-0");
+        click_test_id(&mut app, &mut sink, "ie-act-del-0");
+        click_test_id(&mut app, &mut sink, "inv-item-save");
+        assert_eq!(app.engine.inventory[0].actions.len(), 4);
+    }
+
+    #[test]
+    fn item_editor_creates_armor_with_tier_preset_and_custom_overrides() {
+        let (mut app, mut sink) = new_test_app();
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+        click_test_id(&mut app, &mut sink, "nav-tab-inventory");
+        click_test_id(&mut app, &mut sink, "inv-add-item-btn");
+        assert!(app.inv_ui.item_modal.open);
+
+        app.on_text_input(inventory_screen::FIELD_ITEM_NAME, "Zbroja Mistrzowska");
+        // Pick category "Zbroje" (menu opens scrolled to bottom on "Inne", so scroll menu up first)
+        click_test_id(&mut app, &mut sink, "ie-cat-select");
+        let trig = sink.bbox_of("ie-cat-select");
+        app.on_wheel(0.0, -300.0);
+        app.update(
+            TEST_W,
+            TEST_H,
+            trig.x + trig.width * 0.5,
+            trig.y + trig.height + 40.0,
+            false,
+            TEST_DT,
+            &mut sink,
+        );
+        click_test_id(&mut app, &mut sink, "ie-cat-armor");
+        // Pick tier "Płytowa" -> auto-fills Plate preset (HP 5, Red 3, Def 1, AP 0.5, Stam 0.25, Move 1.5)
+        click_test_id(&mut app, &mut sink, "ie-tier-select");
+        click_test_id(&mut app, &mut sink, "ie-tier-2");
+        assert_eq!(app.inv_ui.item_modal.armor_hp_input, "5");
+        assert_eq!(app.inv_ui.item_modal.armor_red_input, "3");
+        assert_eq!(app.inv_ui.item_modal.armor_def_pen_input, "1");
+        assert_eq!(app.inv_ui.item_modal.armor_ap_pen_input, "0.5");
+
+        // Override HP=8, Reduction=4, Defense penalty=0
+        app.on_text_input(inventory_screen::FIELD_ARMOR_HP, "8");
+        app.on_text_input(inventory_screen::FIELD_ARMOR_RED, "4");
+        app.on_text_input(inventory_screen::FIELD_ARMOR_DEF_PEN, "0");
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+
+        click_test_id(&mut app, &mut sink, "inv-item-save");
+        assert!(!app.inv_ui.item_modal.open);
+        assert_eq!(app.engine.inventory.len(), 1);
+
+        // Equip to Worn and verify pooled ArmorSnapshot reflects custom stats
+        click_test_id(&mut app, &mut sink, "inv-item-0");
+        click_test_id(&mut app, &mut sink, "inv-equip-0");
+        let snap = app.engine.armor_snapshot();
+        assert_eq!(snap.armor_max_hp, 8);
+        assert_eq!(snap.total_reduction, 4);
+    }
+
+    #[test]
+    fn item_editor_adds_and_removes_individual_modifiers() {
+        use game_core::StatKey;
+
+        let (mut app, mut sink) = new_test_app();
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+        click_test_id(&mut app, &mut sink, "nav-tab-inventory");
+        click_test_id(&mut app, &mut sink, "inv-add-item-btn");
+
+        app.on_text_input(inventory_screen::FIELD_ITEM_NAME, "Amulet Mocy");
+        // Scroll modal body down so modifier controls are visible in viewport
+        let (sx, sy) = sink.center_of("inv-item-scroll");
+        app.on_wheel(0.0, 400.0);
+        app.update(TEST_W, TEST_H, sx, sy, false, TEST_DT, &mut sink);
+
+        // Add modifier #1: SIŁ +2
+        app.on_text_input(inventory_screen::FIELD_ITEM_MOD_VAL, "2");
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+        click_test_id(&mut app, &mut sink, "ie-mod-add-btn");
+        assert_eq!(app.inv_ui.item_modal.modifiers.len(), 1);
+
+        // Add modifier #2: Max HP +10
+        click_test_id(&mut app, &mut sink, "ie-mod-stat-select");
+        click_test_id(&mut app, &mut sink, "ie-stat-hp");
+        app.on_text_input(inventory_screen::FIELD_ITEM_MOD_VAL, "10");
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+        click_test_id(&mut app, &mut sink, "ie-mod-add-btn");
+        assert_eq!(app.inv_ui.item_modal.modifiers.len(), 2);
+
+        // Remove the FIRST modifier (index 0), leaving only Max HP +10
+        app.on_wheel(0.0, 400.0);
+        app.update(TEST_W, TEST_H, sx, sy, false, TEST_DT, &mut sink);
+        click_test_id(&mut app, &mut sink, "ie-mod-rm-0");
+        assert_eq!(app.inv_ui.item_modal.modifiers.len(), 1);
+        assert_eq!(app.inv_ui.item_modal.modifiers[0].stat, StatKey::MaxHp);
+
+        click_test_id(&mut app, &mut sink, "inv-item-save");
+        assert_eq!(app.engine.inventory.len(), 1);
+        assert_eq!(app.engine.inventory[0].modifiers.len(), 1);
+        assert_eq!(app.engine.inventory[0].modifiers[0].stat, StatKey::MaxHp);
+    }
+
+    #[test]
+    fn item_editor_shows_action_cards_only_for_weapons_shields_and_ammo() {
+        use game_core::ItemCategory;
+
+        let (mut app, mut sink) = new_test_app();
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+        click_test_id(&mut app, &mut sink, "nav-tab-inventory");
+        click_test_id(&mut app, &mut sink, "inv-add-item-btn");
+        assert!(app.inv_ui.item_modal.open);
+
+        // Verify all 12 categories: Action Cards section appears ONLY when cat.has_combat_actions()
+        for (cat_idx, cat) in ItemCategory::ALL.iter().enumerate() {
+            app.inv_ui.item_modal.category_idx = cat_idx;
+            app.inv_ui.item_modal.controls.scroll.offset_y = 0.0;
+            app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+            let has_act_btn = sink.has_test_id("ie-act-add-btn");
+            assert_eq!(
+                has_act_btn,
+                cat.has_combat_actions(),
+                "category {cat:?} has_combat_actions()={} but ie-act-add-btn rendered={has_act_btn}",
+                cat.has_combat_actions()
+            );
+            assert!(
+                sink.has_test_id("ie-mod-table"),
+                "redesigned modifiers table must always render for {cat:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn battle_tab_sticky_ap_bar_damage_calculator_and_no_consumables_belt() {
+        use game_core::{CoreStat, DomainEvent, GameCommand, Payment};
+
+        let (mut app, mut sink) = new_test_app();
+        app.engine.apply(GameCommand::SetLevel { level: 5 }).unwrap();
+        app.engine
+            .apply(GameCommand::ModifyBaseStat {
+                stat: CoreStat::Str,
+                delta: 3,
+            })
+            .unwrap();
+        // Equip 2 Plate armor fragments (10 Armor HP, 6 reduction)
+        for _ in 0..2 {
+            let ev = app
+                .engine
+                .apply(GameCommand::BuyCatalogItem {
+                    template_id: "armor-plytowa".into(),
+                    quantity: 1,
+                    payment: Payment::default(),
+                    with_pockets: false,
+                    repair_budget_silver: None,
+                })
+                .unwrap();
+            let id = ev
+                .iter()
+                .find_map(|e| match e {
+                    DomainEvent::ItemAdded { item, .. } => Some(item.id),
+                    _ => None,
+                })
+                .unwrap();
+            app.engine.apply(GameCommand::EquipItem { id }).unwrap();
+        }
+
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+        click_test_id(&mut app, &mut sink, "nav-tab-battle");
+        assert_eq!(app.view, AppView::Battle);
+
+        // Sticky AP bar sits OUTSIDE/ABOVE page-scroll so scrolling never hides it
+        let ap_bar_box = sink.bbox_of("battle-ap-bar");
+        let scroll_box = sink.bbox_of("page-scroll");
+        assert!(
+            ap_bar_box.y + ap_bar_box.height <= scroll_box.y + 1.0,
+            "sticky AP bar must be pinned above page-scroll"
+        );
+        // Consumables belt and Szczegóły Zbroi drawer were removed per user request
+        assert!(!sink.has_text("Przedmioty Użytkowe"));
+        assert!(!sink.has_test_id("battle-armor-drawer-btn"));
+
+        // Physical damage: 10 - 6 reduction = 4 absorbed by armor (10 -> 6); no preview box rendered
+        let base_max = app.engine.combat_snapshot().base_max_hp;
+        app.on_text_input(battle_screen::FIELD_BATTLE_DMG, "10");
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+        assert!(!sink.has_text_containing("Po redukcji"));
+        click_test_id(&mut app, &mut sink, "battle-apply-dmg-btn");
+        assert_eq!(app.engine.combat_snapshot().armor_current_hp, 6);
+        assert_eq!(app.engine.combat_snapshot().base_current_hp, base_max);
+
+        // Magical damage: 5 bypasses armor and reduction -> hits Base HP directly
+        click_test_id(&mut app, &mut sink, "battle-dmg-type-magical");
+        app.on_text_input(battle_screen::FIELD_BATTLE_DMG, "5");
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+        click_test_id(&mut app, &mut sink, "battle-apply-dmg-btn");
+        assert_eq!(app.engine.combat_snapshot().armor_current_hp, 6);
+        assert_eq!(app.engine.combat_snapshot().base_current_hp, base_max - 5);
+
+        // Verify HP bar glides smoothly & holds a trailing ghost bar on damage, then settles
+        let target_hp_ratio = (base_max - 5) as f32 / base_max as f32;
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, 0.05, &mut sink);
+        assert!(
+            app.battle_ui.hp_bar.current < 1.0 && app.battle_ui.hp_bar.current > target_hp_ratio,
+            "HP bar should smoothly animate toward target: current={}, target={target_hp_ratio}",
+            app.battle_ui.hp_bar.current
+        );
+        assert!(
+            app.battle_ui.hp_bar.trailing > app.battle_ui.hp_bar.current,
+            "HP bar should display a trailing damage-ghost bar"
+        );
+        for _ in 0..40 {
+            app.update(TEST_W, TEST_H, 0.0, 0.0, false, 0.05, &mut sink);
+        }
+        assert!((app.battle_ui.hp_bar.current - target_hp_ratio).abs() < 0.01);
+        assert!((app.battle_ui.hp_bar.trailing - target_hp_ratio).abs() < 0.01);
+
+        // Manual Base HP heal (+1)
+        click_test_id(&mut app, &mut sink, "battle-hp-inc");
+        assert_eq!(app.engine.combat_snapshot().base_current_hp, base_max - 4);
+
+        // Sticky AP controls: -0.5 then Next Round resets AP and increments round
+        let max_ap = app.engine.combat_snapshot().max_ap;
+        click_test_id(&mut app, &mut sink, "battle-ap-dec");
+        assert!((app.engine.combat_snapshot().current_ap - (max_ap - 0.5)).abs() < 1e-6);
+        click_test_id(&mut app, &mut sink, "battle-next-round");
+        assert_eq!(app.engine.combat.round_number, 2);
+        assert!((app.engine.combat_snapshot().current_ap - max_ap).abs() < 1e-6);
+    }
+
+    #[test]
+    fn battle_tab_magic_buffs_activate_cancel_and_end_day() {
+        use game_core::{CoreStat, GameCommand, StatKey};
+
+        let (mut app, mut sink) = new_test_app();
+        app.engine.apply(GameCommand::SetLevel { level: 5 }).unwrap();
+        for stat in [CoreStat::Str, CoreStat::Dex, CoreStat::Wis] {
+            app.engine
+                .apply(GameCommand::ModifyBaseStat { stat, delta: 3 })
+                .unwrap();
+        }
+        let def_before = app.engine.stat_total(&StatKey::Defense);
+        let mana_max = app.engine.combat_snapshot().max_mana;
+        assert!(mana_max >= 5);
+
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+        click_test_id(&mut app, &mut sink, "nav-tab-battle");
+
+        // Verify mana +/- buttons are aligned flush to the right edge of the Magic card
+        let card_box = sink.bbox_of("battle-magic-card");
+        let inc_def = sink.bbox_of("battle-mana-inc-def");
+        let inc_dr = sink.bbox_of("battle-mana-inc-dr");
+        let inc_other = sink.bbox_of("battle-mana-inc-other");
+        let right_def = inc_def.x + inc_def.width;
+        let right_dr = inc_dr.x + inc_dr.width;
+        let right_other = inc_other.x + inc_other.width;
+        let card_right = card_box.x + card_box.width;
+        assert!((right_def - right_dr).abs() < 1.0);
+        assert!((right_def - right_other).abs() < 1.0);
+        assert!(
+            (card_right - right_def) < 40.0,
+            "mana + buttons should be flush right (card_right={card_right}, btn_right={right_def})"
+        );
+
+        // Stage +1 Defense and +1 Damage Reduction, then Activate
+        click_test_id(&mut app, &mut sink, "battle-mana-inc-def");
+        click_test_id(&mut app, &mut sink, "battle-mana-inc-dr");
+        click_test_id(&mut app, &mut sink, "battle-mana-activate-btn");
+
+        assert_eq!(app.engine.stat_total(&StatKey::Defense), def_before + 1);
+        assert_eq!(app.engine.combat_snapshot().total_mitigation, 1);
+        assert_eq!(app.engine.combat_snapshot().current_mana, mana_max - 2);
+
+        // Cancel drops active buffs without refunding mana
+        click_test_id(&mut app, &mut sink, "battle-mana-cancel-btn");
+        assert_eq!(app.engine.stat_total(&StatKey::Defense), def_before);
+        assert_eq!(app.engine.combat_snapshot().total_mitigation, 0);
+        assert_eq!(app.engine.combat_snapshot().current_mana, mana_max - 2);
+    }
+
+    #[test]
+    fn battle_tab_weapon_action_slots_unravel_execute_undo_cheatsheet_and_quiver() {
+        use game_core::{CoreStat, DomainEvent, GameCommand, ItemLocation, Payment};
+
+        let (mut app, mut sink) = new_test_app();
+        app.engine.apply(GameCommand::SetLevel { level: 5 }).unwrap();
+        for stat in [CoreStat::Str, CoreStat::Dex, CoreStat::Wis] {
+            app.engine
+                .apply(GameCommand::ModifyBaseStat { stat, delta: 3 })
+                .unwrap();
+        }
+        // Buy & equip Sword + Short Bow into Equipped, and 5 Arrows into Quiver
+        let buy_and_place = |engine: &mut game_core::GameEngine, tpl: &str, qty: u32, loc: ItemLocation| {
+            let ev = engine
+                .apply(GameCommand::BuyCatalogItem {
+                    template_id: tpl.into(),
+                    quantity: qty,
+                    payment: Payment::default(),
+                    with_pockets: false,
+                    repair_budget_silver: None,
+                })
+                .unwrap();
+            let id = ev
+                .iter()
+                .find_map(|e| match e {
+                    DomainEvent::ItemAdded { item, .. } => Some(item.id),
+                    _ => None,
+                })
+                .unwrap();
+            engine
+                .apply(GameCommand::MoveItem {
+                    id,
+                    destination: loc,
+                })
+                .unwrap();
+            id
+        };
+        let sword_id = buy_and_place(&mut app.engine, "melee-miecz", 1, ItemLocation::Equipped);
+        let _bow_id = buy_and_place(&mut app.engine, "ranged-luk-krotki", 1, ItemLocation::Equipped);
+        let arrow_id = buy_and_place(&mut app.engine, "ammo-strzala", 5, ItemLocation::Quiver);
+
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+        click_test_id(&mut app, &mut sink, "nav-tab-battle");
+
+        // Scroll page down to the Weapons & Action Card Slots section
+        app.on_wheel(0.0, 500.0);
+        app.update(TEST_W, TEST_H, 640.0, 500.0, false, TEST_DT, &mut sink);
+
+        // Open cheatsheet table on weapon 0 (Miecz)
+        click_test_id(&mut app, &mut sink, "battle-cheatsheet-toggle-0");
+        assert!(app.battle_ui.open_cheatsheets.contains(&sword_id));
+        assert!(sink.has_test_id("battle-cheatsheet-table-0"));
+        // Collapse cheatsheet so slot 0 sits cleanly in viewport
+        click_test_id(&mut app, &mut sink, "battle-cheatsheet-toggle-0");
+
+        // Enter card "7" into slot 0 -> unlocks Pchnięcie (card 7+) with lower variants (0, 2, 5)
+        app.on_text_input("battle-slot-in-0", "7");
+        app.update(TEST_W, TEST_H, 640.0, 500.0, false, TEST_DT, &mut sink);
+        assert!(sink.has_text("Pchnięcie"));
+
+        // Unravel lower variants and pick the lowest variant (Cięcie, card 0+, 1 PA)
+        app.on_wheel(0.0, 250.0);
+        app.update(TEST_W, TEST_H, 640.0, 500.0, false, TEST_DT, &mut sink);
+        click_test_id(&mut app, &mut sink, "battle-slot-unravel-0");
+        app.on_wheel(0.0, 200.0);
+        app.update(TEST_W, TEST_H, 640.0, 500.0, false, TEST_DT, &mut sink);
+        click_test_id(&mut app, &mut sink, "battle-slot-pick-alt-0");
+        assert_eq!(
+            app.engine.combat.slot(sword_id, 0).unwrap().override_action_index,
+            Some(0)
+        );
+
+        // Execute attack (1 PA) -> AP drops by 1.0, slot marked used
+        let ap_before = app.engine.combat_snapshot().current_ap;
+        app.on_wheel(0.0, 250.0);
+        app.update(TEST_W, TEST_H, 640.0, 500.0, false, TEST_DT, &mut sink);
+        click_test_id(&mut app, &mut sink, "battle-slot-use-0");
+        assert!(app.engine.combat.slot(sword_id, 0).unwrap().used);
+        assert!((app.engine.combat_snapshot().current_ap - (ap_before - 1.0)).abs() < 1e-6);
+
+        // Undo attack -> refunds 1.0 PA and unlocks slot
+        click_test_id(&mut app, &mut sink, "battle-slot-undo-0");
+        assert!(!app.engine.combat.slot(sword_id, 0).unwrap().used);
+        assert!((app.engine.combat_snapshot().current_ap - ap_before).abs() < 1e-6);
+
+        // Scroll down to Short Bow's Quiver Ammo section and decrement arrows (5 -> 4)
+        app.on_wheel(0.0, 500.0);
+        app.update(TEST_W, TEST_H, 640.0, 500.0, false, TEST_DT, &mut sink);
+        click_test_id(&mut app, &mut sink, "battle-ammo-dec-0");
+        let arrows = app.engine.inventory.iter().find(|i| i.id == arrow_id).unwrap();
+        assert_eq!(arrows.quantity, 4);
+
+        // Sticky Next Round button is STILL clickable even while scrolled deep down!
+        click_test_id(&mut app, &mut sink, "battle-next-round");
+        assert!(app.engine.combat.weapon_slots.is_empty());
+        assert!(app.battle_ui.slot_drafts.is_empty());
     }
 }

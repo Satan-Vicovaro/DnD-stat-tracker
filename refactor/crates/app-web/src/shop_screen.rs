@@ -28,8 +28,9 @@ use ui_kit::{
 use crate::{
     economy_bar::{EconomyBarStrings, render_economy_bar},
     item_components::{
-        FormattedActionCard, ItemStripHeaderSpec, format_cards_count, format_compact_f64,
-        item_category_visual, render_action_card_grid, render_item_strip_header,
+        FormattedActionCard, FormattedArmorStats, ItemStripHeaderSpec, format_cards_count,
+        format_compact_f64, item_category_visual, render_action_card_grid,
+        render_armor_stats_table, render_item_strip_header,
     },
 };
 
@@ -70,6 +71,20 @@ const SHOP_BUY_BTN_IDS: [&str; MAX_SHOP_SLOTS] = [
     "shop-buy-48", "shop-buy-49", "shop-buy-50", "shop-buy-51", "shop-buy-52", "shop-buy-53",
     "shop-buy-54", "shop-buy-55", "shop-buy-56", "shop-buy-57", "shop-buy-58", "shop-buy-59",
     "shop-buy-60", "shop-buy-61", "shop-buy-62", "shop-buy-63",
+];
+
+const SHOP_ARMOR_TBL_IDS: [&str; MAX_SHOP_SLOTS] = [
+    "shop-atbl-0", "shop-atbl-1", "shop-atbl-2", "shop-atbl-3", "shop-atbl-4", "shop-atbl-5",
+    "shop-atbl-6", "shop-atbl-7", "shop-atbl-8", "shop-atbl-9", "shop-atbl-10", "shop-atbl-11",
+    "shop-atbl-12", "shop-atbl-13", "shop-atbl-14", "shop-atbl-15", "shop-atbl-16", "shop-atbl-17",
+    "shop-atbl-18", "shop-atbl-19", "shop-atbl-20", "shop-atbl-21", "shop-atbl-22", "shop-atbl-23",
+    "shop-atbl-24", "shop-atbl-25", "shop-atbl-26", "shop-atbl-27", "shop-atbl-28", "shop-atbl-29",
+    "shop-atbl-30", "shop-atbl-31", "shop-atbl-32", "shop-atbl-33", "shop-atbl-34", "shop-atbl-35",
+    "shop-atbl-36", "shop-atbl-37", "shop-atbl-38", "shop-atbl-39", "shop-atbl-40", "shop-atbl-41",
+    "shop-atbl-42", "shop-atbl-43", "shop-atbl-44", "shop-atbl-45", "shop-atbl-46", "shop-atbl-47",
+    "shop-atbl-48", "shop-atbl-49", "shop-atbl-50", "shop-atbl-51", "shop-atbl-52", "shop-atbl-53",
+    "shop-atbl-54", "shop-atbl-55", "shop-atbl-56", "shop-atbl-57", "shop-atbl-58", "shop-atbl-59",
+    "shop-atbl-60", "shop-atbl-61", "shop-atbl-62", "shop-atbl-63",
 ];
 
 const SHOP_TAB_META: [(ShopTab, Tone, &str); 5] = [
@@ -260,6 +275,7 @@ struct FormattedShopItem {
     price_badge: String,
     space_label: String,
     description_bullets: Vec<String>,
+    armor_stats: Option<FormattedArmorStats>,
     action_cost_note: String,
     actions: Vec<FormattedActionCard>,
 }
@@ -327,11 +343,16 @@ impl ShopScreenStrings {
                 } else {
                     format!("Masa: {}", format_compact_f64(tpl.space_taken))
                 };
+                let armor_stats = tpl
+                    .armor_tier
+                    .map(|tier| FormattedArmorStats::from_tier_and_stats(tier, tier.stats()));
                 let description_bullets = tpl
                     .description
                     .split("||")
                     .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
+                    .filter(|s| {
+                        !s.is_empty() && !(armor_stats.is_some() && s.starts_with("1 slot zbroi"))
+                    })
                     .collect();
                 let (icon, item_tone) = item_category_visual(tpl.category, tpl.space_taken);
                 let actions: Vec<FormattedActionCard> = tpl
@@ -350,6 +371,7 @@ impl ShopScreenStrings {
                     price_badge: tpl.price.display_badge(),
                     space_label,
                     description_bullets,
+                    armor_stats,
                     action_cost_note: tpl.action_cost_note.clone(),
                     actions,
                 });
@@ -675,6 +697,10 @@ fn render_shop_item_card<'clay: 'render, 'render>(
                     actions_out.push(ShopUiAction::OpenBuyModal(item.id.clone()));
                 }
             });
+
+            if let Some(armor) = &item.armor_stats {
+                render_armor_stats_table(clay, ctx, SHOP_ARMOR_TBL_IDS[item.slot_idx], armor);
+            }
 
             for bullet in &item.description_bullets {
                 ui_text(clay, bullet.as_str(), FONT_SANS, t.font_sm, t.text_primary);

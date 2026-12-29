@@ -1,6 +1,6 @@
 use clay_layout::{
     ClayLayoutScope, Declaration, fixed, grow,
-    layout::{Alignment, LayoutAlignmentX, LayoutAlignmentY, LayoutDirection, Padding},
+    layout::{Alignment, LayoutAlignmentX, LayoutAlignmentY, LayoutDirection, Padding, Sizing},
 };
 use game_core::{
     BonusScope, CoreStat, GameCommand, GameEngine, Modifier, ModifierOp, StatBreakdown, StatKey,
@@ -11,7 +11,11 @@ use ui_kit::{
         ButtonConfig, ButtonSize, ButtonStyle, ChoiceOption, ToggleConfig, ToggleState, ui_button,
         ui_toggle,
     },
-    display::{ProgressBarConfig, ui_badge, ui_progress_bar},
+    display::{
+        BarSegment, ChipStyle, ProgressBarConfig, ui_badge, ui_chip, ui_progress_bar,
+        ui_segmented_bar,
+    },
+    icons::{IconId, ui_icon},
     inputs::{
         SelectConfig, SelectState, StepperAction, StepperConfig, StepperSize, TextAreaConfig,
         TextInputConfig, ui_select, ui_stepper, ui_text_area, ui_text_input,
@@ -465,6 +469,16 @@ struct FormattedStatusItem {
 }
 
 /// Pre-formatted strings rebuilt in Phase 1 so Phase 2 borrows immutably (`ADR-005`).
+struct FormattedArmorFragment {
+    name: String,
+    tier_label: &'static str,
+    tier_tone: Tone,
+    hp_label: String,
+    hp_ratio: f32,
+    destroyed: bool,
+    meta_label: String,
+}
+
 #[derive(Default)]
 pub struct CharacterScreenStrings {
     level: String,
@@ -473,13 +487,13 @@ pub struct CharacterScreenStrings {
     derived: [FormattedTooltip; 5],
     core: [FormattedCoreAttr; 4],
     armor_slots_ratio: String,
-    armor_used_label: String,
-    armor_max_label: String,
-    armor_free_label: String,
-    armor_hp_label: String,
-    armor_summary_label: String,
-    armor_bar_ratio: f32,
-    armor_fragments: Vec<(String, String, Tone)>,
+    armor_used_num: String,
+    armor_max_num: String,
+    armor_free_num: String,
+    armor_warning: Option<String>,
+    armor_intact_ratio: f32,
+    armor_broken_ratio: f32,
+    armor_fragments: Vec<FormattedArmorFragment>,
     max_mana: FormattedTooltip,
     mana_per_turn: FormattedTooltip,
     mana_ratio: String,
@@ -773,42 +787,76 @@ impl CharacterScreenStrings {
         let used_slots = armor.worn_slots as i32;
         let free_slots = (max_slots - used_slots).max(0);
         self.armor_slots_ratio = format!("{used_slots} / {max_slots}");
-        self.armor_used_label = format!("Zużywane: {used_slots}");
-        self.armor_max_label = format!("Maks.: {max_slots}");
-        self.armor_free_label = format!("Wolne: {free_slots}");
-        self.armor_hp_label = format!("HP: {} / {}", armor.armor_current_hp, armor.armor_max_hp);
-        self.armor_summary_label = format!(
-            "Redukcja: {} · Naprawa: {} Ag",
-            armor.total_reduction, armor.full_repair_cost_silver
-        );
-        self.armor_bar_ratio = if armor.armor_max_hp > 0 {
-            (armor.armor_current_hp as f32 / armor.armor_max_hp as f32).clamp(0.0, 1.0)
-        } else if max_slots > 0 {
-            (used_slots as f32 / max_slots as f32).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
+        self.armor_used_num = used_slots.to_string();
+        self.armor_max_num = max_slots.to_string();
+        self.armor_free_num = free_slots.to_string();
+
+        // Distribute pooled armor damage sequentially across fragments for clear per-card HP display.
+        let mut remaining_dmg = armor.armor_damage_taken.max(0);
+        let mut destroyed_count = 0usize;
         self.armor_fragments = armor
             .worn_fragments
             .iter()
             .map(|f| {
-                let tone = match f.tier {
+                let frag_max = f.max_hp.max(0);
+                let taken = remaining_dmg.min(frag_max);
+                remaining_dmg -= taken;
+                let curr_hp = (frag_max - taken).max(0);
+                let destroyed = frag_max > 0 && curr_hp == 0;
+                if destroyed {
+                    destroyed_count += 1;
+                }
+                let hp_ratio = if frag_max > 0 {
+                    (curr_hp as f32 / frag_max as f32).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                let tier_tone = match f.tier {
                     game_core::ArmorTier::Leather => Tone::Amber,
-                    game_core::ArmorTier::HalfPlate => Tone::Teal,
-                    game_core::ArmorTier::Plate => Tone::Sky,
+                    game_core::ArmorTier::HalfPlate => Tone::Emerald,
+                    game_core::ArmorTier::Plate => Tone::Primary,
                     game_core::ArmorTier::Steel => Tone::Purple,
                 };
-                (
-                    f.name.clone(),
-                    format!("{} · Red {}", f.tier.display_name(), f.reduction),
-                    tone,
-                )
+                FormattedArmorFragment {
+                    name: f.name.clone(),
+                    tier_label: f.tier.display_name(),
+                    tier_tone,
+                    hp_label: format!("{curr_hp}/{frag_max} HP"),
+                    hp_ratio,
+                    destroyed,
+                    meta_label: format!("Redukcja: {} · Slot: 1", f.reduction),
+                }
             })
             .collect();
 
+        self.armor_warning = if destroyed_count > 0 {
+            Some(format!(
+                "⚠ {destroyed_count} zniszczonych! (Naprawa całości: {} Ag)",
+                armor.full_repair_cost_silver
+            ))
+        } else if armor.armor_damage_taken > 0 {
+            Some(format!(
+                "⚠ Uszkodzony pancerz (-{} HP · Naprawa: {} Ag)",
+                armor.armor_damage_taken, armor.full_repair_cost_silver
+            ))
+        } else {
+            None
+        };
+
+        if max_slots > 0 {
+            let intact_slots = (used_slots as usize).saturating_sub(destroyed_count) as f32;
+            let broken_slots = destroyed_count as f32;
+            self.armor_intact_ratio = (intact_slots / max_slots as f32).clamp(0.0, 1.0);
+            self.armor_broken_ratio = (broken_slots / max_slots as f32).clamp(0.0, 1.0);
+        } else {
+            self.armor_intact_ratio = 0.0;
+            self.armor_broken_ratio = 0.0;
+        }
+
         self.max_mana = build_tooltip("Szczegóły Max Many", &snap.max_mana, None);
         self.mana_per_turn = build_tooltip("Szczegóły Mana na turę", &snap.mana_per_turn, None);
-        self.mana_ratio = format!("{} / {}", snap.max_mana.total, snap.max_mana.total);
+        let combat = engine.combat_snapshot();
+        self.mana_ratio = format!("{} / {}", combat.current_mana, combat.max_mana);
 
         self.statuses = engine
             .status_effects
@@ -1168,6 +1216,132 @@ fn render_derived_tile<'clay: 'render, 'render>(
     });
 }
 
+fn render_armor_fragment_card<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    idx: usize,
+    frag: &'render FormattedArmorFragment,
+) {
+    let t = ctx.theme;
+    let rose = t.palette(Tone::Rose);
+    let (bg, border) = if frag.destroyed {
+        (rose.bg_subtle, rose.border)
+    } else {
+        (t.bg_sunken, t.border_subtle)
+    };
+
+    let mut card = Declaration::new();
+    card.id(clay.id_index("char-armor-frag", idx as u32 + 1))
+        .layout()
+        .width(grow!())
+        .padding(Padding::all(t.space_md))
+        .child_gap(t.space_xs)
+        .direction(LayoutDirection::TopToBottom)
+        .end()
+        .corner_radius()
+        .all(t.radius_sm)
+        .end()
+        .border()
+        .color(border)
+        .all_directions(t.border_thin)
+        .end()
+        .background_color(bg);
+
+    clay.with(&card, |clay| {
+        // Top row: Name + optional ZNISZCZONY pill | Tier pill on right
+        ui_row_center(clay, t.space_xs, |clay| {
+            ui_grow(clay, |clay| {
+                ui_row_center(clay, t.space_xs, |clay| {
+                    ui_text_nowrap(
+                        clay,
+                        frag.name.as_str(),
+                        FONT_SANS_BOLD,
+                        t.font_sm,
+                        t.text_primary,
+                    );
+                    if frag.destroyed {
+                        ui_chip(clay, ctx, "ZNISZCZONY", Tone::Rose, ChipStyle::Subtle);
+                    }
+                });
+            });
+            ui_chip(clay, ctx, frag.tier_label, frag.tier_tone, ChipStyle::Subtle);
+        });
+
+        // Middle row: Slim HP bar + right-aligned X/Y HP
+        ui_row_center(clay, t.space_sm, |clay| {
+            let mut track = Declaration::new();
+            track
+                .layout()
+                .width(grow!())
+                .height(fixed!(t.progress_h_sm))
+                .direction(LayoutDirection::LeftToRight)
+                .end()
+                .corner_radius()
+                .all(t.radius_pill)
+                .end()
+                .background_color(t.bg_elevated);
+            clay.with(&track, |clay| {
+                if frag.hp_ratio > 0.001 {
+                    let fill_tone = if frag.hp_ratio >= 0.99 {
+                        Tone::Emerald
+                    } else {
+                        Tone::Amber
+                    };
+                    let mut fill = Declaration::new();
+                    fill.layout()
+                        .width(Sizing::Percent(frag.hp_ratio))
+                        .height(grow!())
+                        .end()
+                        .corner_radius()
+                        .all(t.radius_pill)
+                        .end()
+                        .background_color(t.palette(fill_tone).fill_hover);
+                    clay.with(&fill, |_| {});
+                }
+            });
+
+            let hp_color = if frag.destroyed {
+                rose.text
+            } else {
+                t.text_secondary
+            };
+            ui_text_nowrap(clay, frag.hp_label.as_str(), FONT_MONO, t.font_xs, hp_color);
+        });
+
+        // Bottom row: reduction + slot metadata
+        ui_text_nowrap(
+            clay,
+            frag.meta_label.as_str(),
+            FONT_MONO,
+            t.font_2xs,
+            t.text_muted,
+        );
+    });
+}
+
+fn render_armor_legend_dot<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &UiContext<'render>,
+    label: &'render str,
+    tone: Tone,
+) {
+    let t = ctx.theme;
+    let pal = t.palette(tone);
+    ui_row_center(clay, t.space_2xs, |clay| {
+        let mut dot = Declaration::new();
+        dot.layout()
+            .width(fixed!(t.status_dot_size))
+            .height(fixed!(t.status_dot_size))
+            .end()
+            .corner_radius()
+            .all(t.radius_pill)
+            .end()
+            .background_color(pal.fill_hover);
+        clay.with(&dot, |_| {});
+        ui_text_nowrap(clay, label, FONT_SANS_BOLD, t.font_2xs, pal.text);
+    });
+}
+
 fn render_col2_armor_card<'clay: 'render, 'render>(
     clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
     ctx: &mut UiContext<'render>,
@@ -1183,17 +1357,60 @@ fn render_col2_armor_card<'clay: 'render, 'render>(
             ..CardConfig::new("char-armor-card-el")
         },
         |clay, ctx| {
-            ui_section_header(
-                clay,
-                ctx,
-                &SectionHeaderConfig {
-                    id: "char-armor-hdr",
-                    title: "ZBROJA",
-                    subtitle: None,
-                    badge: Some((strings.armor_slots_ratio.as_str(), Tone::Sky)),
-                    tone: Some(Tone::Sky),
-                },
-            );
+            // Header: Shield icon + ZBROJA on left, slot ratio badge on right
+            ui_row_center(clay, t.space_xs, |clay| {
+                ui_icon(
+                    clay,
+                    ctx,
+                    "char-armor-ico",
+                    1,
+                    IconId::Shield,
+                    t.icon_md,
+                    t.palette(Tone::Sky).text,
+                );
+                ui_grow(clay, |clay| {
+                    ui_text_nowrap(
+                        clay,
+                        "ZBROJA",
+                        FONT_SANS_BOLD,
+                        t.font_md,
+                        t.palette(Tone::Sky).text,
+                    );
+                });
+                ui_chip(
+                    clay,
+                    ctx,
+                    strings.armor_slots_ratio.as_str(),
+                    Tone::Neutral,
+                    ChipStyle::Subtle,
+                );
+            });
+
+            // Optional Rose warning banner when damaged / destroyed
+            if let Some(warn) = &strings.armor_warning {
+                let rose = t.palette(Tone::Rose);
+                let mut banner = Declaration::new();
+                banner
+                    .id(clay.id("char-armor-warn"))
+                    .layout()
+                    .width(grow!())
+                    .padding(Padding::new(t.space_md, t.space_md, t.space_xs, t.space_xs))
+                    .direction(LayoutDirection::LeftToRight)
+                    .end()
+                    .corner_radius()
+                    .all(t.radius_sm)
+                    .end()
+                    .border()
+                    .color(rose.border)
+                    .all_directions(t.border_thin)
+                    .end()
+                    .background_color(rose.bg_subtle);
+                clay.with(&banner, |clay| {
+                    ui_text(clay, warn.as_str(), FONT_SANS_BOLD, t.font_xs, rose.text_bright);
+                });
+            }
+
+            ui_divider(clay, ctx, "char-armor-top-div");
 
             if strings.armor_fragments.is_empty() {
                 ui_text(
@@ -1204,114 +1421,79 @@ fn render_col2_armor_card<'clay: 'render, 'render>(
                     t.text_muted,
                 );
             } else {
-                ui_row_center(clay, t.space_sm, |clay| {
-                    ui_grow(clay, |clay| {
-                        ui_text_nowrap(
-                            clay,
-                            strings.armor_hp_label.as_str(),
-                            FONT_MONO,
-                            t.font_xs,
-                            t.palette(Tone::Emerald).text_bright,
-                        );
-                    });
-                    ui_text_nowrap(
-                        clay,
-                        strings.armor_summary_label.as_str(),
-                        FONT_MONO,
-                        t.font_2xs,
-                        t.text_secondary,
-                    );
-                });
-
-                ui_col(clay, t.space_2xs, |clay| {
-                    for (idx, (frag_name, frag_meta, tone)) in
-                        strings.armor_fragments.iter().enumerate()
-                    {
-                        let pal = t.palette(*tone);
-                        let mut row_decl = Declaration::new();
-                        row_decl
-                            .id(clay.id_index("char-armor-frag", idx as u32 + 1))
-                            .layout()
-                            .width(grow!())
-                            .padding(Padding::new(t.space_sm, t.space_sm, t.space_2xs, t.space_2xs))
-                            .child_gap(t.space_sm)
-                            .child_alignment(Alignment::new(
-                                LayoutAlignmentX::Left,
-                                LayoutAlignmentY::Center,
-                            ))
-                            .direction(LayoutDirection::LeftToRight)
-                            .end()
-                            .border()
-                            .color(pal.border)
-                            .all_directions(t.border_thin)
-                            .end()
-                            .background_color(pal.bg_subtle);
-                        clay.with(&row_decl, |clay| {
-                            ui_grow(clay, |clay| {
-                                ui_text_nowrap(clay, frag_name.as_str(), FONT_SANS_BOLD, t.font_xs, t.text_primary);
-                            });
-                            ui_text_nowrap(clay, frag_meta.as_str(), FONT_MONO, t.font_2xs, pal.text);
-                        });
+                ui_col(clay, t.space_sm, |clay| {
+                    for (idx, frag) in strings.armor_fragments.iter().enumerate() {
+                        render_armor_fragment_card(clay, ctx, idx, frag);
                     }
                 });
             }
 
             ui_divider(clay, ctx, "char-armor-div");
 
+            // Footer: ZUŻYWANE: X | MAKS.: Y
             ui_row_center(clay, t.space_sm, |clay| {
                 ui_grow(clay, |clay| {
+                    ui_row_center(clay, t.space_2xs, |clay| {
+                        ui_text_nowrap(clay, "ZUŻYWANE:", FONT_MONO, t.font_xs, t.text_muted);
+                        ui_text_nowrap(
+                            clay,
+                            strings.armor_used_num.as_str(),
+                            FONT_MONO,
+                            t.font_xs,
+                            t.palette(Tone::Sky).text,
+                        );
+                    });
+                });
+                ui_row_center(clay, t.space_2xs, |clay| {
+                    ui_text_nowrap(clay, "MAKS.:", FONT_MONO, t.font_xs, t.text_muted);
                     ui_text_nowrap(
                         clay,
-                        strings.armor_used_label.as_str(),
+                        strings.armor_max_num.as_str(),
                         FONT_MONO,
-                        t.font_2xs,
-                        t.text_secondary,
+                        t.font_xs,
+                        t.text_primary,
                     );
                 });
-                ui_text_nowrap(
-                    clay,
-                    strings.armor_max_label.as_str(),
-                    FONT_MONO,
-                    t.font_2xs,
-                    t.text_secondary,
-                );
             });
 
-            ui_progress_bar(
+            // Segmented capacity bar: Emerald (CAŁE) + Rose (ZNISZCZONE) + dark free remainder
+            let segments = [
+                BarSegment {
+                    ratio: strings.armor_intact_ratio,
+                    tone: Tone::Emerald,
+                },
+                BarSegment {
+                    ratio: strings.armor_broken_ratio,
+                    tone: Tone::Rose,
+                },
+            ];
+            ui_segmented_bar(
                 clay,
                 ctx,
-                &ProgressBarConfig {
-                    id: "char-armor-bar",
-                    label: None,
-                    value_text: None,
-                    ratio: strings.armor_bar_ratio,
-                    tone: if strings.armor_fragments.is_empty() {
-                        Tone::Sky
-                    } else {
-                        Tone::Emerald
-                    },
-                    height: t.progress_h_md,
-                    meta: Some(ElementMeta::new("char-armor-bar", "progressbar")),
-                },
+                "char-armor-bar",
+                &segments,
+                t.progress_h_md,
+                Some(ElementMeta::new("char-armor-bar", "progressbar")),
             );
 
+            // Legend row: ● CAŁE  ● ZNISZCZONE  |  Wolne: Z
             ui_row_center(clay, t.space_sm, |clay| {
                 ui_grow(clay, |clay| {
+                    ui_row_center(clay, t.space_md, |clay| {
+                        render_armor_legend_dot(clay, ctx, "CAŁE", Tone::Emerald);
+                        render_armor_legend_dot(clay, ctx, "ZNISZCZONE", Tone::Rose);
+                    });
+                });
+                ui_row_center(clay, t.space_2xs, |clay| {
+                    ui_text_nowrap(clay, "Wolne:", FONT_SANS, t.font_xs, t.text_muted);
                     ui_text_nowrap(
                         clay,
-                        "Pula HP pancerza (100% red. przy 0 HP)",
+                        strings.armor_free_num.as_str(),
                         FONT_MONO,
-                        t.font_2xs,
-                        t.text_muted,
+                        t.font_xs,
+                        t.palette(Tone::Sky).text,
                     );
                 });
-                ui_text_nowrap(
-                    clay,
-                    strings.armor_free_label.as_str(),
-                    FONT_MONO,
-                    t.font_2xs,
-                    t.palette(Tone::Sky).text,
-                );
             });
         },
     );

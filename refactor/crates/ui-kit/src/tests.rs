@@ -213,10 +213,7 @@ fn radio_and_segmented_controls_select_options() {
 #[test]
 fn slider_drag_clamps_value() {
     let mut h = HeadlessHarness::new(800.0, 600.0);
-    let mut slider = SliderState {
-        value: 0.25,
-        dragging: false,
-    };
+    let mut slider = SliderState::new(0.25);
     let cfg = SliderConfig {
         track_id: "sl-track",
         fill_id: "sl-fill",
@@ -275,6 +272,25 @@ fn slider_drag_clamps_value() {
         }
     );
     assert!((slider.value - 0.75).abs() < 0.02);
+    // Smooth glide: after one short tick, display_value is strictly between 0.25 and 0.75
+    slider.tick(0.016);
+    assert!(slider.display_value > 0.25 && slider.display_value < 0.75);
+    // After settling, display_value snaps to target and knob visually reaches x75
+    slider.tick(0.5);
+    assert!((slider.display_value - slider.value).abs() < 0.002);
+    harness_frame!(
+        h,
+        InputState {
+            mouse_x: x75,
+            mouse_y: y,
+            down: true,
+            dt: 0.016,
+            ..InputState::default()
+        },
+        |c, x| {
+            ui_slider(&mut c, &mut x, &cfg, &mut slider);
+        }
+    );
     let knob_75 = find_knob(&h.sink, &h.theme);
     assert!(knob_75.x > knob_25.x + 80.0);
 
@@ -293,6 +309,20 @@ fn slider_drag_clamps_value() {
         }
     );
     assert!(slider.value.abs() < 0.001);
+    slider.tick(0.5);
+    harness_frame!(
+        h,
+        InputState {
+            mouse_x: bbox.x - 50.0,
+            mouse_y: y,
+            down: true,
+            dt: 0.016,
+            ..InputState::default()
+        },
+        |c, x| {
+            ui_slider(&mut c, &mut x, &cfg, &mut slider);
+        }
+    );
     let knob_0 = find_knob(&h.sink, &h.theme);
     assert!((knob_0.x - (bbox.x + inset)).abs() < 0.5);
 
@@ -310,6 +340,20 @@ fn slider_drag_clamps_value() {
         }
     );
     assert!((slider.value - 1.0).abs() < 0.001);
+    slider.tick(0.5);
+    harness_frame!(
+        h,
+        InputState {
+            mouse_x: bbox.x + bbox.width + 50.0,
+            mouse_y: y,
+            down: true,
+            dt: 0.016,
+            ..InputState::default()
+        },
+        |c, x| {
+            ui_slider(&mut c, &mut x, &cfg, &mut slider);
+        }
+    );
     let knob_100 = find_knob(&h.sink, &h.theme);
     assert!(((knob_100.x + knob_100.width) - (bbox.x + bbox.width - inset)).abs() < 0.5);
 }
@@ -1734,4 +1778,380 @@ fn page_container_and_strip_card_expand_and_register_meta() {
         }
     );
     assert!(h.sink.has_text("DrawerBody"));
+}
+
+#[test]
+#[allow(unused_assignments)]
+fn data_table_supports_sorting_checkboxes_cell_actions_and_expandable_details() {
+    use crate::controls::ButtonStyle;
+    use crate::layout::ui_text_nowrap;
+    use crate::table::{
+        ColumnAlign, DataCell, DataColumn, DataRow, DataTableAction, DataTableConfig,
+        SortDirection, TableDensity, TableSort, TableStyle, ui_data_table_with_details,
+    };
+    use crate::theme::FONT_SANS;
+    use clay_layout::{fixed, grow};
+
+    let mut h = HeadlessHarness::new(1000.0, 600.0);
+    let mut sort: Option<TableSort> = None;
+    let mut checked = [false, false];
+    let mut expanded = [false, false];
+    let mut last_cell_act: Option<(usize, usize)> = None;
+
+    let cols = [
+        DataColumn::new("Nazwa", grow!())
+            .sortable(Some(ElementMeta::new("dt-hdr-name", "columnheader"))),
+        DataColumn::new("Wartość", fixed!(120.0)).align(ColumnAlign::Right),
+        DataColumn::new("Akcja", fixed!(100.0)).align(ColumnAlign::Right),
+    ];
+
+    macro_rules! scene {
+        ($c:expr, $x:expr) => {{
+            let r0 = [
+                DataCell::bold("Miecz", None),
+                DataCell::mono("12 Ag", Some(Tone::Amber)),
+                DataCell::Action {
+                    label: "Kup",
+                    icon: None,
+                    style: ButtonStyle::Solid(Tone::Emerald),
+                    meta: Some(ElementMeta::new("dt-act-0", "button")),
+                },
+            ];
+            let r1 = [
+                DataCell::bold("Tarcza", None),
+                DataCell::mono("8 Ag", Some(Tone::Amber)),
+                DataCell::Action {
+                    label: "Kup",
+                    icon: None,
+                    style: ButtonStyle::Solid(Tone::Emerald),
+                    meta: Some(ElementMeta::new("dt-act-1", "button")),
+                },
+            ];
+            let rows = [
+                DataRow {
+                    checked: checked[0],
+                    expanded: expanded[0],
+                    meta: Some(ElementMeta::new("dt-row-0", "row")),
+                    check_meta: Some(ElementMeta::new("dt-chk-0", "checkbox")),
+                    ..DataRow::new(&r0)
+                },
+                DataRow {
+                    checked: checked[1],
+                    expanded: expanded[1],
+                    meta: Some(ElementMeta::new("dt-row-1", "row")),
+                    check_meta: Some(ElementMeta::new("dt-chk-1", "checkbox")),
+                    ..DataRow::new(&r1)
+                },
+            ];
+            let footer = [
+                DataCell::bold("SUMA", Some(Tone::Sky)),
+                DataCell::mono("20 Ag", Some(Tone::Amber)),
+                DataCell::text(""),
+            ];
+            let cfg = DataTableConfig {
+                footer_cells: Some(&footer),
+                sort,
+                style: TableStyle::Grid,
+                density: TableDensity::Normal,
+                clickable_rows: true,
+                show_checkboxes: true,
+                all_checked: checked.iter().all(|&b| b),
+                check_all_meta: Some(ElementMeta::new("dt-chk-all", "checkbox")),
+                meta: Some(ElementMeta::new("dt-table", "table")),
+                ..DataTableConfig::new("dt-test", &cols, &rows)
+            };
+            match ui_data_table_with_details(&mut $c, &mut $x, &cfg, None, |c, x, idx| {
+                let msg = if idx == 0 { "DetailRow0" } else { "DetailRow1" };
+                ui_text_nowrap(c, msg, FONT_SANS, x.theme.font_sm, x.theme.text_primary);
+            }) {
+                DataTableAction::ToggleSort(col) => {
+                    sort = Some(TableSort::toggled(sort, col));
+                }
+                DataTableAction::ClickRow(idx) => {
+                    expanded[idx] = !expanded[idx];
+                }
+                DataTableAction::ToggleCheck(idx) => {
+                    checked[idx] = !checked[idx];
+                }
+                DataTableAction::ToggleCheckAll => {
+                    let target = !checked.iter().all(|&b| b);
+                    checked = [target, target];
+                }
+                DataTableAction::ClickCellAction { row, col } => {
+                    last_cell_act = Some((row, col));
+                }
+                DataTableAction::None => {}
+            }
+        }};
+    }
+
+    harness_frame!(h, InputState { width: 1000.0, height: 600.0, ..InputState::default() }, |c, x| { scene!(c, x); });
+    assert!(h.sink.has_test_id("dt-table"));
+    assert!(h.sink.has_text("SUMA"));
+    assert!(!h.sink.has_text("DetailRow0"));
+
+    // 1. Sort header toggles Asc -> Desc
+    let (hx, hy) = h.sink.center_of("dt-hdr-name");
+    harness_click_at!(h, hx, hy, |c, x| { scene!(c, x); });
+    assert_eq!(sort, Some(TableSort { col: 0, dir: SortDirection::Asc }));
+    harness_click_at!(h, hx, hy, |c, x| { scene!(c, x); });
+    assert_eq!(sort, Some(TableSort { col: 0, dir: SortDirection::Desc }));
+
+    // 2. Checkbox toggles row 0 without expanding row 0
+    let (cx, cy) = h.sink.center_of("dt-chk-0");
+    harness_click_at!(h, cx, cy, |c, x| { scene!(c, x); });
+    assert_eq!(checked, [true, false]);
+    assert!(!expanded[0]);
+
+    // 3. Select all checks both rows
+    let (ax, ay) = h.sink.center_of("dt-chk-all");
+    harness_click_at!(h, ax, ay, |c, x| { scene!(c, x); });
+    assert_eq!(checked, [true, true]);
+
+    // 4. Inline cell action fires without toggling row expansion
+    let (bx, by) = h.sink.center_of("dt-act-1");
+    harness_click_at!(h, bx, by, |c, x| { scene!(c, x); });
+    assert_eq!(last_cell_act, Some((1, 2)));
+    assert!(!expanded[1]);
+
+    // 5. Clicking row 0 body expands its detail drawer
+    let (rx, ry) = h.sink.center_of("dt-row-0");
+    harness_click_at!(h, rx, ry, |c, x| { scene!(c, x); });
+    assert!(expanded[0]);
+    harness_frame!(h, InputState { width: 1000.0, height: 600.0, ..InputState::default() }, |c, x| { scene!(c, x); });
+    assert!(h.sink.has_text("DetailRow0"));
+}
+
+#[test]
+fn form_table_renders_grid_headers_and_cells() {
+    use crate::layout::ui_text_nowrap;
+    use crate::table::{FormTableCol, ui_form_table};
+    use crate::theme::FONT_MONO;
+    use clay_layout::grow;
+
+    let mut h = HeadlessHarness::new(800.0, 400.0);
+    let cols = [
+        FormTableCol::new("MASA", grow!()),
+        FormTableCol::new("ILOŚĆ", grow!()).tone(Tone::Amber),
+    ];
+
+    harness_frame!(
+        h,
+        InputState {
+            width: 800.0,
+            height: 400.0,
+            ..InputState::default()
+        },
+        |c, x| {
+            ui_form_table(
+                &mut c,
+                &mut x,
+                "ft-demo",
+                &cols,
+                Some(ElementMeta::new("ft-demo", "table")),
+                |c, x, idx| {
+                    let val = if idx == 0 { "2.5" } else { "3" };
+                    ui_text_nowrap(c, val, FONT_MONO, x.theme.font_sm, x.theme.text_primary);
+                },
+            );
+        }
+    );
+    assert!(h.sink.has_test_id("ft-demo"));
+    assert!(h.sink.has_text("MASA"));
+    assert!(h.sink.has_text("ILOŚĆ"));
+    assert!(h.sink.has_text("2.5"));
+    assert!(h.sink.has_text("3"));
+}
+
+#[test]
+fn textarea_scrolled_out_of_scroll_area_preserves_parent_clip() {
+    use crate::layout::ui_text_nowrap;
+    use crate::theme::FONT_SANS;
+
+    let mut h = HeadlessHarness::new(800.0, 500.0);
+    let mut scroll = ScrollState {
+        offset_y: 200.0,
+        ..ScrollState::default()
+    };
+
+    harness_frame!(
+        h,
+        InputState {
+            width: 800.0,
+            height: 500.0,
+            ..InputState::default()
+        },
+        |c, x| {
+            ui_scroll_area(
+                &mut c,
+                &mut x,
+                &ScrollAreaConfig::new("ta-clip-scroll", fixed!(240.0)),
+                &mut scroll,
+                |c, x| {
+                    let ta_cfg = TextAreaConfig::new("ta-in-scroll", "Line1\nLine2", "Placeholder");
+                    ui_text_area(c, x, &ta_cfg);
+                    for _ in 0..12 {
+                        ui_text_nowrap(c, "RowAfterTextArea", FONT_SANS, x.theme.font_sm, x.theme.text_primary);
+                    }
+                },
+            );
+        }
+    );
+    assert_eq!(
+        h.sink.clip_depth, 0,
+        "clip stack must remain balanced (0) when ui_text_area is scrolled above viewport"
+    );
+    assert_eq!(
+        h.sink.clip_pushes.len(),
+        1,
+        "only the enclosing scroll viewport should push a scissor clip"
+    );
+}
+
+#[test]
+fn auto_text_area_grows_height_when_text_wraps() {
+    use crate::inputs::{AutoTextAreaConfig, ui_auto_text_area};
+
+    let mut h = HeadlessHarness::new(400.0, 600.0);
+    let short_val = "Krótki opis";
+    let long_val = "W trakcie swojej tury możesz wykonać tylko jeden atak || Możesz wykonać tylko jeden atak na przeciwnika pozostającego w zasięgu broni w tej samej turze";
+
+    // 1. Short text -> stays near 1-row min height
+    harness_frame!(
+        h,
+        InputState {
+            width: 400.0,
+            height: 600.0,
+            ..InputState::default()
+        },
+        |c, x| {
+            let mut cfg = AutoTextAreaConfig::new("auto-ta", short_val, "Opis...");
+            cfg.width = fixed!(320.0);
+            cfg.meta = Some(ElementMeta::new("auto-ta", "textbox"));
+            ui_auto_text_area(&mut c, &mut x, &cfg);
+        }
+    );
+    let short_h = h.sink.bbox_of("auto-ta").height;
+
+    // 2. Long text -> wraps and grows significantly taller
+    harness_frame!(
+        h,
+        InputState {
+            width: 400.0,
+            height: 600.0,
+            ..InputState::default()
+        },
+        |c, x| {
+            let mut cfg = AutoTextAreaConfig::new("auto-ta", long_val, "Opis...");
+            cfg.width = fixed!(320.0);
+            cfg.meta = Some(ElementMeta::new("auto-ta", "textbox"));
+            ui_auto_text_area(&mut c, &mut x, &cfg);
+        }
+    );
+    let long_h = h.sink.bbox_of("auto-ta").height;
+    assert!(
+        long_h > short_h + 30.0,
+        "auto text area must grow vertically for wrapping text: short={short_h}, long={long_h}"
+    );
+
+    // 3. Focused with hide_focused_text=true -> must KEEP the grown height while typing!
+    let (tx, ty) = h.sink.center_of("auto-ta");
+    harness_click_at!(h, tx, ty, |c, x| {
+        x.hide_focused_text = true;
+        let mut cfg = AutoTextAreaConfig::new("auto-ta", long_val, "Opis...");
+        cfg.width = fixed!(320.0);
+        cfg.meta = Some(ElementMeta::new("auto-ta", "textbox"));
+        ui_auto_text_area(&mut c, &mut x, &cfg);
+    });
+    let focused_h = h.sink.bbox_of("auto-ta").height;
+    assert!(
+        (focused_h - long_h).abs() < 1.0,
+        "focused auto text area must keep grown height: focused={focused_h}, unfocused={long_h}"
+    );
+}
+
+#[test]
+fn animated_bar_glides_and_trails_damage_ghost() {
+    use crate::display::{
+        AnimatedBarConfig, AnimatedBarState, AnimatedProgressBarConfig, ui_animated_bar,
+        ui_animated_progress_bar,
+    };
+
+    // 1. Default bar snaps immediately on first tick (no sweep from 0 on initial mount)
+    let mut bar = AnimatedBarState::default();
+    bar.tick(1.0, 0.016);
+    assert!((bar.current - 1.0).abs() < 1e-4);
+    assert!((bar.trailing - 1.0).abs() < 1e-4);
+
+    // 2. Sudden drop to 0.4: primary glides down, trailing holds at 1.0 during hold window
+    bar.tick(0.4, 0.05);
+    assert!(bar.current < 1.0 && bar.current > 0.4);
+    assert!((bar.trailing - 1.0).abs() < 1e-4);
+
+    // Render with both main fill and trailing ghost visible inside the track
+    let mut h = HeadlessHarness::new(400.0, 200.0);
+    harness_idle_at!(h, 0.0, 0.0, |c, x| {
+        ui_animated_bar(
+            &mut c,
+            &x,
+            &AnimatedBarConfig {
+                state: bar,
+                tone: Tone::Emerald,
+                trail_tone: Some(Tone::Rose),
+                height: 10.0,
+            },
+        );
+        ui_animated_progress_bar(
+            &mut c,
+            &mut x,
+            &AnimatedProgressBarConfig {
+                id: "anim-prog",
+                label: Some("AP"),
+                value_text: Some("2 / 5"),
+                state: bar,
+                tone: Tone::Amber,
+                trail_tone: Some(Tone::Rose),
+                height: 10.0,
+                meta: Some(ElementMeta::new("anim-prog", "progressbar")),
+            },
+        );
+    });
+    assert!(h.sink.has_test_id("anim-prog"));
+    // Both Rose ghost fill and Emerald main fill are drawn
+    let rose_fill = h.theme.palette(Tone::Rose).fill_hover;
+    assert!(
+        h.sink.rects.iter().any(|r| r.color == rose_fill),
+        "expected trailing damage ghost rect to be rendered"
+    );
+
+    // 3. After hold expires & time advances, trailing drains smoothly down to match current == 0.4
+    //    with NO final jump/snap (once within 2% of target, no single 16ms frame jumps > 0.004)
+    let mut prev_cur = bar.current;
+    let mut prev_trail = bar.trailing;
+    for _ in 0..160 {
+        bar.tick(0.4, 0.016);
+        if (prev_cur - 0.4).abs() < 0.02 {
+            assert!(
+                (bar.current - prev_cur).abs() < 0.004,
+                "primary bar snapped near end: prev={prev_cur}, cur={}",
+                bar.current
+            );
+        }
+        if (prev_trail - 0.4).abs() < 0.02 {
+            assert!(
+                (bar.trailing - prev_trail).abs() < 0.004,
+                "trailing bar snapped near end: prev={prev_trail}, cur={}",
+                bar.trailing
+            );
+        }
+        prev_cur = bar.current;
+        prev_trail = bar.trailing;
+    }
+    assert!((bar.current - 0.4).abs() < 1e-3);
+    assert!((bar.trailing - 0.4).abs() < 1e-3);
+
+    // 4. Healing upward (0.4 -> 0.9): trailing tracks upward without lagging behind current
+    bar.tick(0.9, 0.05);
+    assert!(bar.current > 0.4 && bar.current < 0.9);
+    assert!((bar.trailing - bar.current).abs() < 1e-4);
 }

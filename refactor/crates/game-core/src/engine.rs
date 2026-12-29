@@ -1,9 +1,14 @@
+use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::default_shop_catalog;
 use crate::character::{Character, CharacterError, CoreStat};
+use crate::combat::{
+    CombatSnapshot, CombatState, DamageType, ManaBuffKind, ManaBuffProvider, SlotActionResolution,
+    resolve_slot_actions,
+};
 use crate::economy::{CoinType, Payment, Wallet};
 use crate::inventory::{
     ArmorSnapshot, CustomCategory, EquipmentModifierProvider, InventorySpaceSnapshot,
@@ -179,6 +184,52 @@ pub enum GameCommand {
     DeleteCustomCategory {
         id: u64,
     },
+    // --- Combat, HP, AP, Mana & Weapon Action Slots ---
+    ApplyDamage {
+        damage_type: DamageType,
+        amount: i32,
+    },
+    AdjustBaseHealth {
+        delta: i32,
+    },
+    SetActionPoints {
+        value: f64,
+    },
+    ModifyActionPoints {
+        delta: f64,
+    },
+    NextRound,
+    SetCurrentMana {
+        value: i32,
+    },
+    ActivateManaEffects {
+        buffs: BTreeMap<ManaBuffKind, i32>,
+    },
+    CancelManaEffects,
+    EndDay,
+    HealRemainingMana,
+    SetWeaponSlotCard {
+        item_id: u64,
+        slot_index: usize,
+        card_value: Option<i32>,
+    },
+    SelectWeaponSlotAction {
+        item_id: u64,
+        slot_index: usize,
+        action_index: usize,
+    },
+    UseWeaponSlotAction {
+        item_id: u64,
+        slot_index: usize,
+    },
+    UndoWeaponSlotAction {
+        item_id: u64,
+        slot_index: usize,
+    },
+    ModifyItemQuantity {
+        id: u64,
+        delta: i32,
+    },
     Reset {
         #[serde(default)]
         name: Option<String>,
@@ -317,6 +368,60 @@ pub enum DomainEvent {
     CustomCategoryDeleted {
         id: u64,
     },
+    DamageApplied {
+        damage_type: DamageType,
+        raw_amount: i32,
+        mitigation: i32,
+        armor_absorbed: i32,
+        base_hp_damage: i32,
+    },
+    BaseHealthAdjusted {
+        delta: i32,
+        current_hp: i32,
+        max_hp: i32,
+    },
+    ActionPointsChanged {
+        current_ap: f64,
+        max_ap: f64,
+    },
+    RoundAdvanced {
+        round_number: u32,
+        current_ap: f64,
+    },
+    ManaChanged {
+        current_mana: i32,
+        max_mana: i32,
+        mana_spent_this_turn: i32,
+    },
+    ManaEffectsActivated {
+        total_cost: i32,
+        healed_hp: i32,
+    },
+    ManaEffectsCancelled,
+    DayEnded {
+        current_mana: i32,
+        max_mana: i32,
+    },
+    WeaponSlotUpdated {
+        item_id: u64,
+        slot_index: usize,
+    },
+    WeaponActionUsed {
+        item_id: u64,
+        slot_index: usize,
+        action_name: String,
+        ap_cost: f64,
+    },
+    WeaponActionUndone {
+        item_id: u64,
+        slot_index: usize,
+        refunded_ap: f64,
+    },
+    ItemQuantityChanged {
+        id: u64,
+        quantity: u32,
+        removed: bool,
+    },
     EngineReset {
         name: String,
     },
@@ -351,6 +456,22 @@ pub enum GameError {
     CategoryNotFound { id: u64 },
     CategoryNotEmpty { id: u64, item_count: usize },
     CategoryLimitNotEditable,
+    NegativeDamageAmount,
+    InvalidActionPoints,
+    InsufficientActionPoints { required: f64, available: f64 },
+    InsufficientMana {
+        required: i32,
+        available: i32,
+        turn_available: i32,
+    },
+    EmptyManaActivation,
+    WeaponSlotHasNoAction { item_id: u64, slot_index: usize },
+    WeaponSlotAlreadyUsed { item_id: u64, slot_index: usize },
+    WeaponActionNotUnlocked {
+        item_id: u64,
+        slot_index: usize,
+        action_index: usize,
+    },
 }
 
 impl From<CharacterError> for GameError {
@@ -439,6 +560,55 @@ impl fmt::Display for GameError {
             GameError::CategoryLimitNotEditable => {
                 write!(f, "limit tej kategorii jest wyliczany automatycznie ze statystyk")
             }
+            GameError::NegativeDamageAmount => {
+                write!(f, "wartość obrażeń nie może być ujemna")
+            }
+            GameError::InvalidActionPoints => {
+                write!(f, "nieprawidłowa wartość Punktów Akcji (PA)")
+            }
+            GameError::InsufficientActionPoints {
+                required,
+                available,
+            } => write!(
+                f,
+                "Za mało PA! Potrzebujesz {required} PA, masz {available}."
+            ),
+            GameError::InsufficientMana {
+                required,
+                available,
+                turn_available,
+            } => write!(
+                f,
+                "Za mało many! Koszt: {required}, pula: {available}, limit na turę: {turn_available}."
+            ),
+            GameError::EmptyManaActivation => {
+                write!(f, "wybierz co najmniej 1 punkt many do aktywacji")
+            }
+            GameError::WeaponSlotHasNoAction {
+                item_id,
+                slot_index,
+            } => write!(
+                f,
+                "slot #{} broni #{item_id} nie ma odblokowanej akcji",
+                slot_index + 1
+            ),
+            GameError::WeaponSlotAlreadyUsed {
+                item_id,
+                slot_index,
+            } => write!(
+                f,
+                "slot #{} broni #{item_id} został już wykorzystany w tej rundzie",
+                slot_index + 1
+            ),
+            GameError::WeaponActionNotUnlocked {
+                item_id,
+                slot_index,
+                action_index,
+            } => write!(
+                f,
+                "akcja #{action_index} nie jest odblokowana w slocie #{} broni #{item_id}",
+                slot_index + 1
+            ),
         }
     }
 }
@@ -509,6 +679,8 @@ pub struct GameEngine {
     pub stash_max_space: Option<f64>,
     #[serde(default)]
     pub armor_damage_taken: i32,
+    #[serde(default)]
+    pub combat: CombatState,
     next_status_id: u64,
     next_item_id: u64,
     next_category_id: u64,
@@ -533,6 +705,7 @@ impl GameEngine {
             custom_categories: Vec::new(),
             stash_max_space: None,
             armor_damage_taken: 0,
+            combat: CombatState::default(),
             next_status_id: 1,
             next_item_id: 1,
             next_category_id: 1,
@@ -732,6 +905,7 @@ impl GameEngine {
                 let was_worn_armor = self.inventory[pos].location == ItemLocation::Worn
                     && self.inventory[pos].armor_tier.is_some();
                 self.inventory.remove(pos);
+                self.combat.clear_weapon_slots_for_item(id);
                 if was_worn_armor {
                     self.clamp_armor_damage();
                 }
@@ -920,6 +1094,39 @@ impl GameEngine {
                 self.custom_categories.remove(pos);
                 Ok(vec![DomainEvent::CustomCategoryDeleted { id }])
             }
+            // --- Combat, HP, AP, Mana & Weapon Action Slots ---
+            GameCommand::ApplyDamage {
+                damage_type,
+                amount,
+            } => self.apply_damage(damage_type, amount),
+            GameCommand::AdjustBaseHealth { delta } => self.adjust_base_health(delta),
+            GameCommand::SetActionPoints { value } => self.set_action_points(value),
+            GameCommand::ModifyActionPoints { delta } => self.modify_action_points(delta),
+            GameCommand::NextRound => self.next_round(),
+            GameCommand::SetCurrentMana { value } => self.set_current_mana(value),
+            GameCommand::ActivateManaEffects { buffs } => self.activate_mana_effects(buffs),
+            GameCommand::CancelManaEffects => self.cancel_mana_effects(),
+            GameCommand::EndDay => self.end_day(),
+            GameCommand::HealRemainingMana => self.heal_remaining_mana(),
+            GameCommand::SetWeaponSlotCard {
+                item_id,
+                slot_index,
+                card_value,
+            } => self.set_weapon_slot_card(item_id, slot_index, card_value),
+            GameCommand::SelectWeaponSlotAction {
+                item_id,
+                slot_index,
+                action_index,
+            } => self.select_weapon_slot_action(item_id, slot_index, action_index),
+            GameCommand::UseWeaponSlotAction {
+                item_id,
+                slot_index,
+            } => self.use_weapon_slot_action(item_id, slot_index),
+            GameCommand::UndoWeaponSlotAction {
+                item_id,
+                slot_index,
+            } => self.undo_weapon_slot_action(item_id, slot_index),
+            GameCommand::ModifyItemQuantity { id, delta } => self.modify_item_quantity(id, delta),
             GameCommand::Reset { name } => {
                 let next_name = match name {
                     Some(n) => {
@@ -939,6 +1146,7 @@ impl GameEngine {
                 self.custom_categories.clear();
                 self.stash_max_space = None;
                 self.armor_damage_taken = 0;
+                self.combat = CombatState::default();
                 Ok(vec![DomainEvent::EngineReset { name: next_name }])
             }
         }
@@ -1011,6 +1219,7 @@ impl GameEngine {
             modifiers: normalize_status_modifiers(&template.name, template.modifiers),
             actions: template.actions,
             armor_tier: template.armor_tier,
+            armor_override: None,
             has_pockets,
             container: template.container,
             consumable: template.consumable,
@@ -1107,6 +1316,7 @@ impl GameEngine {
             modifiers: normalize_status_modifiers(trimmed, draft.modifiers),
             actions: draft.actions,
             armor_tier: draft.armor_tier,
+            armor_override: normalize_armor_override(draft.armor_tier, draft.armor_override),
             has_pockets: draft.category == ItemCategory::Clothing && draft.has_pockets,
             container: draft.container,
             consumable: draft.consumable,
@@ -1188,6 +1398,7 @@ impl GameEngine {
         item.modifiers = normalize_status_modifiers(trimmed, draft.modifiers);
         item.actions = draft.actions;
         item.armor_tier = draft.armor_tier;
+        item.armor_override = normalize_armor_override(draft.armor_tier, draft.armor_override);
         item.has_pockets = draft.category == ItemCategory::Clothing && draft.has_pockets;
         item.container = draft.container;
         item.consumable = draft.consumable;
@@ -1223,6 +1434,9 @@ impl GameEngine {
         }
         let was_worn_armor = from == ItemLocation::Worn && self.inventory[pos].armor_tier.is_some();
         self.inventory[pos].location = destination;
+        if from == ItemLocation::Equipped && destination != ItemLocation::Equipped {
+            self.combat.clear_weapon_slots_for_item(id);
+        }
         if was_worn_armor {
             self.clamp_armor_damage();
         }
@@ -1718,6 +1932,10 @@ impl GameEngine {
             (self.inventory[pos].current_uses, self.inventory[pos].quantity)
         };
 
+        if let Some(h) = heal_amount {
+            self.combat.heal_base_hp(h);
+        }
+
         Ok(vec![DomainEvent::ItemUsed {
             id,
             remaining_uses,
@@ -1725,6 +1943,404 @@ impl GameEngine {
             removed,
             heal_amount,
         }])
+    }
+
+    fn apply_damage(
+        &mut self,
+        damage_type: DamageType,
+        amount: i32,
+    ) -> Result<Vec<DomainEvent>, GameError> {
+        if amount < 0 {
+            return Err(GameError::NegativeDamageAmount);
+        }
+        let (mitigation, armor_absorbed, base_hp_damage) = match damage_type {
+            DamageType::Physical => {
+                let armor = self.armor_snapshot();
+                let mana_dr = self.combat.active_buff(ManaBuffKind::DamageReduction);
+                let mitigation = armor.total_reduction.saturating_add(mana_dr);
+                let effective = (amount - mitigation).max(0);
+                let armor_avail = armor.armor_current_hp.max(0);
+                let absorbed = effective.min(armor_avail);
+                self.armor_damage_taken = self
+                    .armor_damage_taken
+                    .saturating_add(absorbed)
+                    .clamp(0, armor.armor_max_hp);
+                let overflow = (effective - absorbed).max(0);
+                if overflow > 0 {
+                    self.combat.damage_taken_base =
+                        self.combat.damage_taken_base.saturating_add(overflow);
+                }
+                (mitigation, absorbed, overflow)
+            }
+            DamageType::Magical => {
+                self.combat.damage_taken_base =
+                    self.combat.damage_taken_base.saturating_add(amount);
+                (0, 0, amount)
+            }
+        };
+
+        Ok(vec![DomainEvent::DamageApplied {
+            damage_type,
+            raw_amount: amount,
+            mitigation,
+            armor_absorbed,
+            base_hp_damage,
+        }])
+    }
+
+    fn adjust_base_health(&mut self, delta: i32) -> Result<Vec<DomainEvent>, GameError> {
+        if delta > 0 {
+            self.combat.heal_base_hp(delta);
+        } else if delta < 0 {
+            self.combat.damage_taken_base = self
+                .combat
+                .damage_taken_base
+                .saturating_add(delta.saturating_abs());
+        }
+        let max_hp = self.stat_total(&StatKey::MaxHp).max(0);
+        let current_hp = (max_hp - self.combat.damage_taken_base).max(0);
+        Ok(vec![DomainEvent::BaseHealthAdjusted {
+            delta,
+            current_hp,
+            max_hp,
+        }])
+    }
+
+    fn set_action_points(&mut self, value: f64) -> Result<Vec<DomainEvent>, GameError> {
+        if !value.is_finite() || value < 0.0 {
+            return Err(GameError::InvalidActionPoints);
+        }
+        let max_ap = f64::from(self.stat_total(&StatKey::MaxAp).max(0));
+        let clamped = ((value.clamp(0.0, max_ap)) * 100.0).round() / 100.0;
+        self.combat.current_ap = Some(clamped);
+        Ok(vec![DomainEvent::ActionPointsChanged {
+            current_ap: clamped,
+            max_ap,
+        }])
+    }
+
+    fn modify_action_points(&mut self, delta: f64) -> Result<Vec<DomainEvent>, GameError> {
+        if !delta.is_finite() {
+            return Err(GameError::InvalidActionPoints);
+        }
+        let max_ap = f64::from(self.stat_total(&StatKey::MaxAp).max(0));
+        let cur = self.combat.effective_current_ap(max_ap);
+        let next = (((cur + delta).clamp(0.0, max_ap)) * 100.0).round() / 100.0;
+        self.combat.current_ap = Some(next);
+        Ok(vec![DomainEvent::ActionPointsChanged {
+            current_ap: next,
+            max_ap,
+        }])
+    }
+
+    fn next_round(&mut self) -> Result<Vec<DomainEvent>, GameError> {
+        self.combat.mana_buffs.clear();
+        self.combat.mana_spent_this_turn = 0;
+        self.combat.weapon_slots.clear();
+        self.combat.round_number = self.combat.round_number.saturating_add(1);
+        let max_ap = f64::from(self.stat_total(&StatKey::MaxAp).max(0));
+        self.combat.current_ap = Some(max_ap);
+        Ok(vec![DomainEvent::RoundAdvanced {
+            round_number: self.combat.round_number,
+            current_ap: max_ap,
+        }])
+    }
+
+    fn set_current_mana(&mut self, value: i32) -> Result<Vec<DomainEvent>, GameError> {
+        let max_mana = self.stat_total(&StatKey::MaxMana).max(0);
+        let clamped = value.clamp(0, max_mana);
+        self.combat.current_mana = Some(clamped);
+        Ok(vec![DomainEvent::ManaChanged {
+            current_mana: clamped,
+            max_mana,
+            mana_spent_this_turn: self.combat.mana_spent_this_turn,
+        }])
+    }
+
+    fn activate_mana_effects(
+        &mut self,
+        buffs: BTreeMap<ManaBuffKind, i32>,
+    ) -> Result<Vec<DomainEvent>, GameError> {
+        let total_cost: i32 = buffs.values().copied().filter(|&v| v > 0).sum();
+        if total_cost <= 0 {
+            return Err(GameError::EmptyManaActivation);
+        }
+        let snap = self.combat_snapshot();
+        if total_cost > snap.current_mana || total_cost > snap.turn_mana_available {
+            return Err(GameError::InsufficientMana {
+                required: total_cost,
+                available: snap.current_mana,
+                turn_available: snap.turn_mana_available,
+            });
+        }
+
+        let new_mana = (snap.current_mana - total_cost).max(0);
+        self.combat.current_mana = Some(new_mana);
+        self.combat.mana_spent_this_turn =
+            self.combat.mana_spent_this_turn.saturating_add(total_cost);
+
+        let mut healed_hp = 0i32;
+        let mut added_ap = 0i32;
+        for (kind, val) in buffs {
+            if val <= 0 {
+                continue;
+            }
+            if kind == ManaBuffKind::Heal {
+                healed_hp = healed_hp.saturating_add(self.combat.heal_base_hp(val));
+            } else {
+                if kind == ManaBuffKind::ActionPoints {
+                    added_ap = added_ap.saturating_add(val);
+                }
+                let entry = self.combat.mana_buffs.entry(kind).or_insert(0);
+                *entry = entry.saturating_add(val);
+            }
+        }
+
+        // Extra AP from `Akcje` mana buff immediately grants usable AP this round.
+        if added_ap > 0 {
+            let new_max_ap = f64::from(self.stat_total(&StatKey::MaxAp).max(0));
+            let next_ap = (snap.current_ap + f64::from(added_ap)).clamp(0.0, new_max_ap);
+            self.combat.current_ap = Some((next_ap * 100.0).round() / 100.0);
+        }
+
+        Ok(vec![DomainEvent::ManaEffectsActivated {
+            total_cost,
+            healed_hp,
+        }])
+    }
+
+    fn cancel_mana_effects(&mut self) -> Result<Vec<DomainEvent>, GameError> {
+        self.combat.mana_buffs.clear();
+        let new_max_ap = f64::from(self.stat_total(&StatKey::MaxAp).max(0));
+        if let Some(cur) = self.combat.current_ap {
+            self.combat.current_ap = Some(cur.clamp(0.0, new_max_ap));
+        }
+        Ok(vec![DomainEvent::ManaEffectsCancelled])
+    }
+
+    fn end_day(&mut self) -> Result<Vec<DomainEvent>, GameError> {
+        self.combat.mana_buffs.clear();
+        self.combat.mana_spent_this_turn = 0;
+        let max_mana = self.stat_total(&StatKey::MaxMana).max(0);
+        self.combat.current_mana = Some(max_mana);
+        Ok(vec![DomainEvent::DayEnded {
+            current_mana: max_mana,
+            max_mana,
+        }])
+    }
+
+    fn heal_remaining_mana(&mut self) -> Result<Vec<DomainEvent>, GameError> {
+        let snap = self.combat_snapshot();
+        if snap.current_mana <= 0 {
+            return Err(GameError::EmptyManaActivation);
+        }
+        let spend = snap.current_mana;
+        self.combat.current_mana = Some(0);
+        let healed_hp = self.combat.heal_base_hp(spend);
+        Ok(vec![DomainEvent::ManaEffectsActivated {
+            total_cost: spend,
+            healed_hp,
+        }])
+    }
+
+    fn set_weapon_slot_card(
+        &mut self,
+        item_id: u64,
+        slot_index: usize,
+        card_value: Option<i32>,
+    ) -> Result<Vec<DomainEvent>, GameError> {
+        if !self.inventory.iter().any(|i| i.id == item_id) {
+            return Err(GameError::ItemNotFound { id: item_id });
+        }
+        let entry = self
+            .combat
+            .weapon_slots
+            .entry((item_id, slot_index))
+            .or_default();
+        entry.card_input = card_value;
+        entry.override_action_index = None;
+        Ok(vec![DomainEvent::WeaponSlotUpdated {
+            item_id,
+            slot_index,
+        }])
+    }
+
+    fn select_weapon_slot_action(
+        &mut self,
+        item_id: u64,
+        slot_index: usize,
+        action_index: usize,
+    ) -> Result<Vec<DomainEvent>, GameError> {
+        let Some(item) = self.inventory.iter().find(|i| i.id == item_id) else {
+            return Err(GameError::ItemNotFound { id: item_id });
+        };
+        let card_input = self
+            .combat
+            .weapon_slots
+            .get(&(item_id, slot_index))
+            .and_then(|s| s.card_input);
+        let Some(card_val) = card_input else {
+            return Err(GameError::WeaponSlotHasNoAction {
+                item_id,
+                slot_index,
+            });
+        };
+        let Some(act) = item.actions.get(action_index) else {
+            return Err(GameError::WeaponActionNotUnlocked {
+                item_id,
+                slot_index,
+                action_index,
+            });
+        };
+        if act.card_value > card_val {
+            return Err(GameError::WeaponActionNotUnlocked {
+                item_id,
+                slot_index,
+                action_index,
+            });
+        }
+        let entry = self
+            .combat
+            .weapon_slots
+            .entry((item_id, slot_index))
+            .or_default();
+        entry.override_action_index = Some(action_index);
+        Ok(vec![DomainEvent::WeaponSlotUpdated {
+            item_id,
+            slot_index,
+        }])
+    }
+
+    fn use_weapon_slot_action(
+        &mut self,
+        item_id: u64,
+        slot_index: usize,
+    ) -> Result<Vec<DomainEvent>, GameError> {
+        let Some(item) = self.inventory.iter().find(|i| i.id == item_id) else {
+            return Err(GameError::ItemNotFound { id: item_id });
+        };
+        let slot_state = self
+            .combat
+            .weapon_slots
+            .get(&(item_id, slot_index))
+            .cloned()
+            .unwrap_or_default();
+        if slot_state.used {
+            return Err(GameError::WeaponSlotAlreadyUsed {
+                item_id,
+                slot_index,
+            });
+        }
+
+        let (action_name, ap_cost) = match resolve_slot_actions(
+            &item.actions,
+            slot_state.card_input,
+            slot_state.override_action_index,
+        ) {
+            SlotActionResolution::Unlocked { primary, .. } => {
+                (primary.action_name.clone(), primary.action_cost.max(0.0))
+            }
+            _ => {
+                return Err(GameError::WeaponSlotHasNoAction {
+                    item_id,
+                    slot_index,
+                });
+            }
+        };
+
+        let max_ap = f64::from(self.stat_total(&StatKey::MaxAp).max(0));
+        let cur_ap = self.combat.effective_current_ap(max_ap);
+        if ap_cost > 0.0 && cur_ap + 1e-6 < ap_cost {
+            return Err(GameError::InsufficientActionPoints {
+                required: ap_cost,
+                available: cur_ap,
+            });
+        }
+
+        let next_ap = (((cur_ap - ap_cost).max(0.0)) * 100.0).round() / 100.0;
+        self.combat.current_ap = Some(next_ap);
+        let entry = self
+            .combat
+            .weapon_slots
+            .entry((item_id, slot_index))
+            .or_default();
+        entry.used = true;
+        entry.paid_ap_cost = ap_cost;
+
+        Ok(vec![DomainEvent::WeaponActionUsed {
+            item_id,
+            slot_index,
+            action_name,
+            ap_cost,
+        }])
+    }
+
+    fn undo_weapon_slot_action(
+        &mut self,
+        item_id: u64,
+        slot_index: usize,
+    ) -> Result<Vec<DomainEvent>, GameError> {
+        if !self.inventory.iter().any(|i| i.id == item_id) {
+            return Err(GameError::ItemNotFound { id: item_id });
+        }
+        let paid = match self.combat.weapon_slots.get_mut(&(item_id, slot_index)) {
+            Some(slot) if slot.used => {
+                slot.used = false;
+                let p = slot.paid_ap_cost;
+                slot.paid_ap_cost = 0.0;
+                p
+            }
+            _ => return Ok(Vec::new()),
+        };
+
+        if paid > 0.0 {
+            let max_ap = f64::from(self.stat_total(&StatKey::MaxAp).max(0));
+            let cur_ap = self.combat.effective_current_ap(max_ap);
+            let next_ap = (((cur_ap + paid).min(max_ap)) * 100.0).round() / 100.0;
+            self.combat.current_ap = Some(next_ap);
+        }
+
+        Ok(vec![DomainEvent::WeaponActionUndone {
+            item_id,
+            slot_index,
+            refunded_ap: paid,
+        }])
+    }
+
+    fn modify_item_quantity(
+        &mut self,
+        id: u64,
+        delta: i32,
+    ) -> Result<Vec<DomainEvent>, GameError> {
+        let Some(pos) = self.inventory.iter().position(|i| i.id == id) else {
+            return Err(GameError::ItemNotFound { id });
+        };
+        if delta == 0 {
+            return Ok(Vec::new());
+        }
+        let next_qty = i64::from(self.inventory[pos].quantity) + i64::from(delta);
+        if next_qty <= 0 {
+            let was_worn_armor = self.inventory[pos].location == ItemLocation::Worn
+                && self.inventory[pos].armor_tier.is_some();
+            self.inventory.remove(pos);
+            self.combat.clear_weapon_slots_for_item(id);
+            if was_worn_armor {
+                self.clamp_armor_damage();
+            }
+            Ok(vec![DomainEvent::ItemQuantityChanged {
+                id,
+                quantity: 0,
+                removed: true,
+            }])
+        } else {
+            let clamped = next_qty.min(i64::from(u32::MAX)) as u32;
+            self.inventory[pos].quantity = clamped;
+            Ok(vec![DomainEvent::ItemQuantityChanged {
+                id,
+                quantity: clamped,
+                removed: false,
+            }])
+        }
     }
 
     fn status_effect_mut(&mut self, id: u64) -> Result<&mut StatusEffect, GameError> {
@@ -1737,12 +2353,68 @@ impl GameEngine {
     fn with_calculator<T>(&self, f: impl FnOnce(&StatCalculator<'_>) -> T) -> T {
         let statuses = StatusEffectProvider(&self.status_effects);
         let equipment = EquipmentModifierProvider(&self.inventory);
+        let mana = ManaBuffProvider(&self.combat.mana_buffs);
         let custom = SliceModifierProvider(&self.custom_modifiers);
         let mut calc = StatCalculator::with_base_scaling(&self.rules);
         calc.add_provider(&equipment);
         calc.add_provider(&statuses);
+        calc.add_provider(&mana);
         calc.add_provider(&custom);
         f(&calc)
+    }
+
+    /// Compute the full live [`CombatSnapshot`] (HP, armor, mitigation, AP, mana, stamina slots).
+    pub fn combat_snapshot(&self) -> CombatSnapshot {
+        let stats = self.snapshot();
+        let armor = self.armor_snapshot();
+
+        let base_max_hp = stats.max_hp.total.max(0);
+        let damage_taken_base = self.combat.damage_taken_base.max(0);
+        let base_current_hp = (base_max_hp - damage_taken_base).max(0);
+
+        let mana_damage_reduction = self.combat.active_buff(ManaBuffKind::DamageReduction);
+        let total_mitigation = armor
+            .total_reduction
+            .saturating_add(mana_damage_reduction);
+
+        let max_ap = f64::from(stats.max_ap.total.max(0));
+        let current_ap = self.combat.effective_current_ap(max_ap);
+
+        let max_mana = stats.max_mana.total.max(0);
+        let current_mana = self.combat.effective_current_mana(max_mana);
+        let mana_per_turn = stats.mana_per_turn.total.max(0);
+        let mana_spent_this_turn = self.combat.mana_spent_this_turn.max(0);
+
+        let turn_mana_max = mana_per_turn.min(current_mana.saturating_add(mana_spent_this_turn));
+        let turn_mana_current = (turn_mana_max - mana_spent_this_turn).max(0);
+        let turn_mana_available = current_mana.min((mana_per_turn - mana_spent_this_turn).max(0));
+
+        let stamina_slots = stats.max_stamina.total.max(1) as usize;
+
+        CombatSnapshot {
+            round_number: self.combat.round_number.max(1),
+            base_current_hp,
+            base_max_hp,
+            damage_taken_base,
+            armor_current_hp: armor.armor_current_hp,
+            armor_max_hp: armor.armor_max_hp,
+            total_current_hp: base_current_hp.saturating_add(armor.armor_current_hp),
+            total_max_hp: base_max_hp.saturating_add(armor.armor_max_hp),
+            armor_reduction: armor.total_reduction,
+            mana_damage_reduction,
+            total_mitigation,
+            current_ap,
+            max_ap,
+            current_mana,
+            max_mana,
+            mana_per_turn,
+            mana_spent_this_turn,
+            turn_mana_current,
+            turn_mana_max,
+            turn_mana_available,
+            mana_buffs: self.combat.mana_buffs.clone(),
+            stamina_slots,
+        }
     }
 
     /// Compute the full [`CharacterStatsSnapshot`] for the current state.
@@ -1849,5 +2521,42 @@ impl GameEngine {
 impl Default for GameEngine {
     fn default() -> Self {
         Self::new("Kajzer")
+    }
+}
+
+fn normalize_armor_override(
+    tier: Option<crate::items::ArmorTier>,
+    override_stats: Option<Box<crate::items::ArmorTierStats>>,
+) -> Option<Box<crate::items::ArmorTierStats>> {
+    let tier = tier?;
+    let raw = *override_stats?;
+    let clean = crate::items::ArmorTierStats {
+        hp_per_fragment: raw.hp_per_fragment.max(0),
+        reduction_per_fragment: raw.reduction_per_fragment.max(0),
+        defense_penalty: if raw.defense_penalty.is_finite() {
+            raw.defense_penalty.max(0.0)
+        } else {
+            0.0
+        },
+        ap_penalty: if raw.ap_penalty.is_finite() {
+            raw.ap_penalty.max(0.0)
+        } else {
+            0.0
+        },
+        stamina_penalty: if raw.stamina_penalty.is_finite() {
+            raw.stamina_penalty.max(0.0)
+        } else {
+            0.0
+        },
+        movement_penalty: if raw.movement_penalty.is_finite() {
+            raw.movement_penalty.max(0.0)
+        } else {
+            0.0
+        },
+    };
+    if crate::items::armor_stats_eq(clean, tier.stats()) {
+        None
+    } else {
+        Some(Box::new(clean))
     }
 }

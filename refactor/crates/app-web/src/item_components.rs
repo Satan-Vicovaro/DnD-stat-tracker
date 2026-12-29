@@ -2,13 +2,17 @@ use clay_layout::{
     ClayLayoutScope, Color, Declaration, fixed, grow,
     layout::{Alignment, LayoutAlignmentX, LayoutAlignmentY, LayoutDirection, Padding, Sizing},
 };
-use game_core::{ActionCard, ItemCategory};
+use game_core::{ActionCard, ArmorTier, ArmorTierStats, ItemCategory};
 use ui_kit::{
     context::{ElementMeta, UiContext},
     display::{ChipStyle, ui_chip},
     icons::{IconId, ui_icon},
     layout::{
         ui_col, ui_fixed_box, ui_grow, ui_row, ui_row_center, ui_text, ui_text_nowrap, ui_vspacer,
+    },
+    table::{
+        ColumnAlign, DataCell, DataColumn, DataRow, DataTableConfig, TableDensity, TableStyle,
+        ui_data_table,
     },
     theme::{FONT_MONO, FONT_SANS, FONT_SANS_BOLD, ItemTone, Theme, Tone},
 };
@@ -117,28 +121,12 @@ impl FormattedActionCard {
             range: self.range.as_str(),
             targets: self.targets.as_str(),
             turn: self.turn.as_str(),
-            bullets: ActionCardBullets::Owned(&self.bullets),
+            bullets: &self.bullets,
         }
     }
 }
 
-/// Borrowed slice representation for action card bullet lists (zero-copy for both owned and static demos).
-#[derive(Clone, Copy)]
-pub enum ActionCardBullets<'render> {
-    Owned(&'render [String]),
-    Borrowed(&'render [&'render str]),
-}
-
-impl ActionCardBullets<'_> {
-    fn is_empty(&self) -> bool {
-        match self {
-            Self::Owned(s) => s.is_empty(),
-            Self::Borrowed(s) => s.is_empty(),
-        }
-    }
-}
-
-/// Borrowed view over an action card for shared rendering across Shop, Inventory, and Strip Showcase.
+/// Borrowed view over an action card for shared rendering across Shop and Inventory.
 #[derive(Clone, Copy)]
 pub struct ActionCardView<'render> {
     pub card_value: i32,
@@ -150,7 +138,7 @@ pub struct ActionCardView<'render> {
     pub range: &'render str,
     pub targets: &'render str,
     pub turn: &'render str,
-    pub bullets: ActionCardBullets<'render>,
+    pub bullets: &'render [String],
 }
 
 fn normalize_dash(raw: &str) -> String {
@@ -345,16 +333,9 @@ pub fn render_action_card_view<'clay: 'render, 'render>(
 
         // Rule bullets (crisp white)
         if !card.bullets.is_empty() {
-            ui_col(clay, t.space_2xs, |clay| match card.bullets {
-                ActionCardBullets::Owned(list) => {
-                    for bullet in list {
-                        ui_text(clay, bullet.as_str(), FONT_SANS, t.font_sm, t.text_primary);
-                    }
-                }
-                ActionCardBullets::Borrowed(list) => {
-                    for bullet in list {
-                        ui_text(clay, bullet, FONT_SANS, t.font_sm, t.text_primary);
-                    }
+            ui_col(clay, t.space_2xs, |clay| {
+                for bullet in card.bullets {
+                    ui_text(clay, bullet.as_str(), FONT_SANS, t.font_sm, t.text_primary);
                 }
             });
         }
@@ -490,6 +471,121 @@ pub fn render_item_strip_header<'clay: 'render, 'render>(
     spec: &ItemStripHeaderSpec<'render>,
 ) {
     render_item_strip_header_with_trailing(clay, ctx, spec, |_, _| {});
+}
+
+/// Pre-formatted armor fragment stats for the compact Variant B Grid armor table.
+pub struct FormattedArmorStats {
+    pub tier_label: &'static str,
+    pub tier_tone: Tone,
+    pub hp: String,
+    pub reduction: String,
+    pub def_pen: String,
+    pub has_def_pen: bool,
+    pub ap_pen: String,
+    pub has_ap_pen: bool,
+    pub stam_pen: String,
+    pub has_stam_pen: bool,
+    pub move_pen: String,
+    pub has_move_pen: bool,
+}
+
+impl FormattedArmorStats {
+    pub fn from_tier_and_stats(tier: ArmorTier, s: ArmorTierStats) -> Self {
+        let tier_tone = match tier {
+            ArmorTier::Leather => Tone::Amber,
+            ArmorTier::HalfPlate => Tone::Emerald,
+            ArmorTier::Plate => Tone::Primary,
+            ArmorTier::Steel => Tone::Purple,
+        };
+        let fmt_pen = |v: f64| -> (String, bool) {
+            if v.abs() < 1e-6 {
+                ("0".to_string(), false)
+            } else {
+                (format!("-{}", format_compact_f64(v)), true)
+            }
+        };
+        let (def_pen, has_def_pen) = fmt_pen(s.defense_penalty);
+        let (ap_pen, has_ap_pen) = fmt_pen(s.ap_penalty);
+        let (stam_pen, has_stam_pen) = fmt_pen(s.stamina_penalty);
+        let (move_pen, has_move_pen) = fmt_pen(s.movement_penalty);
+        Self {
+            tier_label: tier.display_name(),
+            tier_tone,
+            hp: format!("+{}", s.hp_per_fragment),
+            reduction: s.reduction_per_fragment.to_string(),
+            def_pen,
+            has_def_pen,
+            ap_pen,
+            has_ap_pen,
+            stam_pen,
+            has_stam_pen,
+            move_pen,
+            has_move_pen,
+        }
+    }
+}
+
+/// Renders a compact Variant B (`Grid`) stats table for an armor fragment (shared by Inventory & Shop).
+pub fn render_armor_stats_table<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    table_id: &'static str,
+    stats: &'render FormattedArmorStats,
+) {
+    let cols = [
+        DataColumn::new("TYP", fixed!(110.0)).align(ColumnAlign::Center),
+        DataColumn::new("HP", grow!()).align(ColumnAlign::Center),
+        DataColumn::new("REDUKCJA", grow!()).align(ColumnAlign::Center),
+        DataColumn::new("OBRONA", grow!()).align(ColumnAlign::Center),
+        DataColumn::new("PA", grow!()).align(ColumnAlign::Center),
+        DataColumn::new("WYTRW.", grow!()).align(ColumnAlign::Center),
+        DataColumn::new("RUCH", grow!()).align(ColumnAlign::Center),
+    ];
+    let cells = [
+        DataCell::badge(stats.tier_label, stats.tier_tone),
+        DataCell::mono(stats.hp.as_str(), Some(Tone::Sky)),
+        DataCell::mono(stats.reduction.as_str(), Some(Tone::Emerald)),
+        DataCell::mono(
+            stats.def_pen.as_str(),
+            if stats.has_def_pen {
+                Some(Tone::Rose)
+            } else {
+                None
+            },
+        ),
+        DataCell::mono(
+            stats.ap_pen.as_str(),
+            if stats.has_ap_pen {
+                Some(Tone::Rose)
+            } else {
+                None
+            },
+        ),
+        DataCell::mono(
+            stats.stam_pen.as_str(),
+            if stats.has_stam_pen {
+                Some(Tone::Rose)
+            } else {
+                None
+            },
+        ),
+        DataCell::mono(
+            stats.move_pen.as_str(),
+            if stats.has_move_pen {
+                Some(Tone::Rose)
+            } else {
+                None
+            },
+        ),
+    ];
+    let rows = [DataRow::new(&cells)];
+    let cfg = DataTableConfig {
+        style: TableStyle::Grid,
+        density: TableDensity::Compact,
+        meta: Some(ElementMeta::new("armor-stats-table", "table")),
+        ..DataTableConfig::new(table_id, &cols, &rows)
+    };
+    let _ = ui_data_table(clay, ctx, &cfg, None);
 }
 
 /// Renders a 2-column grid of **Karty 2** tactical RPG action cards with uniform 50/50 widths

@@ -153,7 +153,7 @@ pub enum ArmorTier {
 }
 
 /// Flat per-fragment stats for an [`ArmorTier`].
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ArmorTierStats {
     pub hp_per_fragment: i32,
     pub reduction_per_fragment: i32,
@@ -480,6 +480,9 @@ pub struct ItemDraft {
     pub actions: Vec<ActionCard>,
     #[serde(default)]
     pub armor_tier: Option<ArmorTier>,
+    /// Optional per-item override for armor stats (defaults to `armor_tier.stats()` when `None`).
+    #[serde(default)]
+    pub armor_override: Option<Box<ArmorTierStats>>,
     #[serde(default)]
     pub has_pockets: bool,
     #[serde(default)]
@@ -518,6 +521,9 @@ pub struct InventoryItem {
     pub actions: Vec<ActionCard>,
     #[serde(default)]
     pub armor_tier: Option<ArmorTier>,
+    /// Optional per-item override for armor stats (defaults to `armor_tier.stats()` when `None`).
+    #[serde(default)]
+    pub armor_override: Option<Box<ArmorTierStats>>,
     /// True when this clothing item has pockets (`+5` quick space without armor, `+5` backpack space with armor).
     #[serde(default)]
     pub has_pockets: bool,
@@ -573,7 +579,32 @@ fn container_eq(a: Option<ContainerSpec>, b: Option<ContainerSpec>) -> bool {
     }
 }
 
+pub(crate) fn armor_stats_eq(a: ArmorTierStats, b: ArmorTierStats) -> bool {
+    a.hp_per_fragment == b.hp_per_fragment
+        && a.reduction_per_fragment == b.reduction_per_fragment
+        && f64_eq(a.defense_penalty, b.defense_penalty)
+        && f64_eq(a.ap_penalty, b.ap_penalty)
+        && f64_eq(a.stamina_penalty, b.stamina_penalty)
+        && f64_eq(a.movement_penalty, b.movement_penalty)
+}
+
+fn opt_armor_stats_eq(
+    a: Option<&ArmorTierStats>,
+    b: Option<&ArmorTierStats>,
+) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(x), Some(y)) => armor_stats_eq(*x, *y),
+        _ => false,
+    }
+}
+
 impl InventoryItem {
+    /// Resolved per-fragment armor stats (`armor_override` if set, otherwise `armor_tier.stats()`).
+    pub fn effective_armor_stats(&self) -> Option<ArmorTierStats> {
+        let tier = self.armor_tier?;
+        Some(self.armor_override.as_deref().copied().unwrap_or_else(|| tier.stats()))
+    }
     /// Whether this item is a unified Repair Kit (`ADR-007`).
     pub fn is_repair_kit(&self) -> bool {
         self.repair_kit_silver.is_some()
@@ -641,6 +672,10 @@ impl InventoryItem {
             || self.description != other.description
             || !f64_eq(self.space_taken, other.space_taken)
             || self.armor_tier != other.armor_tier
+            || !opt_armor_stats_eq(
+                self.armor_override.as_deref(),
+                other.armor_override.as_deref(),
+            )
             || self.has_pockets != other.has_pockets
             || !container_eq(self.container, other.container)
             || self.consumable != other.consumable

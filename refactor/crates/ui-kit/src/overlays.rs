@@ -538,6 +538,7 @@ pub enum ModalSize {
     Sm,
     Md,
     Lg,
+    Xl,
 }
 
 /// Configuration for [`ui_modal`].
@@ -616,6 +617,7 @@ where
         ModalSize::Sm => t.modal_sm_w,
         ModalSize::Md => t.modal_md_w,
         ModalSize::Lg => t.modal_lg_w,
+        ModalSize::Xl => t.modal_xl_w,
     }
     .min((ctx.input.width - f32::from(t.space_xl)).max(t.modal_min_w));
 

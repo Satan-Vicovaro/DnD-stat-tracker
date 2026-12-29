@@ -22,6 +22,7 @@ pub struct WornArmorFragment {
     pub item_id: u64,
     pub name: String,
     pub tier: ArmorTier,
+    pub max_hp: i32,
     pub reduction: i32,
 }
 
@@ -103,14 +104,15 @@ pub fn compute_armor_snapshot(
     for item in items {
         if item.location == ItemLocation::Worn
             && let Some(tier) = item.armor_tier
+            && let Some(stats) = item.effective_armor_stats()
         {
-            let stats = tier.stats();
             armor_max_hp = armor_max_hp.saturating_add(stats.hp_per_fragment);
             total_reduction = total_reduction.saturating_add(stats.reduction_per_fragment);
             worn_fragments.push(WornArmorFragment {
                 item_id: item.id,
                 name: item.name.clone(),
                 tier,
+                max_hp: stats.hp_per_fragment,
                 reduction: stats.reduction_per_fragment,
             });
         }
@@ -170,8 +172,7 @@ impl ModifierProvider for EquipmentModifierProvider<'_> {
             }
 
             // 2. Flat armor tier penalties per worn fragment (ADR-007, 100% even at 0 armor HP)
-            if let Some(tier) = item.armor_tier {
-                let s = tier.stats();
+            if let Some(s) = item.effective_armor_stats() {
                 let source = format!("Zbroja: {}", item.name);
                 match stat {
                     StatKey::Defense if s.defense_penalty != 0.0 => {

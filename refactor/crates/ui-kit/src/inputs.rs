@@ -54,10 +54,16 @@ fn input_surface_style(
     } else if hovered {
         t.border_strong
     } else {
-        t.border_subtle
+        t.border_input
     };
     let border_w = if active || error { t.border_thick } else { t.border_thin };
-    let bg = if interactive && active { t.bg_panel } else { t.bg_sunken };
+    let bg = if !interactive {
+        t.bg_sunken
+    } else if active {
+        t.bg_elevated
+    } else {
+        t.bg_input
+    };
     (border_color, border_w, bg)
 }
 
@@ -257,10 +263,14 @@ pub fn ui_text_area<'clay: 'render, 'render>(
 
     let focused = interactive && ctx.focus.is_focused(cfg.id);
     let line_h = f32::from(t.font_sm) * t.line_height_mult;
-    let height = f32::from(cfg.rows.max(MIN_TEXTAREA_ROWS)) * line_h + f32::from(t.textarea_pad) * 2.0;
+    let rows = cfg.rows.max(MIN_TEXTAREA_ROWS);
+    let height = f32::from(rows) * line_h + f32::from(t.textarea_pad) * 2.0;
     let (border_color, border_w, bg) =
         input_surface_style(t, interactive, cfg.error, focused, hovered);
 
+    // Note: Do NOT call `.clip(...)` on `ui_text_area` — nested Clay scissor clips inside
+    // `ui_scroll_area` drop `ScissorStart` when scrolled off-screen while still emitting
+    // `ScissorEnd`, prematurely popping the enclosing scroll viewport's clip!
     let mut decl = Declaration::new();
     decl.id(id)
         .layout()
@@ -268,8 +278,7 @@ pub fn ui_text_area<'clay: 'render, 'render>(
         .height(fixed!(height))
         .padding(Padding::all(t.textarea_pad))
         .direction(LayoutDirection::TopToBottom)
-        .end()
-        .clip(true, true, Vector2::default());
+        .end();
     style_surface(&mut decl, bg, Some((border_color, border_w)), t.radius_sm);
 
     clay.with(&decl, |clay| {
@@ -279,7 +288,7 @@ pub fn ui_text_area<'clay: 'render, 'render>(
                 text(clay, cfg.placeholder, cfg.font_id, t.font_sm, color);
             } else {
                 let color = if interactive { t.text_primary } else { t.text_disabled };
-                for line in cfg.value.split('\n') {
+                for line in cfg.value.split('\n').take(usize::from(rows)) {
                     text(
                         clay,
                         if line.is_empty() { " " } else { line },
@@ -288,6 +297,124 @@ pub fn ui_text_area<'clay: 'render, 'render>(
                         color,
                     );
                 }
+            }
+        }
+    });
+
+    if focused {
+        ctx.register_text_overlay(
+            id,
+            cfg.id,
+            cfg.meta,
+            OverlayKind::Multiline,
+            cfg.value,
+            cfg.placeholder,
+            cfg.font_id,
+            t.font_sm,
+            t.textarea_pad,
+            t.textarea_pad,
+        );
+    }
+
+    focused
+}
+
+/// Configuration for [`ui_auto_text_area`].
+#[derive(Debug, Clone, Copy)]
+pub struct AutoTextAreaConfig<'render> {
+    pub id: &'static str,
+    pub value: &'render str,
+    pub placeholder: &'render str,
+    pub width: Sizing,
+    pub min_rows: u16,
+    pub font_id: u16,
+    pub error: bool,
+    pub disabled: bool,
+    pub meta: Option<ElementMeta>,
+}
+
+impl<'render> AutoTextAreaConfig<'render> {
+    pub fn new(id: &'static str, value: &'render str, placeholder: &'render str) -> Self {
+        Self {
+            id,
+            value,
+            placeholder,
+            width: grow!(),
+            min_rows: 1,
+            font_id: FONT_SANS,
+            error: false,
+            disabled: false,
+            meta: None,
+        }
+    }
+}
+
+/// Auto-growing multiline text input that expands vertically to fit wrapped text (both
+/// unfocused and while typing in the native `<textarea>` overlay).
+pub fn ui_auto_text_area<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    cfg: &AutoTextAreaConfig<'render>,
+) -> bool {
+    let t = ctx.theme;
+    let id = clay.id(cfg.id);
+    ctx.register_meta(id, cfg.meta);
+
+    let interactive = ctx.is_interactive(cfg.disabled, false);
+    let hovered = interactive && clay.pointer_over(id);
+
+    if hovered && ctx.input.pressed {
+        ctx.focus.request_focus(cfg.id);
+    }
+
+    let focused = interactive && ctx.focus.is_focused(cfg.id);
+    let line_h = f32::from(t.font_sm) * t.line_height_mult;
+    let min_rows = cfg.min_rows.max(1);
+    let min_height = f32::from(min_rows) * line_h + f32::from(t.textarea_pad) * 2.0;
+    let (border_color, border_w, bg) =
+        input_surface_style(t, interactive, cfg.error, focused, hovered);
+
+    let mut decl = Declaration::new();
+    decl.id(id)
+        .layout()
+        .width(cfg.width)
+        .height(Sizing::Fit(min_height, f32::MAX))
+        .padding(Padding::all(t.textarea_pad))
+        .direction(LayoutDirection::TopToBottom)
+        .end();
+    style_surface(&mut decl, bg, Some((border_color, border_w)), t.radius_sm);
+
+    // Keep text nodes in layout even when `hide_focused_text` is active (using transparent
+    // ink) so Clay keeps auto-growing the container height live while typing.
+    let transparent = Color::rgba(0.0, 0.0, 0.0, 0.0);
+    let hide_ink = focused && ctx.hide_focused_text;
+
+    clay.with(&decl, |clay| {
+        if cfg.value.is_empty() {
+            let color = if hide_ink {
+                transparent
+            } else if interactive {
+                t.text_muted
+            } else {
+                t.text_disabled
+            };
+            text(clay, cfg.placeholder, cfg.font_id, t.font_sm, color);
+        } else {
+            let color = if hide_ink {
+                transparent
+            } else if interactive {
+                t.text_primary
+            } else {
+                t.text_disabled
+            };
+            for line in cfg.value.split('\n') {
+                text(
+                    clay,
+                    if line.is_empty() { " " } else { line },
+                    cfg.font_id,
+                    t.font_sm,
+                    color,
+                );
             }
         }
     });

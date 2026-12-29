@@ -9,6 +9,7 @@ pub mod inputs;
 pub mod layout;
 pub mod overlays;
 mod primitives;
+pub mod table;
 pub mod testing;
 pub mod theme;
 

@@ -92,3 +92,7 @@ Format: **Symptom** → **Root cause** → **Fix / Rule**.
 * **`Clay Error: (type: DuplicateId)` when multiple expandable cards share a static child-button ID table**
   * *Root cause:* Inside `render_item_card`, custom-category move buttons used a per-category static ID (`CUSTOM_CAT_MV_IDS[cidx]`) rather than a per-(card, category) ID, and custom-category progress bars fell back to `"inv-bar-custom"`. Expanding 2+ cards simultaneously (or setting limits on 2+ custom categories) emitted duplicate Clay IDs in the same frame.
   * *Fix / Rule:* Any widget rendered inside a nested `(row, col)` loop must key its Clay ID on BOTH loop indices (e.g. `clay.id_index("inv-mvcat", (card_idx + 1) * 32 + (cat_idx + 1))`), and per-section `ui_progress_bar` widgets must use a dedicated per-slot ID table (`CUSTOM_CAT_BAR_IDS[ci]`).
+
+* **Content inside a `ui_scroll_area` bleeds out top & bottom once a child `ui_text_area` scrolls above the viewport**
+  * *Root cause:* Nesting a `.clip(...)` container (like `ui_text_area`) inside a scrollable `.clip(...)` container (`ui_scroll_area`) causes Clay to cull the child's `ScissorStart` when scrolled off-screen while still emitting `ScissorEnd`, prematurely popping the enclosing scroll viewport's clip off `clipStack` so all subsequent siblings render unclipped.
+  * *Fix / Rule:* Never put `.clip(...)` on non-scroll leaf widgets like `ui_text_area` that can live inside a `ui_scroll_area`; cap unfocused textarea lines with `.take(rows)` instead.

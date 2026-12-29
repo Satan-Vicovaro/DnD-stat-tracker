@@ -153,7 +153,7 @@ impl Default for GalleryWidgets {
             ro_toggle: ToggleState::new(false),
             demo_toggle: ToggleState::new(true),
             select: SelectState::default(),
-            slider: SliderState { value: 0.65, dragging: false },
+            slider: SliderState::new(0.65),
             accordion_open: true,
             radial: RadialMenuState::default(),
             page_scroll: ScrollState::default(),

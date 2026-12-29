@@ -71,6 +71,24 @@ pub fn ui_row_center<'clay: 'render, 'render, F>(
     clay.with(&decl, body);
 }
 
+/// Content-sized horizontal row (`LeftToRight`, `Sizing::Fit`) with vertically centered children.
+/// Use this for right-aligned action clusters placed alongside a `ui_grow` sibling.
+pub fn ui_row_fit<'clay: 'render, 'render, F>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    gap: u16,
+    body: F,
+) where
+    F: FnOnce(&mut ClayLayoutScope<'clay, 'render, (), ()>),
+{
+    let mut decl = Declaration::new();
+    decl.layout()
+        .child_gap(gap)
+        .child_alignment(align_left_center())
+        .direction(LayoutDirection::LeftToRight)
+        .end();
+    clay.with(&decl, body);
+}
+
 /// Full-width horizontal row with explicit cross-axis and main-axis alignment.
 pub fn ui_row_aligned<'clay: 'render, 'render, F>(
     clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
@@ -185,7 +203,7 @@ pub fn ui_hairline<'clay: 'render, 'render>(
     render_divider_bar(clay, ctx.theme);
 }
 
-/// Labeled vertical form field stack (`label` + `space_2xs` gap + control).
+/// Labeled vertical form field stack (`label` + `space_2xs` gap + control, `width: grow!()`).
 pub fn ui_field_group<'clay: 'render, 'render, F>(
     clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
     ctx: &mut UiContext<'render>,
@@ -198,6 +216,25 @@ pub fn ui_field_group<'clay: 'render, 'render, F>(
     let t = ctx.theme;
     let color = tone.map_or(t.text_muted, |tn| t.palette(tn).text);
     ui_col(clay, t.space_2xs, |clay| {
+        text_nowrap(clay, label, FONT_SANS_BOLD, t.font_xs, color);
+        body(clay, ctx);
+    });
+}
+
+/// Fit-content labeled vertical form field stack (`label` + `space_2xs` gap + fixed-width control).
+/// Use inside horizontal rows so compact inputs sit snugly next to each other instead of stretching.
+pub fn ui_field_group_fit<'clay: 'render, 'render, F>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    label: &'render str,
+    tone: Option<Tone>,
+    body: F,
+) where
+    F: FnOnce(&mut ClayLayoutScope<'clay, 'render, (), ()>, &mut UiContext<'render>),
+{
+    let t = ctx.theme;
+    let color = tone.map_or(t.text_muted, |tn| t.palette(tn).text);
+    ui_col_fit(clay, t.space_2xs, |clay| {
         text_nowrap(clay, label, FONT_SANS_BOLD, t.font_xs, color);
         body(clay, ctx);
     });

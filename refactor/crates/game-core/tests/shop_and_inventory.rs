@@ -531,6 +531,7 @@ fn splitting_merging_and_multi_use_preservation_work_cleanly_in_same_section() {
                 modifiers: Vec::new(),
                 actions: Vec::new(),
                 armor_tier: None,
+                armor_override: None,
                 has_pockets: false,
                 container: None,
                 consumable: Some(ConsumableSpec {
@@ -655,6 +656,7 @@ fn custom_categories_cannot_delete_non_empty_and_stash_limit_is_customizable() {
                 modifiers: vec![Modifier::add("Pierścień Siły", StatKey::Str, 5.0)],
                 actions: Vec::new(),
                 armor_tier: None,
+                armor_override: None,
                 has_pockets: false,
                 container: None,
                 consumable: None,
@@ -819,4 +821,199 @@ fn swapping_items_works_within_section_across_sections_and_with_worn_gear() {
         .map(|i| i.id)
         .collect();
     assert_eq!(bp_ids, vec![sword_id, dagger_id, leather_id]);
+}
+
+#[test]
+fn custom_armor_tier_preset_and_overrides_update_pool_penalties_and_clamp_damage() {
+    use game_core::ArmorTierStats;
+
+    let mut engine = GameEngine::new("Kajzer");
+    let base_def = engine.stat_total(&StatKey::Defense);
+    let base_mov = engine.stat_total(&StatKey::Movement);
+
+    // Create a masterwork Plate fragment: higher HP (8 vs 5), higher reduction (4 vs 3),
+    // and lighter penalties (defense_penalty 0.0, movement_penalty 0.5).
+    let custom_stats = ArmorTierStats {
+        hp_per_fragment: 8,
+        reduction_per_fragment: 4,
+        defense_penalty: 0.0,
+        ap_penalty: 0.25,
+        stamina_penalty: 0.0,
+        movement_penalty: 1.0,
+    };
+    let added = engine
+        .apply(GameCommand::AddCustomItem {
+            draft: ItemDraft {
+                name: "Mistrzowski Kirys".to_string(),
+                category: ItemCategory::Armor,
+                description: "Kuty z mithrilu".to_string(),
+                space_taken: 8.0,
+                quantity: 1,
+                modifiers: Vec::new(),
+                actions: Vec::new(),
+                armor_tier: Some(ArmorTier::Plate),
+                armor_override: Some(Box::new(custom_stats)),
+                has_pockets: false,
+                container: None,
+                consumable: None,
+                repair_kit_silver: None,
+                magic_capacity: None,
+            },
+            location: ItemLocation::Worn,
+            payment: Payment::ZERO,
+        })
+        .expect("add custom armor directly to Worn");
+
+    let armor_id = added
+        .iter()
+        .find_map(|e| match e {
+            DomainEvent::ItemAdded { item, .. } => Some(item.id),
+            _ => None,
+        })
+        .expect("armor item id");
+
+    let snap = engine.armor_snapshot();
+    assert_eq!(snap.worn_slots, 1);
+    assert_eq!(snap.armor_max_hp, 8);
+    assert_eq!(snap.armor_current_hp, 8);
+    assert_eq!(snap.total_reduction, 4);
+    assert_eq!(snap.full_repair_cost_silver, (1 + 4) * 8);
+    // Custom defense penalty is 0.0 (not Plate's default 1.0)
+    assert_eq!(engine.stat_total(&StatKey::Defense), base_def);
+    // Custom movement penalty is 0.5 (rounds half-up from base_mov - 0.5)
+    assert_eq!(engine.stat_total(&StatKey::Movement), base_mov - 1);
+
+    // Damage armor by 7 HP (leaving 1/8 HP), then edit armor down to default Plate (5 HP):
+    // armor_damage_taken must clamp to 5, and armor_override normalizes to None!
+    engine
+        .apply(GameCommand::AdjustArmorDamage { delta: 7 })
+        .expect("damage armor");
+    assert_eq!(engine.armor_snapshot().armor_damage_taken, 7);
+
+    engine
+        .apply(GameCommand::UpdateItem {
+            id: armor_id,
+            draft: ItemDraft {
+                name: "Mistrzowski Kirys".to_string(),
+                category: ItemCategory::Armor,
+                description: "Zwykła płyta".to_string(),
+                space_taken: 10.0,
+                quantity: 1,
+                modifiers: Vec::new(),
+                actions: Vec::new(),
+                armor_tier: Some(ArmorTier::Plate),
+                armor_override: Some(Box::new(ArmorTier::Plate.stats())),
+                has_pockets: false,
+                container: None,
+                consumable: None,
+                repair_kit_silver: None,
+                magic_capacity: None,
+            },
+        })
+        .expect("update armor back to preset");
+
+    let updated = engine
+        .inventory
+        .iter()
+        .find(|i| i.id == armor_id)
+        .expect("updated armor");
+    assert_eq!(
+        updated.armor_override, None,
+        "identical-to-preset override should normalize to None"
+    );
+    let snap2 = engine.armor_snapshot();
+    assert_eq!(snap2.armor_max_hp, 5);
+    assert_eq!(snap2.armor_damage_taken, 5);
+    assert_eq!(snap2.armor_current_hp, 0);
+    assert_eq!(snap2.total_reduction, 3);
+    assert_eq!(engine.stat_total(&StatKey::Defense), base_def - 1);
+}
+
+#[test]
+fn custom_item_with_action_cards_and_modifiers_updates_cleanly() {
+    use game_core::ActionCard;
+
+    let mut engine = GameEngine::new("Kajzer");
+    let card_a = ActionCard {
+        card_value: 2,
+        action_name: "Pchnięcie".to_string(),
+        action_cost: 1.5,
+        range: "Wręcz".to_string(),
+        hit_roll: "1k20+2".to_string(),
+        damage_roll: "1k8+3".to_string(),
+        targets: "1".to_string(),
+        turn_execution: "Gracza".to_string(),
+        description: "Przebija lekką zbroję||Odrzuca o 5ft".to_string(),
+    };
+    let card_b = ActionCard {
+        card_value: 5,
+        action_name: "Riposta".to_string(),
+        action_cost: 1.0,
+        range: "Wręcz".to_string(),
+        hit_roll: "1k20".to_string(),
+        damage_roll: "1k6+1".to_string(),
+        targets: "1".to_string(),
+        turn_execution: "Wroga".to_string(),
+        description: "Reakcja na chybiony atak".to_string(),
+    };
+
+    let added = engine
+        .apply(GameCommand::AddCustomItem {
+            draft: ItemDraft {
+                name: "Rapier Kajzera".to_string(),
+                category: ItemCategory::Melee,
+                description: "Szybka broń szermiercza".to_string(),
+                space_taken: 4.0,
+                quantity: 1,
+                modifiers: vec![Modifier::add("Rapier Kajzera", StatKey::Dex, 2.0)],
+                actions: vec![card_a.clone()],
+                armor_tier: None,
+                armor_override: None,
+                has_pockets: false,
+                container: None,
+                consumable: None,
+                repair_kit_silver: None,
+                magic_capacity: None,
+            },
+            location: ItemLocation::Equipped,
+            payment: Payment::ZERO,
+        })
+        .expect("add custom weapon with action card");
+
+    let weapon_id = added
+        .iter()
+        .find_map(|e| match e {
+            DomainEvent::ItemAdded { item, .. } => Some(item.id),
+            _ => None,
+        })
+        .expect("weapon id");
+
+    assert_eq!(engine.stat_total(&StatKey::Dex), 2);
+    assert_eq!(engine.inventory[0].actions, vec![card_a.clone()]);
+
+    // Update weapon to keep card_a, add card_b, and modify its stat bonus
+    engine
+        .apply(GameCommand::UpdateItem {
+            id: weapon_id,
+            draft: ItemDraft {
+                name: "Rapier Kajzera +1".to_string(),
+                category: ItemCategory::Melee,
+                description: "Ulepszony".to_string(),
+                space_taken: 4.0,
+                quantity: 1,
+                modifiers: vec![Modifier::add("Rapier Kajzera +1", StatKey::Dex, 4.0)],
+                actions: vec![card_a.clone(), card_b.clone()],
+                armor_tier: None,
+                armor_override: None,
+                has_pockets: false,
+                container: None,
+                consumable: None,
+                repair_kit_silver: None,
+                magic_capacity: None,
+            },
+        })
+        .expect("update weapon with second action card");
+
+    assert_eq!(engine.stat_total(&StatKey::Dex), 4);
+    assert_eq!(engine.inventory[0].actions, vec![card_a, card_b]);
 }

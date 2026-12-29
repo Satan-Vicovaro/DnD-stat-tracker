@@ -1201,6 +1201,73 @@ fn format_events(events: &[DomainEvent]) -> String {
                 format!("Reordered category #{id} -> index {new_index}")
             }
             DomainEvent::CustomCategoryDeleted { id } => format!("Deleted category #{id}"),
+            DomainEvent::DamageApplied {
+                damage_type,
+                raw_amount,
+                mitigation,
+                armor_absorbed,
+                base_hp_damage,
+            } => format!(
+                "Applied {raw_amount} {damage_type:?} damage (mit={mitigation}, armor=-{armor_absorbed}, hp=-{base_hp_damage})"
+            ),
+            DomainEvent::BaseHealthAdjusted {
+                delta,
+                current_hp,
+                max_hp,
+            } => format!("Base HP adjusted by {delta:+} -> {current_hp}/{max_hp}"),
+            DomainEvent::ActionPointsChanged { current_ap, max_ap } => {
+                format!("AP: {current_ap}/{max_ap}")
+            }
+            DomainEvent::RoundAdvanced {
+                round_number,
+                current_ap,
+            } => format!("Advanced to round #{round_number} (AP={current_ap})"),
+            DomainEvent::ManaChanged {
+                current_mana,
+                max_mana,
+                ..
+            } => format!("Mana: {current_mana}/{max_mana}"),
+            DomainEvent::ManaEffectsActivated {
+                total_cost,
+                healed_hp,
+            } => format!("Activated mana effects (cost={total_cost}, healed={healed_hp})"),
+            DomainEvent::ManaEffectsCancelled => "Cancelled active mana effects".to_string(),
+            DomainEvent::DayEnded {
+                current_mana,
+                max_mana,
+            } => format!("Ended day (mana restored {current_mana}/{max_mana})"),
+            DomainEvent::WeaponSlotUpdated {
+                item_id,
+                slot_index,
+            } => format!("Updated weapon #{item_id} slot #{}", slot_index + 1),
+            DomainEvent::WeaponActionUsed {
+                item_id,
+                slot_index,
+                action_name,
+                ap_cost,
+            } => format!(
+                "Used '{action_name}' on weapon #{item_id} slot #{} (-{ap_cost} PA)",
+                slot_index + 1
+            ),
+            DomainEvent::WeaponActionUndone {
+                item_id,
+                slot_index,
+                refunded_ap,
+            } => format!(
+                "Undid weapon #{item_id} slot #{} (+{refunded_ap} PA)",
+                slot_index + 1
+            ),
+            DomainEvent::ItemQuantityChanged {
+                id,
+                quantity,
+                removed,
+            } => {
+                if *removed {
+                    format!("Item #{id} depleted and removed")
+                } else {
+                    format!("Item #{id} quantity -> {quantity}")
+                }
+            }
             DomainEvent::EngineReset { name } => format!("Reset character '{name}' to Level 1"),
         })
         .collect::<Vec<_>>()

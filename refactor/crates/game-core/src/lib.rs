@@ -3,6 +3,7 @@
 
 pub mod catalog;
 pub mod character;
+pub mod combat;
 pub mod economy;
 pub mod engine;
 pub mod inventory;
@@ -13,6 +14,11 @@ pub mod status;
 
 pub use catalog::default_shop_catalog;
 pub use character::{AttributeBonus, Character, CharacterError, CoreAttributes, CoreStat};
+pub use combat::{
+    CombatSnapshot, CombatState, DamageType, ManaBuffKind, ManaBuffProvider, RollEvaluation,
+    SlotActionResolution, ULTIMATE_CARD_VALUE, WeaponSlotState, evaluate_roll_formula,
+    resolve_slot_actions,
+};
 pub use economy::{CoinType, CoinWeights, Payment, Wallet};
 pub use engine::{DomainEvent, GameCommand, GameEngine, GameError};
 pub use inventory::{

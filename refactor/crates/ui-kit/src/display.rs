@@ -1,5 +1,5 @@
 use clay_layout::{
-    ClayLayoutScope, Declaration, fixed, grow,
+    ClayLayoutScope, Color, Declaration, fixed, grow,
     layout::{Alignment, LayoutAlignmentX, LayoutAlignmentY, LayoutDirection, Padding, Sizing},
 };
 
@@ -8,11 +8,17 @@ use crate::{
     controls::{ButtonConfig, ButtonSize, ButtonStyle, ui_button},
     icons::{IconId, ui_icon},
     primitives::{
-        BadgePillSpec, align_center, align_left_center, grow_box, render_badge_pill, style_surface,
-        text, text_nowrap,
+        BadgePillSpec, align_center, align_left_center, grow_box, render_badge_pill,
+        step_critically_damped_spring, style_surface, text, text_nowrap,
     },
     theme::{FONT_MONO, FONT_SANS, FONT_SANS_BOLD, Theme, Tone},
 };
+
+const BAR_SPRING_OMEGA: f32 = 13.0;
+const BAR_TRAIL_SPRING_OMEGA: f32 = 7.5;
+const BAR_TRAIL_HOLD_SECS: f32 = 0.18;
+const BAR_VISIBLE_EPSILON: f32 = 0.0004;
+const BAR_GHOST_FADE_SPAN: f32 = 0.025;
 
 /// Compact pill badge with semantic tone styling.
 pub fn ui_badge<'clay: 'render, 'render>(
@@ -341,6 +347,250 @@ pub fn ui_progress_bar<'clay: 'render, 'render>(
     clay.with(&wrap_decl, |clay| {
         render_progress_header(clay, t, cfg);
         render_progress_track(clay, t, cfg);
+    });
+}
+
+/// Critically-damped spring animated gauge state with an optional trailing ghost bar on drops.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AnimatedBarState {
+    /// Smoothed primary fill ratio in `0.0..=1.0`.
+    pub current: f32,
+    /// Trailing ghost ratio in `0.0..=1.0` that lags behind decreases (e.g. HP/armor loss).
+    pub trailing: f32,
+    velocity: f32,
+    trailing_velocity: f32,
+    trail_hold: f32,
+    initialized: bool,
+}
+
+impl Default for AnimatedBarState {
+    fn default() -> Self {
+        Self {
+            current: 0.0,
+            trailing: 0.0,
+            velocity: 0.0,
+            trailing_velocity: 0.0,
+            trail_hold: 0.0,
+            initialized: false,
+        }
+    }
+}
+
+impl AnimatedBarState {
+    /// Creates an initialized bar snapped at `initial` (`0.0..=1.0`).
+    pub fn new(initial: f32) -> Self {
+        let clamped = initial.clamp(0.0, 1.0);
+        Self {
+            current: clamped,
+            trailing: clamped,
+            velocity: 0.0,
+            trailing_velocity: 0.0,
+            trail_hold: 0.0,
+            initialized: true,
+        }
+    }
+
+    /// Snaps both primary and trailing ratios immediately to `target`.
+    pub fn snap(&mut self, target: f32) {
+        let clamped = target.clamp(0.0, 1.0);
+        self.current = clamped;
+        self.trailing = clamped;
+        self.velocity = 0.0;
+        self.trailing_velocity = 0.0;
+        self.trail_hold = 0.0;
+        self.initialized = true;
+    }
+
+    /// Advances the bar smoothly toward `target` over `dt` seconds with critically-damped springs.
+    /// First call on a `Default` bar snaps immediately so opening a screen never sweeps from 0.
+    pub fn tick(&mut self, target: f32, dt: f32) {
+        let target = target.clamp(0.0, 1.0);
+        if !self.initialized {
+            self.snap(target);
+            return;
+        }
+        let dt = dt.max(0.0);
+        if dt <= 0.0 {
+            return;
+        }
+
+        // Detect a fresh drop to briefly hold the trailing ghost before draining.
+        if target < self.current - 0.005
+            && self.trail_hold <= 0.0
+            && (self.trailing - self.current).abs() < 0.02
+        {
+            self.trail_hold = BAR_TRAIL_HOLD_SECS;
+            self.trailing_velocity = 0.0;
+        }
+
+        step_critically_damped_spring(
+            &mut self.current,
+            &mut self.velocity,
+            target,
+            BAR_SPRING_OMEGA,
+            dt,
+        );
+        self.current = self.current.clamp(0.0, 1.0);
+
+        if self.trailing <= self.current {
+            self.trailing = self.current;
+            self.trailing_velocity = 0.0;
+            self.trail_hold = 0.0;
+        } else if self.trail_hold > 0.0 {
+            self.trail_hold = (self.trail_hold - dt).max(0.0);
+        } else {
+            step_critically_damped_spring(
+                &mut self.trailing,
+                &mut self.trailing_velocity,
+                self.current,
+                BAR_TRAIL_SPRING_OMEGA,
+                dt,
+            );
+            self.trailing = self.trailing.clamp(self.current, 1.0);
+        }
+    }
+}
+
+/// Configuration for [`ui_animated_bar`] (track-only smooth gauge with optional trailing ghost).
+#[derive(Debug, Clone, Copy)]
+pub struct AnimatedBarConfig {
+    pub state: AnimatedBarState,
+    pub tone: Tone,
+    pub trail_tone: Option<Tone>,
+    pub height: f32,
+}
+
+/// Sleek pill-rounded animated gauge track with optional trailing ghost delta segment.
+pub fn ui_animated_bar<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &UiContext<'render>,
+    cfg: &AnimatedBarConfig,
+) {
+    let t = ctx.theme;
+    let cur = cfg.state.current.clamp(0.0, 1.0);
+    let trail = cfg.state.trailing.clamp(cur, 1.0);
+    let ghost_delta = if cfg.trail_tone.is_some() {
+        (trail - cur).max(0.0)
+    } else {
+        0.0
+    };
+    let radius = cfg.height * 0.5;
+    let main_fill = t.palette(cfg.tone).fill;
+
+    // Smoothly blend right-side pill cap and ghost opacity so there is zero corner pop at end.
+    let ghost_presence = (ghost_delta / BAR_GHOST_FADE_SPAN).clamp(0.0, 1.0);
+    let right_cap_r = radius * (1.0 - ghost_presence);
+
+    let mut track = Declaration::new();
+    track
+        .layout()
+        .width(grow!())
+        .height(fixed!(cfg.height))
+        .direction(LayoutDirection::LeftToRight)
+        .end()
+        .corner_radius()
+        .all(radius)
+        .end()
+        .background_color(t.bg_elevated);
+
+    clay.with(&track, |clay| {
+        if cur > BAR_VISIBLE_EPSILON {
+            let mut fill = Declaration::new();
+            fill.layout()
+                .width(Sizing::Percent(cur))
+                .height(grow!())
+                .end()
+                .corner_radius()
+                .top_left(radius)
+                .bottom_left(radius)
+                .top_right(right_cap_r)
+                .bottom_right(right_cap_r)
+                .end()
+                .background_color(main_fill);
+            clay.with(&fill, |_| {});
+        }
+
+        if ghost_delta > BAR_VISIBLE_EPSILON
+            && let Some(ghost_tone) = cfg.trail_tone
+        {
+            let base = t.palette(ghost_tone).fill_hover;
+            let faded = Color::rgba(base.r, base.g, base.b, base.a * ghost_presence);
+            let mut ghost = Declaration::new();
+            ghost
+                .layout()
+                .width(Sizing::Percent(ghost_delta))
+                .height(grow!())
+                .end()
+                .background_color(faded);
+            if cur > BAR_VISIBLE_EPSILON {
+                ghost
+                    .corner_radius()
+                    .top_right(radius)
+                    .bottom_right(radius)
+                    .end();
+            } else {
+                ghost.corner_radius().all(radius).end();
+            }
+            clay.with(&ghost, |_| {});
+        }
+    });
+}
+
+/// Configuration for [`ui_animated_progress_bar`].
+#[derive(Debug, Clone, Copy)]
+pub struct AnimatedProgressBarConfig<'render> {
+    pub id: &'static str,
+    pub label: Option<&'render str>,
+    pub value_text: Option<&'render str>,
+    pub state: AnimatedBarState,
+    pub tone: Tone,
+    pub trail_tone: Option<Tone>,
+    pub height: f32,
+    pub meta: Option<ElementMeta>,
+}
+
+/// Labeled progress bar driven by [`AnimatedBarState`] with optional trailing ghost segment.
+pub fn ui_animated_progress_bar<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    cfg: &AnimatedProgressBarConfig<'render>,
+) {
+    let t = ctx.theme;
+    let id = clay.id(cfg.id);
+    ctx.register_meta(id, cfg.meta);
+
+    let header_cfg = ProgressBarConfig {
+        id: cfg.id,
+        label: cfg.label,
+        value_text: cfg.value_text,
+        ratio: cfg.state.current,
+        tone: cfg.tone,
+        height: cfg.height,
+        meta: None,
+    };
+
+    let mut wrap_decl = Declaration::new();
+    wrap_decl
+        .id(id)
+        .layout()
+        .width(grow!())
+        .child_gap(t.space_2xs)
+        .direction(LayoutDirection::TopToBottom)
+        .end()
+        .background_color(t.hit_target);
+
+    clay.with(&wrap_decl, |clay| {
+        render_progress_header(clay, t, &header_cfg);
+        ui_animated_bar(
+            clay,
+            ctx,
+            &AnimatedBarConfig {
+                state: cfg.state,
+                tone: cfg.tone,
+                trail_tone: cfg.trail_tone,
+                height: cfg.height,
+            },
+        );
     });
 }
 

@@ -7,9 +7,9 @@ use clay_layout::{
     math::Vector2,
 };
 use game_core::{
-    ArmorTier, BonusScope, ContainerKind, ContainerSpec, GameCommand, GameEngine, InventoryItem,
-    ItemCategory, ItemDraft, ItemLocation, Modifier, ModifierOp, Payment,
-    REPAIR_KIT_SPACE_PER_SILVER, StatKey,
+    ActionCard, ArmorTier, ArmorTierStats, BonusScope, ConsumableSpec, ContainerKind,
+    ContainerSpec, GameCommand, GameEngine, InventoryItem, ItemCategory, ItemDraft, ItemLocation,
+    Modifier, ModifierOp, Payment, REPAIR_KIT_SPACE_PER_SILVER, StatKey,
 };
 use ui_kit::{
     context::{ElementMeta, UiContext},
@@ -20,28 +20,35 @@ use ui_kit::{
     display::{ChipStyle, ProgressBarConfig, ui_chip, ui_progress_bar},
     icons::IconId,
     inputs::{
-        SelectConfig, SelectState, StepperAction, StepperConfig, StepperSize, TextAreaConfig,
-        TextInputConfig, ui_select, ui_stepper, ui_text_area, ui_text_input,
+        AutoTextAreaConfig, SelectConfig, SelectState, StepperAction, StepperConfig, StepperSize,
+        TextInputConfig, ui_auto_text_area, ui_select, ui_stepper, ui_text_input,
     },
     layout::{
-        PageContainerConfig, ScrollState, SectionHeaderConfig, StripCardConfig, ui_col, ui_divider,
-        ui_grow, ui_hairline, ui_page_container, ui_row, ui_row_center, ui_section_header,
+        PageContainerConfig, ScrollAreaConfig, ScrollState, SectionHeaderConfig, StripCardConfig,
+        ui_col, ui_divider, ui_field_group, ui_field_group_fit, ui_grow, ui_hairline,
+        ui_page_container, ui_row, ui_row_center, ui_scroll_area, ui_section_header,
         ui_strip_card_with_overlay, ui_text, ui_text_nowrap,
     },
     overlays::{ModalConfig, ModalSize, ui_modal},
+    table::{
+        ColumnAlign, DataCell, DataColumn, DataRow, DataTableAction, DataTableConfig,
+        FormTableCol, TableDensity, TableStyle, ui_data_table, ui_form_table,
+    },
     theme::{FONT_MONO, FONT_SANS, FONT_SANS_BOLD, ItemTone, Tone},
 };
 
 use crate::{
     economy_bar::{EconomyBarStrings, render_economy_bar},
     item_components::{
-        FormattedActionCard, ItemStripHeaderSpec, format_cards_count, format_compact_f64,
-        item_category_visual, render_action_card_grid, render_item_strip_header,
+        FormattedActionCard, FormattedArmorStats, ItemStripHeaderSpec, format_cards_count,
+        format_compact_f64, item_category_visual, render_action_card_grid,
+        render_armor_stats_table, render_item_strip_header,
     },
 };
 
 const SMALL_INPUT_W: f32 = 110.0;
 const ITEM_OPTIONS_COL_W: f32 = 140.0;
+const ITEM_MODAL_BODY_MAX_H: f32 = 700.0;
 const SPLIT_SLIDER_W: f32 = 340.0;
 const DESC_ROWS: u16 = 2;
 const DRAG_THRESHOLD_PX: f32 = 6.0;
@@ -59,14 +66,49 @@ pub const FIELD_ITEM_NAME: &str = "inv-item-name";
 pub const FIELD_ITEM_DESC: &str = "inv-item-desc";
 pub const FIELD_ITEM_SPACE: &str = "inv-item-space";
 pub const FIELD_ITEM_QTY: &str = "inv-item-qty";
+pub const FIELD_ITEM_CONT_BONUS: &str = "inv-item-cont-bonus";
 pub const FIELD_ITEM_REPAIR_SILVER: &str = "inv-item-repair-silver";
+pub const FIELD_ARMOR_HP: &str = "ie-armor-hp";
+pub const FIELD_ARMOR_RED: &str = "ie-armor-red";
+pub const FIELD_ARMOR_DEF_PEN: &str = "ie-armor-def-pen";
+pub const FIELD_ARMOR_AP_PEN: &str = "ie-armor-ap-pen";
+pub const FIELD_ARMOR_STAM_PEN: &str = "ie-armor-stam-pen";
+pub const FIELD_ARMOR_MOVE_PEN: &str = "ie-armor-move-pen";
 pub const FIELD_ITEM_MOD_VAL: &str = "inv-item-mod-val";
+pub const FIELD_ITEM_MOD_CUSTOM: &str = "inv-item-mod-custom";
+pub const FIELD_ACT_NAME: &str = "ie-act-name";
+pub const FIELD_ACT_COST: &str = "ie-act-cost";
+pub const FIELD_ACT_VAL: &str = "ie-act-val";
+pub const FIELD_ACT_HIT: &str = "ie-act-hit";
+pub const FIELD_ACT_DMG: &str = "ie-act-dmg";
+pub const FIELD_ACT_RANGE: &str = "ie-act-range";
+pub const FIELD_ACT_TARGETS: &str = "ie-act-targets";
+pub const FIELD_ACT_TURN: &str = "ie-act-turn";
+pub const FIELD_ACT_DESC: &str = "ie-act-desc";
 pub const FIELD_ITEM_PAY_GOLD: &str = "inv-item-pay-g";
 pub const FIELD_ITEM_PAY_SILVER: &str = "inv-item-pay-s";
 pub const FIELD_ITEM_PAY_COPPER: &str = "inv-item-pay-c";
 
 const MAX_INV_SLOTS: usize = 48;
 const MAX_CUSTOM_CATS: usize = 12;
+const MAX_MODAL_MODS: usize = 16;
+const MAX_MODAL_ACTIONS: usize = 12;
+
+const ITEM_MOD_RM_IDS: [&str; MAX_MODAL_MODS] = [
+    "ie-mod-rm-0", "ie-mod-rm-1", "ie-mod-rm-2", "ie-mod-rm-3", "ie-mod-rm-4", "ie-mod-rm-5",
+    "ie-mod-rm-6", "ie-mod-rm-7", "ie-mod-rm-8", "ie-mod-rm-9", "ie-mod-rm-10", "ie-mod-rm-11",
+    "ie-mod-rm-12", "ie-mod-rm-13", "ie-mod-rm-14", "ie-mod-rm-15",
+];
+const ITEM_ACT_EDIT_IDS: [&str; MAX_MODAL_ACTIONS] = [
+    "ie-act-edit-0", "ie-act-edit-1", "ie-act-edit-2", "ie-act-edit-3", "ie-act-edit-4",
+    "ie-act-edit-5", "ie-act-edit-6", "ie-act-edit-7", "ie-act-edit-8", "ie-act-edit-9",
+    "ie-act-edit-10", "ie-act-edit-11",
+];
+const ITEM_ACT_DEL_IDS: [&str; MAX_MODAL_ACTIONS] = [
+    "ie-act-del-0", "ie-act-del-1", "ie-act-del-2", "ie-act-del-3", "ie-act-del-4",
+    "ie-act-del-5", "ie-act-del-6", "ie-act-del-7", "ie-act-del-8", "ie-act-del-9",
+    "ie-act-del-10", "ie-act-del-11",
+];
 
 macro_rules! static_id_table {
     ($name:ident, $prefix:literal, $($n:literal),+) => {
@@ -81,6 +123,7 @@ static_id_table!(INV_MERGE_IDS, "inv-merge-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 
 static_id_table!(INV_USE_IDS, "inv-use-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47);
 static_id_table!(INV_EDIT_IDS, "inv-edit-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47);
 static_id_table!(INV_DEL_IDS, "inv-del-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47);
+static_id_table!(INV_ARMOR_TBL_IDS, "inv-atbl-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47);
 
 const CUSTOM_CAT_LIMIT_IDS: [&str; MAX_CUSTOM_CATS] = [
     "inv-cat-lim-0", "inv-cat-lim-1", "inv-cat-lim-2", "inv-cat-lim-3", "inv-cat-lim-4",
@@ -141,7 +184,10 @@ const CONTAINER_KIND_OPTS: [ChoiceOption<'static>; 3] = [
     ChoiceOption { label: "Pasek (+5)", meta: Some(ElementMeta::new("ie-cont-2", "option")) },
 ];
 
-const ITEM_MOD_STAT_OPTS: [ChoiceOption<'static>; 11] = [
+const ITEM_MOD_CORE_COUNT: usize = 4;
+const ITEM_MOD_CUSTOM_IDX: usize = ITEM_MOD_STAT_OPTS.len() - 1;
+
+const ITEM_MOD_STAT_OPTS: [ChoiceOption<'static>; 17] = [
     ChoiceOption { label: "Siła (SIŁ)", meta: Some(ElementMeta::new("ie-stat-str", "option")) },
     ChoiceOption { label: "Zwinność (ZWI)", meta: Some(ElementMeta::new("ie-stat-dex", "option")) },
     ChoiceOption { label: "Wiedza (WIE)", meta: Some(ElementMeta::new("ie-stat-wis", "option")) },
@@ -152,22 +198,83 @@ const ITEM_MOD_STAT_OPTS: [ChoiceOption<'static>; 11] = [
     ChoiceOption { label: "Wytrwałość", meta: Some(ElementMeta::new("ie-stat-stam", "option")) },
     ChoiceOption { label: "Ruch (ft)", meta: Some(ElementMeta::new("ie-stat-move", "option")) },
     ChoiceOption { label: "Max Mana", meta: Some(ElementMeta::new("ie-stat-mana", "option")) },
+    ChoiceOption { label: "Mana na turę", meta: Some(ElementMeta::new("ie-stat-mana-turn", "option")) },
     ChoiceOption { label: "Sloty zbroi", meta: Some(ElementMeta::new("ie-stat-armor", "option")) },
+    ChoiceOption { label: "Poj. Plecaka", meta: Some(ElementMeta::new("ie-stat-bp", "option")) },
+    ChoiceOption { label: "Poj. Podręcznych", meta: Some(ElementMeta::new("ie-stat-quick", "option")) },
+    ChoiceOption { label: "Poj. Kołczanu", meta: Some(ElementMeta::new("ie-stat-quiver", "option")) },
+    ChoiceOption { label: "Poj. Paska", meta: Some(ElementMeta::new("ie-stat-belt", "option")) },
+    ChoiceOption { label: "Własna statystyka…", meta: Some(ElementMeta::new("ie-stat-custom", "option")) },
 ];
 
-fn item_mod_stat_from_idx(idx: usize) -> StatKey {
+const ITEM_MOD_OP_OPTS: [ChoiceOption<'static>; 2] = [
+    ChoiceOption { label: "+ Dodaj", meta: Some(ElementMeta::new("ie-mod-op-add", "option")) },
+    ChoiceOption { label: "× Mnożnik", meta: Some(ElementMeta::new("ie-mod-op-mult", "option")) },
+];
+
+const ITEM_MOD_SCOPE_OPTS: [ChoiceOption<'static>; 2] = [
+    ChoiceOption { label: "+ Pochodne", meta: Some(ElementMeta::new("ie-mod-scope-deriv", "option")) },
+    ChoiceOption { label: "Tylko atrybut", meta: Some(ElementMeta::new("ie-mod-scope-only", "option")) },
+];
+
+fn item_mod_stat_from_idx(idx: usize, custom_name: &str) -> Option<StatKey> {
     match idx {
-        0 => StatKey::Str,
-        1 => StatKey::Dex,
-        2 => StatKey::Wis,
-        3 => StatKey::Cha,
-        4 => StatKey::MaxHp,
-        5 => StatKey::Defense,
-        6 => StatKey::MaxAp,
-        7 => StatKey::MaxStamina,
-        8 => StatKey::Movement,
-        9 => StatKey::MaxMana,
-        _ => StatKey::MaxArmorSlots,
+        0 => Some(StatKey::Str),
+        1 => Some(StatKey::Dex),
+        2 => Some(StatKey::Wis),
+        3 => Some(StatKey::Cha),
+        4 => Some(StatKey::MaxHp),
+        5 => Some(StatKey::Defense),
+        6 => Some(StatKey::MaxAp),
+        7 => Some(StatKey::MaxStamina),
+        8 => Some(StatKey::Movement),
+        9 => Some(StatKey::MaxMana),
+        10 => Some(StatKey::ManaPerTurn),
+        11 => Some(StatKey::MaxArmorSlots),
+        12 => Some(StatKey::BackpackSpace),
+        13 => Some(StatKey::QuickSpace),
+        14 => Some(StatKey::QuiverSpace),
+        15 => Some(StatKey::BackSpace),
+        _ => {
+            let trimmed = custom_name.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(StatKey::Custom(trimmed.to_string()))
+            }
+        }
+    }
+}
+
+fn modifier_stat_label(stat: &StatKey) -> &str {
+    match stat {
+        StatKey::Str => "Siła (SIŁ)",
+        StatKey::Dex => "Zwinność (ZWI)",
+        StatKey::Wis => "Wiedza (WIE)",
+        StatKey::Cha => "Charyzma (CHA)",
+        StatKey::MaxHp => "Max HP",
+        StatKey::Defense => "Obrona",
+        StatKey::MaxAp => "Punkty Akcji",
+        StatKey::MaxStamina => "Wytrwałość",
+        StatKey::Movement => "Ruch (ft)",
+        StatKey::MaxMana => "Max Mana",
+        StatKey::ManaPerTurn => "Mana na turę",
+        StatKey::MaxArmorSlots => "Sloty zbroi",
+        StatKey::BackpackSpace => "Poj. Plecaka",
+        StatKey::QuickSpace => "Poj. Podręcznych",
+        StatKey::QuiverSpace => "Poj. Kołczanu",
+        StatKey::BackSpace => "Poj. Paska",
+        StatKey::Custom(name) => name.as_str(),
+    }
+}
+
+fn modifier_value_label(m: &Modifier) -> String {
+    match m.op {
+        ModifierOp::Add => {
+            let sign = if m.value >= 0.0 { "+" } else { "" };
+            format!("{sign}{}", format_compact_f64(m.value))
+        }
+        ModifierOp::Mult => format!("×{}", format_compact_f64(m.value)),
     }
 }
 
@@ -306,15 +413,28 @@ pub struct ItemModalControls {
     pub tier_select: SelectState,
     pub container_select: SelectState,
     pub mod_stat_select: SelectState,
+    pub mod_op_select: SelectState,
+    pub mod_scope_select: SelectState,
     pub scroll: ScrollState,
 }
 
 impl ItemModalControls {
+    pub fn any_dropdown_open(&self) -> bool {
+        self.cat_select.open
+            || self.tier_select.open
+            || self.container_select.open
+            || self.mod_stat_select.open
+            || self.mod_op_select.open
+            || self.mod_scope_select.open
+    }
+
     pub fn close_all_dropdowns(&mut self) {
         self.cat_select.open = false;
         self.tier_select.open = false;
         self.container_select.open = false;
         self.mod_stat_select.open = false;
+        self.mod_op_select.open = false;
+        self.mod_scope_select.open = false;
     }
 }
 
@@ -330,10 +450,26 @@ pub struct ItemEditorModalState {
     pub quantity_input: String,
     pub has_pockets: bool,
     pub armor_tier_idx: usize,
+    pub armor_hp_input: String,
+    pub armor_red_input: String,
+    pub armor_def_pen_input: String,
+    pub armor_ap_pen_input: String,
+    pub armor_stam_pen_input: String,
+    pub armor_move_pen_input: String,
     pub container_kind_idx: usize,
+    pub container_bonus_input: String,
     pub repair_silver_input: String,
+    pub preserved_consumable: Option<ConsumableSpec>,
+    pub preserved_magic_capacity: Option<u32>,
+    pub actions: Vec<ActionCard>,
+    pub selected_action_idx: Option<usize>,
+    pub act_cost_input: String,
+    pub act_val_input: String,
     pub modifiers: Vec<Modifier>,
     pub mod_stat_idx: usize,
+    pub mod_op_idx: usize,
+    pub mod_scope_idx: usize,
+    pub mod_custom_name: String,
     pub mod_val_input: String,
     pub will_pay: bool,
     pub pay_gold: String,
@@ -342,9 +478,17 @@ pub struct ItemEditorModalState {
     pub controls: ItemModalControls,
 }
 
+fn default_container_bonus(kind_idx: usize) -> f64 {
+    match kind_idx {
+        0 => 10.0,
+        1 => 10.0,
+        _ => 5.0,
+    }
+}
+
 impl Default for ItemEditorModalState {
     fn default() -> Self {
-        Self {
+        let mut s = Self {
             open: false,
             editing_id: None,
             name: String::new(),
@@ -354,17 +498,35 @@ impl Default for ItemEditorModalState {
             quantity_input: "1".to_string(),
             has_pockets: false,
             armor_tier_idx: 0,
+            armor_hp_input: String::new(),
+            armor_red_input: String::new(),
+            armor_def_pen_input: String::new(),
+            armor_ap_pen_input: String::new(),
+            armor_stam_pen_input: String::new(),
+            armor_move_pen_input: String::new(),
             container_kind_idx: 0,
+            container_bonus_input: "10".to_string(),
             repair_silver_input: "50".to_string(),
+            preserved_consumable: None,
+            preserved_magic_capacity: None,
+            actions: Vec::new(),
+            selected_action_idx: None,
+            act_cost_input: "1".to_string(),
+            act_val_input: "1".to_string(),
             modifiers: Vec::new(),
             mod_stat_idx: 0,
+            mod_op_idx: 0,
+            mod_scope_idx: 0,
+            mod_custom_name: String::new(),
             mod_val_input: "1".to_string(),
             will_pay: false,
             pay_gold: "0".to_string(),
             pay_silver: "0".to_string(),
             pay_copper: "0".to_string(),
             controls: ItemModalControls::default(),
-        }
+        };
+        s.apply_armor_tier_preset(0);
+        s
     }
 }
 
@@ -376,6 +538,71 @@ impl ItemEditorModalState {
         };
     }
 
+    pub fn set_armor_stats_inputs(&mut self, stats: ArmorTierStats) {
+        self.armor_hp_input = stats.hp_per_fragment.to_string();
+        self.armor_red_input = stats.reduction_per_fragment.to_string();
+        self.armor_def_pen_input = format_compact_f64(stats.defense_penalty);
+        self.armor_ap_pen_input = format_compact_f64(stats.ap_penalty);
+        self.armor_stam_pen_input = format_compact_f64(stats.stamina_penalty);
+        self.armor_move_pen_input = format_compact_f64(stats.movement_penalty);
+    }
+
+    pub fn apply_armor_tier_preset(&mut self, tier_idx: usize) {
+        let clamped = tier_idx.min(ArmorTier::ALL.len().saturating_sub(1));
+        self.armor_tier_idx = clamped;
+        let tier = ArmorTier::ALL[clamped];
+        self.set_armor_stats_inputs(tier.stats());
+    }
+
+    pub fn apply_container_kind_preset(&mut self, kind_idx: usize) {
+        self.container_kind_idx = kind_idx.min(2);
+        self.container_bonus_input = format_compact_f64(default_container_bonus(self.container_kind_idx));
+    }
+
+    pub fn select_action(&mut self, idx: Option<usize>) {
+        self.selected_action_idx = idx.filter(|&i| i < self.actions.len());
+        if let Some(i) = self.selected_action_idx {
+            self.act_cost_input = format_compact_f64(self.actions[i].action_cost);
+            self.act_val_input = self.actions[i].card_value.to_string();
+        }
+    }
+
+    pub fn add_action(&mut self) {
+        if self.actions.len() >= MAX_MODAL_ACTIONS {
+            return;
+        }
+        let next_idx = self.actions.len();
+        self.actions.push(ActionCard {
+            card_value: 1,
+            action_name: "Nowa akcja".to_string(),
+            action_cost: 1.0,
+            range: "Wręcz".to_string(),
+            hit_roll: "d20".to_string(),
+            damage_roll: "d6".to_string(),
+            targets: "1".to_string(),
+            turn_execution: "Gracza".to_string(),
+            description: String::new(),
+        });
+        self.select_action(Some(next_idx));
+    }
+
+    pub fn remove_action(&mut self, idx: usize) {
+        if idx >= self.actions.len() {
+            return;
+        }
+        self.actions.remove(idx);
+        let next_sel = if self.actions.is_empty() {
+            None
+        } else {
+            match self.selected_action_idx {
+                Some(sel) if sel == idx => Some(idx.min(self.actions.len() - 1)),
+                Some(sel) if sel > idx => Some(sel - 1),
+                other => other,
+            }
+        };
+        self.select_action(next_sel);
+    }
+
     pub fn open_edit(&mut self, item: &InventoryItem) {
         let cat_idx = ItemCategory::ALL
             .iter()
@@ -385,13 +612,18 @@ impl ItemEditorModalState {
             .armor_tier
             .and_then(|t| ArmorTier::ALL.iter().position(|x| *x == t))
             .unwrap_or(0);
-        let cont_idx = match item.container.map(|c| c.kind) {
-            Some(ContainerKind::Backpack) => 0,
-            Some(ContainerKind::Quiver) => 1,
-            Some(ContainerKind::Belt) => 2,
-            None => 0,
+        let (cont_idx, cont_bonus) = match item.container {
+            Some(c) => {
+                let idx = match c.kind {
+                    ContainerKind::Backpack => 0,
+                    ContainerKind::Quiver => 1,
+                    ContainerKind::Belt => 2,
+                };
+                (idx, c.bonus_space)
+            }
+            None => (0, default_container_bonus(0)),
         };
-        *self = Self {
+        let mut next = Self {
             open: true,
             editing_id: Some(item.id),
             name: item.name.clone(),
@@ -402,16 +634,24 @@ impl ItemEditorModalState {
             has_pockets: item.has_pockets,
             armor_tier_idx: tier_idx,
             container_kind_idx: cont_idx,
+            container_bonus_input: format_compact_f64(cont_bonus),
             repair_silver_input: item.repair_kit_silver.unwrap_or(50).to_string(),
+            preserved_consumable: item.consumable,
+            preserved_magic_capacity: item.magic_capacity,
+            actions: item.actions.clone(),
+            selected_action_idx: None,
             modifiers: item.modifiers.clone(),
-            mod_stat_idx: 0,
-            mod_val_input: "1".to_string(),
-            will_pay: false,
-            pay_gold: "0".to_string(),
-            pay_silver: "0".to_string(),
-            pay_copper: "0".to_string(),
-            controls: ItemModalControls::default(),
+            ..Self::default()
         };
+        if let Some(stats) = item.effective_armor_stats() {
+            next.set_armor_stats_inputs(stats);
+        } else {
+            next.apply_armor_tier_preset(tier_idx);
+        }
+        if !next.actions.is_empty() {
+            next.select_action(Some(0));
+        }
+        *self = next;
     }
 
     pub fn close(&mut self) {
@@ -427,16 +667,31 @@ impl ItemEditorModalState {
     }
 
     pub fn try_add_modifier(&mut self) -> Result<(), String> {
+        if self.modifiers.len() >= MAX_MODAL_MODS {
+            return Err("Osiągnięto maksymalną liczbę modyfikatorów.".to_string());
+        }
         let val = self
             .mod_val_input
             .trim()
             .replace(',', ".")
             .parse::<f64>()
             .map_err(|_| "Wpisz poprawną wartość modyfikatora.".to_string())?;
-        if !val.is_finite() || val == 0.0 {
+        let op = if self.mod_op_idx == 1 {
+            ModifierOp::Mult
+        } else {
+            ModifierOp::Add
+        };
+        if !val.is_finite() || (op == ModifierOp::Add && val == 0.0) {
             return Err("Wartość modyfikatora nie może wynosić 0.".to_string());
         }
-        let stat = item_mod_stat_from_idx(self.mod_stat_idx);
+        let Some(stat) = item_mod_stat_from_idx(self.mod_stat_idx, &self.mod_custom_name) else {
+            return Err("Wpisz nazwę własnej statystyki.".to_string());
+        };
+        let scope = if self.mod_stat_idx < ITEM_MOD_CORE_COUNT && self.mod_scope_idx == 1 {
+            BonusScope::AttributeOnly
+        } else {
+            BonusScope::WithDerivatives
+        };
         let source = if self.name.trim().is_empty() {
             "Przedmiot".to_string()
         } else {
@@ -446,10 +701,34 @@ impl ItemEditorModalState {
             source,
             stat,
             value: val,
-            op: ModifierOp::Add,
-            scope: BonusScope::WithDerivatives,
+            op,
+            scope,
         });
         Ok(())
+    }
+
+    fn parse_armor_override(&self, tier: ArmorTier) -> ArmorTierStats {
+        let base = tier.stats();
+        let parse_i32 = |raw: &str, fallback: i32| {
+            raw.trim().parse::<i32>().unwrap_or(fallback).max(0)
+        };
+        let parse_f64 = |raw: &str, fallback: f64| {
+            raw.trim()
+                .replace(',', ".")
+                .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite())
+                .unwrap_or(fallback)
+                .max(0.0)
+        };
+        ArmorTierStats {
+            hp_per_fragment: parse_i32(&self.armor_hp_input, base.hp_per_fragment),
+            reduction_per_fragment: parse_i32(&self.armor_red_input, base.reduction_per_fragment),
+            defense_penalty: parse_f64(&self.armor_def_pen_input, base.defense_penalty),
+            ap_penalty: parse_f64(&self.armor_ap_pen_input, base.ap_penalty),
+            stamina_penalty: parse_f64(&self.armor_stam_pen_input, base.stamina_penalty),
+            movement_penalty: parse_f64(&self.armor_move_pen_input, base.movement_penalty),
+        }
     }
 
     pub fn build_command(&self) -> Result<GameCommand, String> {
@@ -466,21 +745,22 @@ impl ItemEditorModalState {
         } else {
             None
         };
+        let armor_override = armor_tier.map(|tier| Box::new(self.parse_armor_override(tier)));
         let container = if cat == ItemCategory::Container {
-            Some(match self.container_kind_idx {
-                0 => ContainerSpec {
-                    kind: ContainerKind::Backpack,
-                    bonus_space: 10.0,
-                },
-                1 => ContainerSpec {
-                    kind: ContainerKind::Quiver,
-                    bonus_space: 10.0,
-                },
-                _ => ContainerSpec {
-                    kind: ContainerKind::Belt,
-                    bonus_space: 5.0,
-                },
-            })
+            let kind = match self.container_kind_idx {
+                0 => ContainerKind::Backpack,
+                1 => ContainerKind::Quiver,
+                _ => ContainerKind::Belt,
+            };
+            let bonus_space = self
+                .container_bonus_input
+                .trim()
+                .replace(',', ".")
+                .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .unwrap_or_else(|| default_container_bonus(self.container_kind_idx));
+            Some(ContainerSpec { kind, bonus_space })
         } else {
             None
         };
@@ -502,13 +782,26 @@ impl ItemEditorModalState {
             space_taken,
             quantity,
             modifiers: self.modifiers.clone(),
-            actions: Vec::new(),
+            actions: if cat.has_combat_actions() {
+                self.actions.clone()
+            } else {
+                Vec::new()
+            },
             armor_tier,
+            armor_override,
             has_pockets: cat == ItemCategory::Clothing && self.has_pockets,
             container,
-            consumable: None,
+            consumable: if cat == ItemCategory::Consumable {
+                self.preserved_consumable
+            } else {
+                None
+            },
             repair_kit_silver,
-            magic_capacity: None,
+            magic_capacity: if cat == ItemCategory::MagicStone {
+                self.preserved_magic_capacity
+            } else {
+                None
+            },
         };
 
         match self.editing_id {
@@ -578,11 +871,58 @@ impl InventoryScreenState {
             FIELD_ITEM_DESC => self.item_modal.description = text.to_string(),
             FIELD_ITEM_SPACE => self.item_modal.space_input = text.to_string(),
             FIELD_ITEM_QTY => self.item_modal.quantity_input = text.to_string(),
+            FIELD_ITEM_CONT_BONUS => self.item_modal.container_bonus_input = text.to_string(),
             FIELD_ITEM_REPAIR_SILVER => self.item_modal.repair_silver_input = text.to_string(),
+            FIELD_ARMOR_HP => self.item_modal.armor_hp_input = text.to_string(),
+            FIELD_ARMOR_RED => self.item_modal.armor_red_input = text.to_string(),
+            FIELD_ARMOR_DEF_PEN => self.item_modal.armor_def_pen_input = text.to_string(),
+            FIELD_ARMOR_AP_PEN => self.item_modal.armor_ap_pen_input = text.to_string(),
+            FIELD_ARMOR_STAM_PEN => self.item_modal.armor_stam_pen_input = text.to_string(),
+            FIELD_ARMOR_MOVE_PEN => self.item_modal.armor_move_pen_input = text.to_string(),
             FIELD_ITEM_MOD_VAL => self.item_modal.mod_val_input = text.to_string(),
+            FIELD_ITEM_MOD_CUSTOM => self.item_modal.mod_custom_name = text.to_string(),
             FIELD_ITEM_PAY_GOLD => self.item_modal.pay_gold = text.to_string(),
             FIELD_ITEM_PAY_SILVER => self.item_modal.pay_silver = text.to_string(),
             FIELD_ITEM_PAY_COPPER => self.item_modal.pay_copper = text.to_string(),
+            FIELD_ACT_NAME
+            | FIELD_ACT_COST
+            | FIELD_ACT_VAL
+            | FIELD_ACT_HIT
+            | FIELD_ACT_DMG
+            | FIELD_ACT_RANGE
+            | FIELD_ACT_TARGETS
+            | FIELD_ACT_TURN
+            | FIELD_ACT_DESC => {
+                if let Some(sel) = self.item_modal.selected_action_idx
+                    && let Some(act) = self.item_modal.actions.get_mut(sel)
+                {
+                    match field_id {
+                        FIELD_ACT_NAME => act.action_name = text.to_string(),
+                        FIELD_ACT_COST => {
+                            self.item_modal.act_cost_input = text.to_string();
+                            if let Ok(v) = text.trim().replace(',', ".").parse::<f64>()
+                                && v.is_finite()
+                                && v >= 0.0
+                            {
+                                act.action_cost = v;
+                            }
+                        }
+                        FIELD_ACT_VAL => {
+                            self.item_modal.act_val_input = text.to_string();
+                            if let Ok(v) = text.trim().parse::<i32>() {
+                                act.card_value = v;
+                            }
+                        }
+                        FIELD_ACT_HIT => act.hit_roll = text.to_string(),
+                        FIELD_ACT_DMG => act.damage_roll = text.to_string(),
+                        FIELD_ACT_RANGE => act.range = text.to_string(),
+                        FIELD_ACT_TARGETS => act.targets = text.to_string(),
+                        FIELD_ACT_TURN => act.turn_execution = text.to_string(),
+                        FIELD_ACT_DESC => act.description = text.to_string(),
+                        _ => {}
+                    }
+                }
+            }
             _ => return false,
         }
         true
@@ -625,12 +965,18 @@ pub enum InventoryUiAction {
     CloseItemModal,
     SetItemCategory(usize),
     SetItemArmorTier(usize),
+    ResetItemArmorPreset,
     SetItemContainerKind(usize),
     SetItemModStat(usize),
+    SetItemModOp(usize),
+    SetItemModScope(usize),
     ToggleItemPockets,
     ToggleItemWillPay,
     AddItemDraftModifier,
     RemoveItemDraftModifier(usize),
+    AddItemDraftAction,
+    SelectItemDraftAction(usize),
+    RemoveItemDraftAction(usize),
     ConfirmItemModal,
 }
 
@@ -644,6 +990,7 @@ struct FormattedInvCard {
     cards_count_label: String,
     space_label: String,
     description_bullets: Vec<String>,
+    armor_stats: Option<FormattedArmorStats>,
     modifier_chips: Vec<String>,
     actions: Vec<FormattedActionCard>,
     location: ItemLocation,
@@ -668,6 +1015,13 @@ struct FormattedSection {
     items: Vec<FormattedInvCard>,
 }
 
+struct FormattedDraftMod {
+    stat_label: String,
+    value_label: String,
+    scope_label: &'static str,
+    tone: Tone,
+}
+
 /// Pre-formatted strings rebuilt in Phase 1 so Phase 2 borrows immutably (`ADR-005`).
 #[derive(Default)]
 pub struct InventoryScreenStrings {
@@ -682,7 +1036,8 @@ pub struct InventoryScreenStrings {
     split_keep_label: String,
     split_new_label: String,
     split_amount_text: String,
-    item_draft_mods: Vec<String>,
+    item_draft_mods: Vec<FormattedDraftMod>,
+    item_draft_actions: Vec<String>,
     drag_ghost_label: String,
 }
 
@@ -704,11 +1059,17 @@ fn build_card(engine: &GameEngine, item: &InventoryItem, slot_idx: usize) -> For
     } else {
         format_compact_f64(item.total_space())
     };
+    let armor_stats = item.armor_tier.and_then(|tier| {
+        item.effective_armor_stats()
+            .map(|s| FormattedArmorStats::from_tier_and_stats(tier, s))
+    });
     let description_bullets = item
         .description
         .split("||")
         .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+        .filter(|s| {
+            !s.is_empty() && !(armor_stats.is_some() && s.starts_with("1 slot zbroi"))
+        })
         .collect();
     let modifier_chips = item
         .modifiers
@@ -736,6 +1097,7 @@ fn build_card(engine: &GameEngine, item: &InventoryItem, slot_idx: usize) -> For
         cards_count_label,
         space_label,
         description_bullets,
+        armor_stats,
         modifier_chips,
         actions,
         location: item.location,
@@ -925,8 +1287,49 @@ impl InventoryScreenStrings {
             .modifiers
             .iter()
             .map(|m| {
-                let sign = if m.value >= 0.0 { "+" } else { "" };
-                format!("{:?} {sign}{}", m.stat, format_compact_f64(m.value))
+                let is_core = matches!(
+                    m.stat,
+                    StatKey::Str | StatKey::Dex | StatKey::Wis | StatKey::Cha
+                );
+                let scope_label = if !is_core {
+                    "—"
+                } else if m.scope == BonusScope::AttributeOnly {
+                    "Tylko atrybut"
+                } else {
+                    "+ Pochodne"
+                };
+                let tone = match m.op {
+                    ModifierOp::Add if m.value < 0.0 => Tone::Rose,
+                    ModifierOp::Add => Tone::Emerald,
+                    ModifierOp::Mult if m.value < 1.0 => Tone::Rose,
+                    ModifierOp::Mult => Tone::Amber,
+                };
+                FormattedDraftMod {
+                    stat_label: modifier_stat_label(&m.stat).to_string(),
+                    value_label: modifier_value_label(m),
+                    scope_label,
+                    tone,
+                }
+            })
+            .collect();
+
+        self.item_draft_actions = ui
+            .item_modal
+            .actions
+            .iter()
+            .map(|a| {
+                let dmg = if a.damage_roll.trim().is_empty() {
+                    "—"
+                } else {
+                    a.damage_roll.trim()
+                };
+                format!(
+                    "#{} {} · {} PA · {}",
+                    a.card_value,
+                    a.action_name,
+                    format_compact_f64(a.action_cost),
+                    dmg
+                )
             })
             .collect();
 
@@ -1708,7 +2111,8 @@ fn render_item_details_column<'clay: 'render, 'render>(
     ctx: &mut UiContext<'render>,
     card: &'render FormattedInvCard,
 ) {
-    let has_right_content = !card.actions.is_empty()
+    let has_right_content = card.armor_stats.is_some()
+        || !card.actions.is_empty()
         || !card.description_bullets.is_empty()
         || !card.modifier_chips.is_empty();
     if !has_right_content {
@@ -1730,6 +2134,10 @@ fn render_item_details_column<'clay: 'render, 'render>(
         .end();
 
     clay.with(&desc_col, |clay| {
+        if let Some(armor) = &card.armor_stats {
+            render_armor_stats_table(clay, ctx, INV_ARMOR_TBL_IDS[card.slot_idx], armor);
+        }
+
         if !card.actions.is_empty() {
             render_action_card_grid(
                 clay,
@@ -2210,233 +2618,552 @@ fn render_category_modal<'clay: 'render, 'render>(
     }
 }
 
-fn render_item_editor_modal<'clay: 'render, 'render>(
+fn render_table_num_input<'clay: 'render, 'render>(
     clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
     ctx: &mut UiContext<'render>,
-    ui: &'render InventoryScreenState,
-    strings: &'render InventoryScreenStrings,
-    controls: &mut ItemModalControls,
-    actions_out: &mut Vec<InventoryUiAction>,
+    field_id: &'static str,
+    value: &'render str,
+    placeholder: &'render str,
 ) {
-    let im = &ui.item_modal;
-    if !im.open {
-        return;
-    }
-    let t = ctx.theme;
-    let cat = im.selected_category();
-
-    let mut body_actions = Vec::new();
-    let mut footer_actions = Vec::new();
-    let dismissed = ui_modal(
+    let _ = ui_text_input(
         clay,
         ctx,
-        &ModalConfig {
-            id: "inv-item-modal",
-            title: if im.editing_id.is_some() {
-                "Edytuj przedmiot"
-            } else {
-                "Nowy własny przedmiot"
-            },
-            subtitle: None,
-            size: ModalSize::Lg,
-            tone: Tone::Amber,
-            backdrop_meta: Some(ElementMeta::new("inv-item-backdrop", "presentation")),
-            dialog_meta: Some(ElementMeta::new("inv-item-dialog", "dialog")),
-            close_meta: Some(ElementMeta::new("inv-item-close", "button")),
+        &TextInputConfig {
+            width: grow!(),
+            font_id: FONT_MONO,
+            meta: Some(ElementMeta::new(field_id, "textbox")),
+            ..TextInputConfig::new(field_id, value, placeholder)
         },
-        |clay, ctx| {
-            ui_row_center(clay, t.space_md, |clay| {
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_compact_num_field<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    label: &'render str,
+    tone: Option<Tone>,
+    field_id: &'static str,
+    value: &'render str,
+    placeholder: &'render str,
+    width: f32,
+) {
+    ui_field_group_fit(clay, ctx, label, tone, |clay, ctx| {
+        let _ = ui_text_input(
+            clay,
+            ctx,
+            &TextInputConfig {
+                width: fixed!(width),
+                font_id: FONT_MONO,
+                meta: Some(ElementMeta::new(field_id, "textbox")),
+                ..TextInputConfig::new(field_id, value, placeholder)
+            },
+        );
+    });
+}
+
+fn render_item_editor_armor_section<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    im: &'render ItemEditorModalState,
+    controls: &mut ItemModalControls,
+    body_actions: &mut Vec<InventoryUiAction>,
+) {
+    let t = ctx.theme;
+    ui_divider(clay, ctx, "ie-armor-div");
+    ui_row_center(clay, t.space_sm, |clay| {
+        ui_grow(clay, |clay| {
+            ui_text_nowrap(
+                clay,
+                "Właściwości zbroi (preset typu + edycja)",
+                FONT_SANS_BOLD,
+                t.font_xs,
+                t.palette(Tone::Sky).text,
+            );
+        });
+        if ui_button(
+            clay,
+            ctx,
+            &ButtonConfig {
+                style: ButtonStyle::Ghost,
+                size: ButtonSize::Sm,
+                meta: Some(ElementMeta::new("ie-armor-reset-btn", "button")),
+                ..ButtonConfig::new("ie-armor-reset-btn", "Przywróć preset")
+            },
+        ) {
+            body_actions.push(InventoryUiAction::ResetItemArmorPreset);
+        }
+    });
+
+    ui_field_group(clay, ctx, "Kategoria pancerza (preset)", None, |clay, ctx| {
+        if let Some(picked) = ui_select(
+            clay,
+            ctx,
+            &SelectConfig {
+                id: "ie-tier-select",
+                options: &ARMOR_TIER_OPTS,
+                selected: im.armor_tier_idx,
+                width: grow!(),
+                disabled: false,
+                meta: Some(ElementMeta::new("ie-tier-select", "combobox")),
+            },
+            &mut controls.tier_select,
+        ) {
+            body_actions.push(InventoryUiAction::SetItemArmorTier(picked));
+        }
+    });
+
+    let armor_cols_1 = [
+        FormTableCol::new("HP FRAGMENTU", grow!()).tone(Tone::Sky),
+        FormTableCol::new("REDUKCJA", grow!()).tone(Tone::Emerald),
+        FormTableCol::new("KARA OBRONY", grow!()).tone(Tone::Rose),
+    ];
+    ui_form_table(
+        clay,
+        ctx,
+        "ie-armor-tbl-1",
+        &armor_cols_1,
+        Some(ElementMeta::new("ie-armor-tbl-1", "table")),
+        |clay, ctx, idx| match idx {
+            0 => render_table_num_input(clay, ctx, FIELD_ARMOR_HP, im.armor_hp_input.as_str(), "5"),
+            1 => {
+                render_table_num_input(clay, ctx, FIELD_ARMOR_RED, im.armor_red_input.as_str(), "0")
+            }
+            _ => render_table_num_input(
+                clay,
+                ctx,
+                FIELD_ARMOR_DEF_PEN,
+                im.armor_def_pen_input.as_str(),
+                "0",
+            ),
+        },
+    );
+
+    let armor_cols_2 = [
+        FormTableCol::new("KARA PA", grow!()).tone(Tone::Rose),
+        FormTableCol::new("KARA WYTRW.", grow!()).tone(Tone::Rose),
+        FormTableCol::new("KARA RUCHU", grow!()).tone(Tone::Rose),
+    ];
+    ui_form_table(
+        clay,
+        ctx,
+        "ie-armor-tbl-2",
+        &armor_cols_2,
+        Some(ElementMeta::new("ie-armor-tbl-2", "table")),
+        |clay, ctx, idx| match idx {
+            0 => render_table_num_input(
+                clay,
+                ctx,
+                FIELD_ARMOR_AP_PEN,
+                im.armor_ap_pen_input.as_str(),
+                "0",
+            ),
+            1 => render_table_num_input(
+                clay,
+                ctx,
+                FIELD_ARMOR_STAM_PEN,
+                im.armor_stam_pen_input.as_str(),
+                "0",
+            ),
+            _ => render_table_num_input(
+                clay,
+                ctx,
+                FIELD_ARMOR_MOVE_PEN,
+                im.armor_move_pen_input.as_str(),
+                "0",
+            ),
+        },
+    );
+}
+
+fn render_item_editor_actions_section<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    im: &'render ItemEditorModalState,
+    strings: &'render InventoryScreenStrings,
+    body_actions: &mut Vec<InventoryUiAction>,
+) {
+    let t = ctx.theme;
+    ui_divider(clay, ctx, "ie-act-div");
+    ui_row_center(clay, t.space_sm, |clay| {
+        ui_grow(clay, |clay| {
+            ui_text_nowrap(
+                clay,
+                "Karty akcji (Broń / Tarcza / Amunicja)",
+                FONT_SANS_BOLD,
+                t.font_xs,
+                t.palette(Tone::Rose).text,
+            );
+        });
+        if ui_button(
+            clay,
+            ctx,
+            &ButtonConfig {
+                style: ButtonStyle::Subtle(Tone::Rose),
+                size: ButtonSize::Sm,
+                disabled: im.actions.len() >= MAX_MODAL_ACTIONS,
+                meta: Some(ElementMeta::new("ie-act-add-btn", "button")),
+                ..ButtonConfig::new("ie-act-add-btn", "+ Dodaj kartę")
+            },
+        ) {
+            body_actions.push(InventoryUiAction::AddItemDraftAction);
+        }
+    });
+
+    if strings.item_draft_actions.is_empty() {
+        ui_text(
+            clay,
+            "Brak kart akcji. Kliknij „+ Dodaj kartę”, aby dodać atak lub umiejętność przedmiotu.",
+            FONT_SANS,
+            t.font_2xs,
+            t.text_muted,
+        );
+        return;
+    }
+
+    ui_col(clay, t.space_2xs, |clay| {
+        for (idx, summary) in strings.item_draft_actions.iter().enumerate().take(MAX_MODAL_ACTIONS) {
+            let is_selected = im.selected_action_idx == Some(idx);
+            let mut row_box = Declaration::new();
+            row_box
+                .layout()
+                .width(grow!())
+                .padding(Padding::new(t.space_sm, t.space_xs, t.space_2xs, t.space_2xs))
+                .child_gap(t.space_xs)
+                .child_alignment(Alignment::new(LayoutAlignmentX::Left, LayoutAlignmentY::Center))
+                .direction(LayoutDirection::LeftToRight)
+                .end()
+                .corner_radius()
+                .all(t.radius_xs)
+                .end()
+                .border()
+                .color(if is_selected {
+                    t.palette(Tone::Rose).border
+                } else {
+                    t.border_subtle
+                })
+                .all_directions(t.border_thin)
+                .end()
+                .background_color(if is_selected {
+                    t.palette(Tone::Rose).bg_subtle
+                } else {
+                    t.bg_sunken
+                });
+
+            clay.with(&row_box, |clay| {
                 ui_grow(clay, |clay| {
-                    ui_col(clay, t.space_2xs, |clay| {
-                        ui_text_nowrap(clay, "Nazwa", FONT_SANS_BOLD, t.font_xs, t.text_secondary);
+                    ui_text_nowrap(clay, summary.as_str(), FONT_MONO, t.font_xs, t.text_primary);
+                });
+                if ui_button(
+                    clay,
+                    ctx,
+                    &ButtonConfig {
+                        style: if is_selected {
+                            ButtonStyle::Solid(Tone::Rose)
+                        } else {
+                            ButtonStyle::Outline(Tone::Neutral)
+                        },
+                        size: ButtonSize::Sm,
+                        meta: Some(ElementMeta::new(ITEM_ACT_EDIT_IDS[idx], "button")),
+                        ..ButtonConfig::new(ITEM_ACT_EDIT_IDS[idx], "Edytuj")
+                    },
+                ) {
+                    body_actions.push(InventoryUiAction::SelectItemDraftAction(idx));
+                }
+                if ui_button(
+                    clay,
+                    ctx,
+                    &ButtonConfig {
+                        style: ButtonStyle::Ghost,
+                        size: ButtonSize::Sm,
+                        meta: Some(ElementMeta::new(ITEM_ACT_DEL_IDS[idx], "button")),
+                        ..ButtonConfig::new(ITEM_ACT_DEL_IDS[idx], "×")
+                    },
+                ) {
+                    body_actions.push(InventoryUiAction::RemoveItemDraftAction(idx));
+                }
+            });
+        }
+    });
+
+    if let Some(sel) = im.selected_action_idx
+        && let Some(act) = im.actions.get(sel)
+    {
+        let mut editor_box = Declaration::new();
+        editor_box
+            .layout()
+            .width(grow!())
+            .padding(Padding::all(t.space_sm))
+            .child_gap(t.space_xs)
+            .direction(LayoutDirection::TopToBottom)
+            .end()
+            .corner_radius()
+            .all(t.radius_sm)
+            .end()
+            .border()
+            .color(t.border_subtle)
+            .all_directions(t.border_thin)
+            .end()
+            .background_color(t.bg_sunken);
+
+        clay.with(&editor_box, |clay| {
+            // Row 1: Name, Cost (PA), Card Value (#)
+            let act_cols_1 = [
+                FormTableCol::new("NAZWA KARTY", grow!()),
+                FormTableCol::new("KOSZT PA", fixed!(110.0)).tone(Tone::Amber),
+                FormTableCol::new("KARTA (#)", fixed!(100.0)),
+            ];
+            ui_form_table(
+                clay,
+                ctx,
+                "ie-act-tbl-1",
+                &act_cols_1,
+                None,
+                |clay, ctx, idx| match idx {
+                    0 => {
                         let _ = ui_text_input(
                             clay,
                             ctx,
                             &TextInputConfig {
-                                meta: Some(ElementMeta::new(FIELD_ITEM_NAME, "textbox")),
+                                meta: Some(ElementMeta::new(FIELD_ACT_NAME, "textbox")),
                                 ..TextInputConfig::new(
-                                    FIELD_ITEM_NAME,
-                                    im.name.as_str(),
-                                    "Nazwa przedmiotu...",
+                                    FIELD_ACT_NAME,
+                                    act.action_name.as_str(),
+                                    "Np. Cięcie...",
                                 )
                             },
                         );
-                    });
-                });
-                ui_grow(clay, |clay| {
-                    ui_col(clay, t.space_2xs, |clay| {
-                        ui_text_nowrap(clay, "Kategoria", FONT_SANS_BOLD, t.font_xs, t.text_secondary);
-                        if let Some(picked) = ui_select(
+                    }
+                    1 => render_table_num_input(
+                        clay,
+                        ctx,
+                        FIELD_ACT_COST,
+                        im.act_cost_input.as_str(),
+                        "1",
+                    ),
+                    _ => render_table_num_input(
+                        clay,
+                        ctx,
+                        FIELD_ACT_VAL,
+                        im.act_val_input.as_str(),
+                        "1",
+                    ),
+                },
+            );
+
+            // Row 2: Hit, Damage, Range
+            let act_cols_2 = [
+                FormTableCol::new("TRAFIENIE", grow!()).tone(Tone::Sky),
+                FormTableCol::new("OBRAŻENIA", grow!()).tone(Tone::Rose),
+                FormTableCol::new("ZASIĘG", grow!()),
+            ];
+            ui_form_table(
+                clay,
+                ctx,
+                "ie-act-tbl-2",
+                &act_cols_2,
+                None,
+                |clay, ctx, idx| match idx {
+                    0 => render_table_num_input(
+                        clay,
+                        ctx,
+                        FIELD_ACT_HIT,
+                        act.hit_roll.as_str(),
+                        "d20",
+                    ),
+                    1 => render_table_num_input(
+                        clay,
+                        ctx,
+                        FIELD_ACT_DMG,
+                        act.damage_roll.as_str(),
+                        "d8",
+                    ),
+                    _ => {
+                        let _ = ui_text_input(
                             clay,
                             ctx,
-                            &SelectConfig {
-                                id: "ie-cat-select",
-                                options: &ITEM_CATEGORY_OPTS,
-                                selected: im.category_idx,
-                                width: grow!(),
-                                disabled: false,
-                                meta: Some(ElementMeta::new("ie-cat-select", "combobox")),
+                            &TextInputConfig {
+                                meta: Some(ElementMeta::new(FIELD_ACT_RANGE, "textbox")),
+                                ..TextInputConfig::new(
+                                    FIELD_ACT_RANGE,
+                                    act.range.as_str(),
+                                    "Wręcz",
+                                )
                             },
-                            &mut controls.cat_select,
-                        ) {
-                            body_actions.push(InventoryUiAction::SetItemCategory(picked));
-                        }
-                    });
-                });
-            });
+                        );
+                    }
+                },
+            );
 
-            ui_col(clay, t.space_2xs, |clay| {
-                ui_text_nowrap(clay, "Opis", FONT_SANS_BOLD, t.font_xs, t.text_secondary);
-                let _ = ui_text_area(
+            // Row 3: Targets, Turn execution
+            let act_cols_3 = [
+                FormTableCol::new("CELE", fixed!(140.0)),
+                FormTableCol::new("TURA (GRACZA / WROGA / SOJUSZNIKA)", grow!()),
+            ];
+            ui_form_table(
+                clay,
+                ctx,
+                "ie-act-tbl-3",
+                &act_cols_3,
+                None,
+                |clay, ctx, idx| match idx {
+                    0 => {
+                        let _ = ui_text_input(
+                            clay,
+                            ctx,
+                            &TextInputConfig {
+                                meta: Some(ElementMeta::new(FIELD_ACT_TARGETS, "textbox")),
+                                ..TextInputConfig::new(
+                                    FIELD_ACT_TARGETS,
+                                    act.targets.as_str(),
+                                    "1",
+                                )
+                            },
+                        );
+                    }
+                    _ => {
+                        let _ = ui_text_input(
+                            clay,
+                            ctx,
+                            &TextInputConfig {
+                                meta: Some(ElementMeta::new(FIELD_ACT_TURN, "textbox")),
+                                ..TextInputConfig::new(
+                                    FIELD_ACT_TURN,
+                                    act.turn_execution.as_str(),
+                                    "Gracza",
+                                )
+                            },
+                        );
+                    }
+                },
+            );
+
+            // Row 4: Description (auto-growing vertically for long descriptions)
+            let act_cols_4 = [FormTableCol::new(
+                "OPIS EFEKTU (PUNKTY ODDZIEL ||)",
+                grow!(),
+            )];
+            ui_form_table(clay, ctx, "ie-act-tbl-4", &act_cols_4, None, |clay, ctx, _| {
+                let _ = ui_auto_text_area(
                     clay,
                     ctx,
-                    &TextAreaConfig {
-                        rows: DESC_ROWS,
-                        meta: Some(ElementMeta::new(FIELD_ITEM_DESC, "textbox")),
-                        ..TextAreaConfig::new(
-                            FIELD_ITEM_DESC,
-                            im.description.as_str(),
-                            "Opis przedmiotu (opcjonalny)...",
+                    &AutoTextAreaConfig {
+                        min_rows: 1,
+                        meta: Some(ElementMeta::new(FIELD_ACT_DESC, "textbox")),
+                        ..AutoTextAreaConfig::new(
+                            FIELD_ACT_DESC,
+                            act.description.as_str(),
+                            "Dodatkowy efekt karty...",
                         )
                     },
                 );
             });
+        });
+    }
+}
 
-            ui_row_center(clay, t.space_md, |clay| {
-                if cat != ItemCategory::RepairKit {
-                    ui_col(clay, t.space_2xs, |clay| {
-                        ui_text_nowrap(clay, "Masa (1 szt.)", FONT_SANS_BOLD, t.font_xs, t.text_secondary);
-                        let _ = ui_text_input(
-                            clay,
-                            ctx,
-                            &TextInputConfig {
-                                width: fixed!(SMALL_INPUT_W),
-                                font_id: FONT_MONO,
-                                meta: Some(ElementMeta::new(FIELD_ITEM_SPACE, "textbox")),
-                                ..TextInputConfig::new(
-                                    FIELD_ITEM_SPACE,
-                                    im.space_input.as_str(),
-                                    "1",
-                                )
-                            },
-                        );
-                    });
-                    ui_col(clay, t.space_2xs, |clay| {
-                        ui_text_nowrap(clay, "Ilość", FONT_SANS_BOLD, t.font_xs, t.text_secondary);
-                        let _ = ui_text_input(
-                            clay,
-                            ctx,
-                            &TextInputConfig {
-                                width: fixed!(SMALL_INPUT_W),
-                                font_id: FONT_MONO,
-                                meta: Some(ElementMeta::new(FIELD_ITEM_QTY, "textbox")),
-                                ..TextInputConfig::new(
-                                    FIELD_ITEM_QTY,
-                                    im.quantity_input.as_str(),
-                                    "1",
-                                )
-                            },
-                        );
-                    });
-                }
+fn render_item_editor_modifiers_section<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    im: &'render ItemEditorModalState,
+    strings: &'render InventoryScreenStrings,
+    controls: &mut ItemModalControls,
+    body_actions: &mut Vec<InventoryUiAction>,
+) {
+    let t = ctx.theme;
+    let is_core = im.mod_stat_idx < ITEM_MOD_CORE_COUNT;
+    let is_custom = im.mod_stat_idx == ITEM_MOD_CUSTOM_IDX;
 
-                if cat == ItemCategory::Armor {
-                    ui_grow(clay, |clay| {
-                        ui_col(clay, t.space_2xs, |clay| {
-                            ui_text_nowrap(clay, "Typ zbroi", FONT_SANS_BOLD, t.font_xs, t.text_secondary);
-                            if let Some(picked) = ui_select(
-                                clay,
-                                ctx,
-                                &SelectConfig {
-                                    id: "ie-tier-select",
-                                    options: &ARMOR_TIER_OPTS,
-                                    selected: im.armor_tier_idx,
-                                    width: grow!(),
-                                    disabled: false,
-                                    meta: Some(ElementMeta::new("ie-tier-select", "combobox")),
-                                },
-                                &mut controls.tier_select,
-                            ) {
-                                body_actions.push(InventoryUiAction::SetItemArmorTier(picked));
-                            }
-                        });
-                    });
-                } else if cat == ItemCategory::Container {
-                    ui_grow(clay, |clay| {
-                        ui_col(clay, t.space_2xs, |clay| {
-                            ui_text_nowrap(clay, "Rodzaj pojemnika", FONT_SANS_BOLD, t.font_xs, t.text_secondary);
-                            if let Some(picked) = ui_select(
-                                clay,
-                                ctx,
-                                &SelectConfig {
-                                    id: "ie-cont-select",
-                                    options: &CONTAINER_KIND_OPTS,
-                                    selected: im.container_kind_idx,
-                                    width: grow!(),
-                                    disabled: false,
-                                    meta: Some(ElementMeta::new("ie-cont-select", "combobox")),
-                                },
-                                &mut controls.container_select,
-                            ) {
-                                body_actions.push(InventoryUiAction::SetItemContainerKind(picked));
-                            }
-                        });
-                    });
-                } else if cat == ItemCategory::RepairKit {
-                    ui_col(clay, t.space_2xs, |clay| {
-                        ui_text_nowrap(
-                            clay,
-                            "Budżet napraw (Ag)",
-                            FONT_SANS_BOLD,
-                            t.font_xs,
-                            t.palette(Tone::Amber).text,
-                        );
-                        let _ = ui_text_input(
-                            clay,
-                            ctx,
-                            &TextInputConfig {
-                                width: fixed!(SMALL_INPUT_W),
-                                font_id: FONT_MONO,
-                                meta: Some(ElementMeta::new(FIELD_ITEM_REPAIR_SILVER, "textbox")),
-                                ..TextInputConfig::new(
-                                    FIELD_ITEM_REPAIR_SILVER,
-                                    im.repair_silver_input.as_str(),
-                                    "50",
-                                )
-                            },
-                        );
-                    });
-                }
-            });
+    ui_divider(clay, ctx, "ie-mod-div");
+    ui_col(clay, t.space_2xs, |clay| {
+        ui_text_nowrap(
+            clay,
+            "Modyfikatory statystyk",
+            FONT_SANS_BOLD,
+            t.font_sm,
+            t.palette(Tone::Amber).text,
+        );
+        ui_text(
+            clay,
+            "Aktywne, gdy przedmiot znajduje się w Podręcznych lub Na sobie.",
+            FONT_SANS,
+            t.font_2xs,
+            t.text_muted,
+        );
+    });
 
-            if cat == ItemCategory::Clothing
-                && ui_checkbox(
-                    clay,
-                    ctx,
-                    &CheckboxConfig {
-                        id: "ie-pockets-chk",
-                        label: "Z kieszeniami (+5 Podręczne lub +5 Plecak w zbroi)",
-                        checked: im.has_pockets,
-                        disabled: false,
-                        tone: Tone::Teal,
-                        meta: Some(ElementMeta::new("ie-pockets-chk", "checkbox")),
-                    },
-                )
-            {
-                body_actions.push(InventoryUiAction::ToggleItemPockets);
-            }
+    // 1. Configured / active modifiers table (clearly separated from the add form)
+    let mod_cols = [
+        DataColumn::new("STATYSTYKA", grow!()),
+        DataColumn::new("WARTOŚĆ", fixed!(100.0)).align(ColumnAlign::Right),
+        DataColumn::new("ZAKRES", fixed!(130.0)).align(ColumnAlign::Center),
+        DataColumn::new("USUŃ", fixed!(60.0)).align(ColumnAlign::Right),
+    ];
+    let cell_rows: Vec<[DataCell<'render>; 4]> = strings
+        .item_draft_mods
+        .iter()
+        .enumerate()
+        .take(MAX_MODAL_MODS)
+        .map(|(m_idx, m)| {
+            [
+                DataCell::bold(m.stat_label.as_str(), None),
+                DataCell::badge(m.value_label.as_str(), m.tone),
+                DataCell::text(m.scope_label),
+                DataCell::Action {
+                    label: "×",
+                    icon: None,
+                    style: ButtonStyle::Ghost,
+                    meta: Some(ElementMeta::new(ITEM_MOD_RM_IDS[m_idx], "button")),
+                },
+            ]
+        })
+        .collect();
+    let data_rows: Vec<DataRow<'_, 'render>> = cell_rows
+        .iter()
+        .map(|cells| DataRow::new(cells.as_slice()))
+        .collect();
+    let table_cfg = DataTableConfig {
+        style: TableStyle::Striped,
+        density: TableDensity::Compact,
+        empty_message: "Brak przypisanych modyfikatorów — dodaj poniżej.",
+        meta: Some(ElementMeta::new("ie-mod-table", "table")),
+        ..DataTableConfig::new("ie-mod-tbl", &mod_cols, &data_rows)
+    };
+    if let DataTableAction::ClickCellAction { row, .. } = ui_data_table(clay, ctx, &table_cfg, None)
+    {
+        body_actions.push(InventoryUiAction::RemoveItemDraftModifier(row));
+    }
 
-            // Stat modifiers section
-            ui_divider(clay, ctx, "ie-mod-div");
-            ui_text_nowrap(
-                clay,
-                "Modyfikatory (aktywne w Podręcznych i Na sobie)",
-                FONT_SANS_BOLD,
-                t.font_xs,
-                t.palette(Tone::Amber).text,
-            );
-            ui_row_center(clay, t.space_xs, |clay| {
-                ui_grow(clay, |clay| {
+    // 2. Visually distinct "Add new modifier" builder box
+    let mut add_box = Declaration::new();
+    add_box
+        .layout()
+        .width(grow!())
+        .padding(Padding::all(t.space_sm))
+        .child_gap(t.space_xs)
+        .direction(LayoutDirection::TopToBottom)
+        .end()
+        .corner_radius()
+        .all(t.radius_sm)
+        .end()
+        .border()
+        .color(t.border_subtle)
+        .all_directions(t.border_thin)
+        .end()
+        .background_color(t.bg_panel);
+
+    clay.with(&add_box, |clay| {
+        ui_text_nowrap(
+            clay,
+            "Dodaj nowy modyfikator",
+            FONT_SANS_BOLD,
+            t.font_xs,
+            t.text_secondary,
+        );
+
+        ui_row_center(clay, t.space_xs, |clay| {
+            ui_grow(clay, |clay| {
+                ui_field_group(clay, ctx, "Statystyka", None, |clay, ctx| {
                     if let Some(picked) = ui_select(
                         clay,
                         ctx,
@@ -2453,104 +3180,402 @@ fn render_item_editor_modal<'clay: 'render, 'render>(
                         body_actions.push(InventoryUiAction::SetItemModStat(picked));
                     }
                 });
+            });
+            ui_grow(clay, |clay| {
+                ui_field_group(clay, ctx, "Operacja", None, |clay, ctx| {
+                    if let Some(picked) = ui_select(
+                        clay,
+                        ctx,
+                        &SelectConfig {
+                            id: "ie-mod-op-select",
+                            options: &ITEM_MOD_OP_OPTS,
+                            selected: im.mod_op_idx,
+                            width: grow!(),
+                            disabled: false,
+                            meta: Some(ElementMeta::new("ie-mod-op-select", "combobox")),
+                        },
+                        &mut controls.mod_op_select,
+                    ) {
+                        body_actions.push(InventoryUiAction::SetItemModOp(picked));
+                    }
+                });
+            });
+            if is_core {
+                ui_grow(clay, |clay| {
+                    ui_field_group(clay, ctx, "Zakres", None, |clay, ctx| {
+                        if let Some(picked) = ui_select(
+                            clay,
+                            ctx,
+                            &SelectConfig {
+                                id: "ie-mod-scope-select",
+                                options: &ITEM_MOD_SCOPE_OPTS,
+                                selected: im.mod_scope_idx,
+                                width: grow!(),
+                                disabled: false,
+                                meta: Some(ElementMeta::new("ie-mod-scope-select", "combobox")),
+                            },
+                            &mut controls.mod_scope_select,
+                        ) {
+                            body_actions.push(InventoryUiAction::SetItemModScope(picked));
+                        }
+                    });
+                });
+            }
+        });
+
+        if is_custom {
+            ui_field_group(clay, ctx, "Nazwa własnej statystyki", None, |clay, ctx| {
                 let _ = ui_text_input(
                     clay,
                     ctx,
                     &TextInputConfig {
-                        width: fixed!(SMALL_INPUT_W),
-                        font_id: FONT_MONO,
-                        meta: Some(ElementMeta::new(FIELD_ITEM_MOD_VAL, "textbox")),
-                        ..TextInputConfig::new(FIELD_ITEM_MOD_VAL, im.mod_val_input.as_str(), "1")
+                        meta: Some(ElementMeta::new(FIELD_ITEM_MOD_CUSTOM, "textbox")),
+                        ..TextInputConfig::new(
+                            FIELD_ITEM_MOD_CUSTOM,
+                            im.mod_custom_name.as_str(),
+                            "Np. Szczęście, Inicjatywa...",
+                        )
                     },
                 );
-                if ui_button(
-                    clay,
-                    ctx,
-                    &ButtonConfig {
-                        style: ButtonStyle::Subtle(Tone::Amber),
-                        size: ButtonSize::Sm,
-                        meta: Some(ElementMeta::new("ie-mod-add-btn", "button")),
-                        ..ButtonConfig::new("ie-mod-add-btn", "+ Dodaj")
-                    },
-                ) {
-                    body_actions.push(InventoryUiAction::AddItemDraftModifier);
-                }
             });
+        }
 
-            if !strings.item_draft_mods.is_empty() {
-                ui_row_center(clay, t.space_xs, |clay| {
-                    for (m_idx, label) in strings.item_draft_mods.iter().enumerate() {
-                        ui_chip(clay, ctx, label.as_str(), Tone::Amber, ChipStyle::Subtle);
-                        if m_idx == strings.item_draft_mods.len() - 1
-                            && ui_button(
-                                clay,
-                                ctx,
-                                &ButtonConfig {
-                                    style: ButtonStyle::Ghost,
-                                    size: ButtonSize::Sm,
-                                    meta: Some(ElementMeta::new("ie-mod-rm-last", "button")),
-                                    ..ButtonConfig::new("ie-mod-rm-last", "×")
-                                },
-                            )
-                        {
-                            body_actions.push(InventoryUiAction::RemoveItemDraftModifier(m_idx));
-                        }
-                    }
-                });
+        ui_row_center(clay, t.space_sm, |clay| {
+            render_compact_num_field(
+                clay,
+                ctx,
+                "Wartość",
+                Some(Tone::Amber),
+                FIELD_ITEM_MOD_VAL,
+                im.mod_val_input.as_str(),
+                "1",
+                SMALL_INPUT_W,
+            );
+            ui_grow(clay, |_| {});
+            if ui_button(
+                clay,
+                ctx,
+                &ButtonConfig {
+                    style: ButtonStyle::Solid(Tone::Amber),
+                    size: ButtonSize::Md,
+                    disabled: im.modifiers.len() >= MAX_MODAL_MODS,
+                    meta: Some(ElementMeta::new("ie-mod-add-btn", "button")),
+                    ..ButtonConfig::new("ie-mod-add-btn", "+ Dodaj modyfikator")
+                },
+            ) {
+                body_actions.push(InventoryUiAction::AddItemDraftModifier);
             }
+        });
+    });
+}
 
-            // Optional inline payment when creating new custom item
-            if im.editing_id.is_none() {
-                ui_divider(clay, ctx, "ie-pay-div");
-                if ui_checkbox(
-                    clay,
-                    ctx,
-                    &CheckboxConfig {
-                        id: "ie-will-pay",
-                        label: "Zapłać z sakiewki przy dodaniu",
-                        checked: im.will_pay,
-                        disabled: false,
-                        tone: Tone::Amber,
-                        meta: Some(ElementMeta::new("ie-will-pay", "checkbox")),
-                    },
-                ) {
-                    body_actions.push(InventoryUiAction::ToggleItemWillPay);
-                }
-                if im.will_pay {
-                    ui_row_center(clay, t.space_sm, |clay| {
-                        let _ = ui_text_input(
+fn render_item_editor_modal<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    ui: &'render InventoryScreenState,
+    strings: &'render InventoryScreenStrings,
+    controls: &mut ItemModalControls,
+    actions_out: &mut Vec<InventoryUiAction>,
+) {
+    let im = &ui.item_modal;
+    if !im.open {
+        return;
+    }
+    let t = ctx.theme;
+    let cat = im.selected_category();
+    let body_h = (ctx.input.height - 190.0).clamp(260.0, ITEM_MODAL_BODY_MAX_H);
+
+    let mut body_actions = Vec::new();
+    let mut footer_actions = Vec::new();
+    let dismissed = ui_modal(
+        clay,
+        ctx,
+        &ModalConfig {
+            id: "inv-item-modal",
+            title: if im.editing_id.is_some() {
+                "Edytuj przedmiot"
+            } else {
+                "Nowy własny przedmiot"
+            },
+            subtitle: None,
+            size: ModalSize::Xl,
+            tone: Tone::Amber,
+            backdrop_meta: Some(ElementMeta::new("inv-item-backdrop", "presentation")),
+            dialog_meta: Some(ElementMeta::new("inv-item-dialog", "dialog")),
+            close_meta: Some(ElementMeta::new("inv-item-close", "button")),
+        },
+        |clay, ctx| {
+            let mut body_scroll = controls.scroll;
+            ui_scroll_area(
+                clay,
+                ctx,
+                &ScrollAreaConfig {
+                    gap: t.space_sm,
+                    meta: Some(ElementMeta::new("inv-item-scroll", "region")),
+                    ..ScrollAreaConfig::new("inv-item-scroll-el", fixed!(body_h))
+                },
+                &mut body_scroll,
+                |clay, ctx| {
+                    let t = ctx.theme;
+                    // Basic identity row
+                    ui_row_center(clay, t.space_md, |clay| {
+                        ui_grow(clay, |clay| {
+                            ui_field_group(clay, ctx, "Nazwa", None, |clay, ctx| {
+                                let _ = ui_text_input(
+                                    clay,
+                                    ctx,
+                                    &TextInputConfig {
+                                        meta: Some(ElementMeta::new(FIELD_ITEM_NAME, "textbox")),
+                                        ..TextInputConfig::new(
+                                            FIELD_ITEM_NAME,
+                                            im.name.as_str(),
+                                            "Nazwa przedmiotu...",
+                                        )
+                                    },
+                                );
+                            });
+                        });
+                        ui_grow(clay, |clay| {
+                            ui_field_group(clay, ctx, "Kategoria", None, |clay, ctx| {
+                                if let Some(picked) = ui_select(
+                                    clay,
+                                    ctx,
+                                    &SelectConfig {
+                                        id: "ie-cat-select",
+                                        options: &ITEM_CATEGORY_OPTS,
+                                        selected: im.category_idx,
+                                        width: grow!(),
+                                        disabled: false,
+                                        meta: Some(ElementMeta::new("ie-cat-select", "combobox")),
+                                    },
+                                    &mut controls.cat_select,
+                                ) {
+                                    body_actions.push(InventoryUiAction::SetItemCategory(picked));
+                                }
+                            });
+                        });
+                    });
+
+                    ui_field_group(clay, ctx, "Opis", None, |clay, ctx| {
+                        let _ = ui_auto_text_area(
                             clay,
                             ctx,
-                            &TextInputConfig {
-                                width: fixed!(SMALL_INPUT_W),
-                                font_id: FONT_MONO,
-                                meta: Some(ElementMeta::new(FIELD_ITEM_PAY_GOLD, "textbox")),
-                                ..TextInputConfig::new(FIELD_ITEM_PAY_GOLD, im.pay_gold.as_str(), "Au")
-                            },
-                        );
-                        let _ = ui_text_input(
-                            clay,
-                            ctx,
-                            &TextInputConfig {
-                                width: fixed!(SMALL_INPUT_W),
-                                font_id: FONT_MONO,
-                                meta: Some(ElementMeta::new(FIELD_ITEM_PAY_SILVER, "textbox")),
-                                ..TextInputConfig::new(FIELD_ITEM_PAY_SILVER, im.pay_silver.as_str(), "Ag")
-                            },
-                        );
-                        let _ = ui_text_input(
-                            clay,
-                            ctx,
-                            &TextInputConfig {
-                                width: fixed!(SMALL_INPUT_W),
-                                font_id: FONT_MONO,
-                                meta: Some(ElementMeta::new(FIELD_ITEM_PAY_COPPER, "textbox")),
-                                ..TextInputConfig::new(FIELD_ITEM_PAY_COPPER, im.pay_copper.as_str(), "Cu")
+                            &AutoTextAreaConfig {
+                                min_rows: DESC_ROWS,
+                                meta: Some(ElementMeta::new(FIELD_ITEM_DESC, "textbox")),
+                                ..AutoTextAreaConfig::new(
+                                    FIELD_ITEM_DESC,
+                                    im.description.as_str(),
+                                    "Opis przedmiotu (opcjonalny)...",
+                                )
                             },
                         );
                     });
-                }
-            }
+
+                    // Weight, Quantity, and Category-specific inline controls (Variant B Grid table)
+                    if cat == ItemCategory::Container {
+                        let cols = [
+                            FormTableCol::new("MASA (1 SZT.)", fixed!(120.0)),
+                            FormTableCol::new("ILOŚĆ", fixed!(100.0)),
+                            FormTableCol::new("RODZAJ POJEMNIKA", grow!()),
+                            FormTableCol::new("BONUS MIEJSCA", fixed!(130.0)).tone(Tone::Teal),
+                        ];
+                        ui_form_table(
+                            clay,
+                            ctx,
+                            "ie-props-table",
+                            &cols,
+                            Some(ElementMeta::new("ie-props-table", "table")),
+                            |clay, ctx, idx| match idx {
+                                0 => render_table_num_input(
+                                    clay,
+                                    ctx,
+                                    FIELD_ITEM_SPACE,
+                                    im.space_input.as_str(),
+                                    "1",
+                                ),
+                                1 => render_table_num_input(
+                                    clay,
+                                    ctx,
+                                    FIELD_ITEM_QTY,
+                                    im.quantity_input.as_str(),
+                                    "1",
+                                ),
+                                2 => {
+                                    if let Some(picked) = ui_select(
+                                        clay,
+                                        ctx,
+                                        &SelectConfig {
+                                            id: "ie-cont-select",
+                                            options: &CONTAINER_KIND_OPTS,
+                                            selected: im.container_kind_idx,
+                                            width: grow!(),
+                                            disabled: false,
+                                            meta: Some(ElementMeta::new(
+                                                "ie-cont-select",
+                                                "combobox",
+                                            )),
+                                        },
+                                        &mut controls.container_select,
+                                    ) {
+                                        body_actions
+                                            .push(InventoryUiAction::SetItemContainerKind(picked));
+                                    }
+                                }
+                                _ => render_table_num_input(
+                                    clay,
+                                    ctx,
+                                    FIELD_ITEM_CONT_BONUS,
+                                    im.container_bonus_input.as_str(),
+                                    "10",
+                                ),
+                            },
+                        );
+                    } else if cat == ItemCategory::RepairKit {
+                        let cols = [
+                            FormTableCol::new("BUDŻET NAPRAW (AG)", grow!()).tone(Tone::Amber),
+                        ];
+                        ui_form_table(
+                            clay,
+                            ctx,
+                            "ie-props-table",
+                            &cols,
+                            Some(ElementMeta::new("ie-props-table", "table")),
+                            |clay, ctx, _| {
+                                render_table_num_input(
+                                    clay,
+                                    ctx,
+                                    FIELD_ITEM_REPAIR_SILVER,
+                                    im.repair_silver_input.as_str(),
+                                    "50",
+                                );
+                            },
+                        );
+                    } else {
+                        let cols = [
+                            FormTableCol::new("MASA (1 SZT.)", grow!()),
+                            FormTableCol::new("ILOŚĆ", grow!()),
+                        ];
+                        ui_form_table(
+                            clay,
+                            ctx,
+                            "ie-props-table",
+                            &cols,
+                            Some(ElementMeta::new("ie-props-table", "table")),
+                            |clay, ctx, idx| match idx {
+                                0 => render_table_num_input(
+                                    clay,
+                                    ctx,
+                                    FIELD_ITEM_SPACE,
+                                    im.space_input.as_str(),
+                                    "1",
+                                ),
+                                _ => render_table_num_input(
+                                    clay,
+                                    ctx,
+                                    FIELD_ITEM_QTY,
+                                    im.quantity_input.as_str(),
+                                    "1",
+                                ),
+                            },
+                        );
+                    }
+
+                    if cat == ItemCategory::Clothing
+                        && ui_checkbox(
+                            clay,
+                            ctx,
+                            &CheckboxConfig {
+                                id: "ie-pockets-chk",
+                                label: "Z kieszeniami (+5 Podręczne lub +5 Plecak w zbroi)",
+                                checked: im.has_pockets,
+                                disabled: false,
+                                tone: Tone::Teal,
+                                meta: Some(ElementMeta::new("ie-pockets-chk", "checkbox")),
+                            },
+                        )
+                    {
+                        body_actions.push(InventoryUiAction::ToggleItemPockets);
+                    }
+
+                    // Armor preset + editable overrides
+                    if cat == ItemCategory::Armor {
+                        render_item_editor_armor_section(clay, ctx, im, controls, &mut body_actions);
+                    }
+
+                    // Action cards section (only for weapons, shields, and ammo)
+                    if cat.has_combat_actions() {
+                        render_item_editor_actions_section(clay, ctx, im, strings, &mut body_actions);
+                    }
+
+                    // Stat modifiers section
+                    render_item_editor_modifiers_section(
+                        clay,
+                        ctx,
+                        im,
+                        strings,
+                        controls,
+                        &mut body_actions,
+                    );
+
+                    // Optional inline payment when creating new custom item
+                    if im.editing_id.is_none() {
+                        ui_divider(clay, ctx, "ie-pay-div");
+                        if ui_checkbox(
+                            clay,
+                            ctx,
+                            &CheckboxConfig {
+                                id: "ie-will-pay",
+                                label: "Zapłać z sakiewki przy dodaniu",
+                                checked: im.will_pay,
+                                disabled: false,
+                                tone: Tone::Amber,
+                                meta: Some(ElementMeta::new("ie-will-pay", "checkbox")),
+                            },
+                        ) {
+                            body_actions.push(InventoryUiAction::ToggleItemWillPay);
+                        }
+                        if im.will_pay {
+                            let pay_cols = [
+                                FormTableCol::new("ZŁOTO (AU)", grow!()).tone(Tone::Amber),
+                                FormTableCol::new("SREBRO (AG)", grow!()).tone(Tone::Sky),
+                                FormTableCol::new("BRĄZ (CU)", grow!()).tone(Tone::Orange),
+                            ];
+                            ui_form_table(
+                                clay,
+                                ctx,
+                                "ie-pay-table",
+                                &pay_cols,
+                                Some(ElementMeta::new("ie-pay-table", "table")),
+                                |clay, ctx, idx| match idx {
+                                    0 => render_table_num_input(
+                                        clay,
+                                        ctx,
+                                        FIELD_ITEM_PAY_GOLD,
+                                        im.pay_gold.as_str(),
+                                        "0",
+                                    ),
+                                    1 => render_table_num_input(
+                                        clay,
+                                        ctx,
+                                        FIELD_ITEM_PAY_SILVER,
+                                        im.pay_silver.as_str(),
+                                        "0",
+                                    ),
+                                    _ => render_table_num_input(
+                                        clay,
+                                        ctx,
+                                        FIELD_ITEM_PAY_COPPER,
+                                        im.pay_copper.as_str(),
+                                        "0",
+                                    ),
+                                },
+                            );
+                        }
+                    }
+                },
+            );
+            controls.scroll = body_scroll;
         },
         |clay, ctx| {
             if ui_button(

@@ -7,11 +7,16 @@ use clay_layout::{
 use crate::{
     context::{ElementMeta, InputState, UiContext},
     icons::{IconId, ui_icon},
-    primitives::{ANIM_SNAP_EPSILON, align_center, align_left_center, style_surface, text},
+    primitives::{
+        ANIM_SNAP_EPSILON, align_center, align_left_center, step_critically_damped_spring,
+        style_surface, text,
+    },
     theme::{FONT_SANS, FONT_SANS_BOLD, Theme, Tone},
 };
 
 const TOGGLE_ANIM_SPEED: f32 = 14.0;
+const SLIDER_SPRING_OMEGA: f32 = 22.0;
+const SLIDER_DRAG_OMEGA: f32 = 45.0;
 
 /// Visual variant for [`ui_button`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,8 +147,28 @@ pub fn ui_button<'clay: 'render, 'render>(
     ctx: &mut UiContext<'render>,
     cfg: &ButtonConfig<'render>,
 ) -> bool {
-    let t = ctx.theme;
     let id = clay.id(cfg.id);
+    render_button_with_id(clay, ctx, id, cfg)
+}
+
+/// Loop-safe variant of [`ui_button`] using `clay.id_index(cfg.id, index)`.
+pub fn ui_button_indexed<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    index: u32,
+    cfg: &ButtonConfig<'render>,
+) -> bool {
+    let id = clay.id_index(cfg.id, index);
+    render_button_with_id(clay, ctx, id, cfg)
+}
+
+fn render_button_with_id<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    id: Id,
+    cfg: &ButtonConfig<'render>,
+) -> bool {
+    let t = ctx.theme;
     ctx.register_meta(id, cfg.meta);
 
     let interactive = ctx.is_interactive(cfg.disabled, cfg.bypass_readonly);
@@ -747,19 +772,48 @@ pub struct SliderConfig {
     pub meta: Option<ElementMeta>,
 }
 
-/// Persistent value and active drag flag for [`ui_slider`].
+/// Persistent value, spring-smoothed display position, and active drag flag for [`ui_slider`].
 #[derive(Debug, Clone, Copy)]
 pub struct SliderState {
     pub value: f32,
+    pub display_value: f32,
+    velocity: f32,
     pub dragging: bool,
+}
+
+impl SliderState {
+    pub fn new(value: f32) -> Self {
+        let clamped = value.clamp(0.0, 1.0);
+        Self {
+            value: clamped,
+            display_value: clamped,
+            velocity: 0.0,
+            dragging: false,
+        }
+    }
+
+    /// Immediately synchronizes `display_value` to `value` and zeroes spring velocity.
+    pub fn snap(&mut self) {
+        self.display_value = self.value.clamp(0.0, 1.0);
+        self.velocity = 0.0;
+    }
+
+    /// Smoothly advances `display_value` toward `value` with a critically-damped spring.
+    pub fn tick(&mut self, dt: f32) {
+        let target = self.value.clamp(0.0, 1.0);
+        let omega = if self.dragging {
+            SLIDER_DRAG_OMEGA
+        } else {
+            SLIDER_SPRING_OMEGA
+        };
+        step_critically_damped_spring(&mut self.display_value, &mut self.velocity, target, omega, dt);
+        self.display_value = self.display_value.clamp(0.0, 1.0);
+    }
 }
 
 impl Default for SliderState {
     fn default() -> Self {
-        Self {
-            value: 0.5,
-            dragging: false,
-        }
+        Self::new(0.5)
     }
 }
 
@@ -872,12 +926,12 @@ pub fn ui_slider<'clay: 'render, 'render>(
         track_radius,
     );
 
-    let pct = state.value.clamp(0.0, 1.0);
+    let pct = state.display_value.clamp(0.0, 1.0);
     let travel = (inner_w - knob_w).max(0.0);
-    let fill_w = (travel * pct).round();
+    let fill_w = travel * pct;
 
     clay.with(&track_decl, |clay| {
-        if fill_w > 0.5 {
+        if fill_w > 0.25 {
             let mut fill_decl = Declaration::new();
             fill_decl
                 .id(fill_id)

@@ -10,7 +10,40 @@ use crate::{
     theme::{FONT_SANS, FONT_SANS_BOLD, Theme, Tone},
 };
 
-pub(crate) const ANIM_SNAP_EPSILON: f32 = 0.01;
+pub(crate) const ANIM_SNAP_EPSILON: f32 = 0.0002;
+pub(crate) const ANIM_VEL_EPSILON: f32 = 0.001;
+
+/// Exact analytical critically-damped spring step (`zeta = 1`, zero overshoot from rest,
+/// unconditionally stable for any `dt >= 0`, sub-pixel settling with no end snap).
+pub(crate) fn step_critically_damped_spring(
+    value: &mut f32,
+    velocity: &mut f32,
+    target: f32,
+    omega: f32,
+    dt: f32,
+) {
+    if dt <= 0.0 {
+        return;
+    }
+    let x0 = *value - target;
+    let v0 = *velocity;
+    if x0.abs() < ANIM_SNAP_EPSILON && v0.abs() < ANIM_VEL_EPSILON {
+        *value = target;
+        *velocity = 0.0;
+        return;
+    }
+    let e = (-omega * dt).exp();
+    let coeff = v0 + omega * x0;
+    let x1 = e * (x0 + coeff * dt);
+    let v1 = e * (v0 - coeff * omega * dt);
+    if x1.abs() < ANIM_SNAP_EPSILON && v1.abs() < ANIM_VEL_EPSILON {
+        *value = target;
+        *velocity = 0.0;
+    } else {
+        *value = target + x1;
+        *velocity = v1;
+    }
+}
 
 pub(crate) fn align_center() -> Alignment {
     Alignment::new(LayoutAlignmentX::Center, LayoutAlignmentY::Center)
