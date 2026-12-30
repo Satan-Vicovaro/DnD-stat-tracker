@@ -823,3 +823,68 @@ fn migrate_legacy_imports_characters_custom_items_and_wagon() {
 
     let _ = std::fs::remove_file(db_path);
 }
+
+#[tokio::test]
+async fn gm_http_import_character_creates_account_and_imports_wagon() {
+    let (state, db_path) = setup_state("gm_http_import");
+    let app = build_router(state);
+
+    let (st, gm_cookie) = login_cookie(&app, "gm", "gm_secret_123").await;
+    assert_eq!(st, StatusCode::OK);
+    let gm_cookie = gm_cookie.unwrap();
+
+    let imports_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../imports");
+    let khorak_val: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(imports_dir.join("khorak.json")).unwrap(),
+    )
+    .unwrap();
+    let wagon_val: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(imports_dir.join("wagon.json")).unwrap(),
+    )
+    .unwrap();
+
+    // 1) Import Khorak via GM HTTP endpoint -> creates account + character snapshot
+    let import_char_req = Request::builder()
+        .method("POST")
+        .uri("/api/gm/import/character")
+        .header(header::COOKIE, &gm_cookie)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            serde_json::json!({
+                "username": "khorak",
+                "password": "migrated_password_99",
+                "export": khorak_val
+            })
+            .to_string(),
+        ))
+        .unwrap();
+    let resp = app.clone().oneshot(import_char_req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let body = read_json(resp).await;
+    assert_eq!(body["created"], true);
+    assert_eq!(body["character_name"], "Khorak");
+    assert_eq!(body["items_migrated"], 20);
+    assert_eq!(body["status_effects_migrated"], 7);
+
+    // Newly created player can immediately log in with the password set during import
+    let (st, player_cookie) = login_cookie(&app, "khorak", "migrated_password_99").await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(player_cookie.is_some());
+
+    // 2) Import Wagon via GM HTTP endpoint
+    let import_wagon_req = Request::builder()
+        .method("POST")
+        .uri("/api/gm/import/wagon")
+        .header(header::COOKIE, &gm_cookie)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            serde_json::json!({ "items": wagon_val }).to_string(),
+        ))
+        .unwrap();
+    let resp = app.clone().oneshot(import_wagon_req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let wbody = read_json(resp).await;
+    assert_eq!(wbody["items_migrated"], 13);
+
+    let _ = std::fs::remove_file(db_path);
+}

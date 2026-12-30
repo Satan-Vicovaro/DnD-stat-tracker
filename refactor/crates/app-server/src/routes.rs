@@ -18,6 +18,9 @@ use tracing::{error, info, warn};
 
 use crate::db::{AccountRecord, Database, DbError, SESSION_TTL_SECS, now_epoch};
 use crate::hub::Hub;
+use crate::migrate::{
+    LegacyCharacterExport, LegacyItem, convert_legacy_wagon, import_character_into_db,
+};
 
 pub const SESSION_COOKIE_NAME: &str = "gk_session";
 /// Shared upper bound for both HTTP request bodies and WebSocket messages/frames (512 KiB).
@@ -157,6 +160,9 @@ pub fn build_router(state: AppState) -> Router {
             "/api/gm/accounts/{id}/reset-password",
             post(api_gm_reset_password),
         )
+        // GM legacy JSON migration (character & shared wagon)
+        .route("/api/gm/import/character", post(api_gm_import_character))
+        .route("/api/gm/import/wagon", post(api_gm_import_wagon))
         // GM SQLite viewer (Option 4A: read-only browser + SQL console + backup)
         .route("/api/gm/db/tables", get(api_gm_db_tables))
         .route("/api/gm/db/tables/{table}", get(api_gm_db_browse_table))
@@ -531,6 +537,128 @@ async fn api_gm_create_account(
             active_connections: 0,
         }),
     ))
+}
+
+#[derive(Deserialize)]
+struct ImportCharacterRequest {
+    username: String,
+    password: String,
+    export: LegacyCharacterExport,
+}
+
+#[derive(Serialize)]
+struct ImportCharacterResponse {
+    account_id: i64,
+    username: String,
+    created: bool,
+    character_name: String,
+    level: u32,
+    items_migrated: usize,
+    status_effects_migrated: usize,
+    worn_armor_damage: i32,
+    warnings: Vec<String>,
+}
+
+async fn api_gm_import_character(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<ImportCharacterRequest>,
+) -> Result<(StatusCode, Json<ImportCharacterResponse>), ApiError> {
+    let gm = require_gm(&state, &headers)?;
+    let db = state.db.clone();
+    let username = req.username.trim().to_string();
+    let password = req.password;
+    let export = req.export;
+
+    let (account_id, created, report, rev, engine, updated_at) =
+        tokio::task::spawn_blocking(move || -> Result<_, DbError> {
+            let (acc_id, created, report) =
+                import_character_into_db(&db, &username, &password, &export)?;
+            let (rev, engine, updated_at) = db.load_character(acc_id)?;
+            Ok((acc_id, created, report, rev, engine, updated_at))
+        })
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))??;
+
+    let final_username = req.username.trim().to_string();
+    info!(
+        gm = %gm.username,
+        target_user = %final_username,
+        created,
+        items = report.items_migrated,
+        "GM imported legacy character JSON"
+    );
+
+    let active_conns = state.hub.player_connection_count(account_id);
+    let summary = GmCharacterSummary::from_engine(
+        account_id,
+        final_username.clone(),
+        &engine,
+        rev,
+        active_conns > 0,
+        active_conns,
+        None,
+        updated_at,
+    );
+    state.hub.broadcast_gm(&GmWsMessage::PlayerUpdated {
+        player: summary,
+    });
+    if active_conns > 0 {
+        state.hub.send_to_other_player_conns(
+            account_id,
+            0,
+            &ServerWsMessage::CharacterSync {
+                rev,
+                state: Box::new(engine),
+            },
+        );
+    }
+
+    let status = if created {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    Ok((
+        status,
+        Json(ImportCharacterResponse {
+            account_id,
+            username: final_username,
+            created,
+            character_name: report.character_name,
+            level: report.level,
+            items_migrated: report.items_migrated,
+            status_effects_migrated: report.status_effects_migrated,
+            worn_armor_damage: report.worn_armor_damage,
+            warnings: report.warnings,
+        }),
+    ))
+}
+
+#[derive(Deserialize)]
+struct ImportWagonRequest {
+    items: Vec<LegacyItem>,
+}
+
+async fn api_gm_import_wagon(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<ImportWagonRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let gm = require_gm(&state, &headers)?;
+    let wagon = convert_legacy_wagon(&req.items);
+    state.db.replace_wagon(&wagon)?;
+    let total_space: f64 = wagon.items.iter().map(|i| i.total_space()).sum();
+    let count = wagon.items.len();
+
+    info!(gm = %gm.username, items = count, "GM imported legacy wagon JSON");
+    state.hub.broadcast_wagon(&wagon);
+
+    Ok(Json(serde_json::json!({
+        "ok": true,
+        "items_migrated": count,
+        "total_space": total_space,
+    })))
 }
 
 #[derive(Deserialize)]

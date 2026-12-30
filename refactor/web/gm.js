@@ -23,6 +23,7 @@
       expandedWagonIds: new Set(),
       accounts: [],
       createdCreds: null,
+      importDraft: null, // null | { kind: 'character' | 'wagon', filename, summary, username, password, payload, busy }
       // SQLite viewer state
       tables: [],
       selectedTable: "characters",
@@ -778,6 +779,70 @@
 
         <div class="gm-panel">
           <div class="gm-panel-header">
+            <h2 class="gm-panel-title">Import ze starej wersji (JSON)</h2>
+            <span class="gm-muted" style="font-size:12px;">Postać (*.json) lub Wóz (wagon.json) · notatki są pomijane</span>
+          </div>
+          <form id="gm-import-json-form" class="gm-form-grid">
+            <div class="gm-field" style="grid-column: 1 / -1;">
+              <label for="gm-import-file">Plik JSON</label>
+              <div class="gm-input-row">
+                <input id="gm-import-file" class="gm-input" type="file" accept=".json,application/json" />
+                ${
+                  state.importDraft
+                    ? `<button type="button" class="gm-btn sm" data-action="clear-import-draft">Wyczyść</button>`
+                    : ""
+                }
+              </div>
+              ${
+                state.importDraft
+                  ? `<div style="margin-top:6px;font-size:12px;">
+                       <span class="gm-badge ${state.importDraft.kind === "wagon" ? "amber" : "emerald"}">
+                         ${esc(state.importDraft.filename)}
+                       </span>
+                       <span class="gm-muted" style="margin-left:8px;">${esc(state.importDraft.summary)}</span>
+                     </div>`
+                  : ""
+              }
+            </div>
+            ${
+              state.importDraft && state.importDraft.kind === "character"
+                ? `
+                  <div class="gm-field">
+                    <label for="gm-import-user">Login konta</label>
+                    <input id="gm-import-user" class="gm-input" type="text" required minlength="2" value="${esc(state.importDraft.username)}" placeholder="np. khorak" autocomplete="off" />
+                  </div>
+                  <div class="gm-field">
+                    <label for="gm-import-pass">Hasło (dla nowego konta)</label>
+                    <div class="gm-input-row">
+                      <input id="gm-import-pass" class="gm-input" type="text" required minlength="4" value="${esc(state.importDraft.password)}" placeholder="min. 4 znaki" autocomplete="off" />
+                      <button type="button" class="gm-btn sm" data-action="gen-import-pass">Generuj</button>
+                    </div>
+                  </div>
+                `
+                : ""
+            }
+            ${
+              state.importDraft
+                ? `
+                  <div class="gm-field">
+                    <button type="submit" class="gm-btn emerald" ${state.importDraft.busy ? "disabled" : ""}>
+                      ${
+                        state.importDraft.busy
+                          ? "Importowanie…"
+                          : state.importDraft.kind === "wagon"
+                            ? "Importuj Wóz"
+                            : "Importuj i utwórz konto"
+                      }
+                    </button>
+                  </div>
+                `
+                : ""
+            }
+          </form>
+        </div>
+
+        <div class="gm-panel">
+          <div class="gm-panel-header">
             <h2 class="gm-panel-title">Konta (${state.accounts.length})</h2>
             <button class="gm-btn sm" data-action="refresh-accounts">Odśwież</button>
           </div>
@@ -1151,6 +1216,102 @@
         };
       }
 
+      const importFile = document.getElementById("gm-import-file");
+      if (importFile) {
+        importFile.onchange = async () => {
+          const file = importFile.files && importFile.files[0];
+          if (!file) return;
+          try {
+            const text = await file.text();
+            const parsed = JSON.parse(text);
+            if (Array.isArray(parsed)) {
+              state.importDraft = {
+                kind: "wagon",
+                filename: file.name,
+                summary: `Wóz · ${parsed.length} przedmiotów`,
+                username: "",
+                password: "",
+                payload: parsed,
+                busy: false,
+              };
+            } else if (parsed && typeof parsed === "object" && typeof parsed.name === "string") {
+              const stem = file.name.replace(/\.json$/i, "").replace(/[^a-zA-Z0-9._-]/g, "").toLowerCase();
+              const lvl = parsed.level ?? 1;
+              const itemsCount = Array.isArray(parsed.inventory) ? parsed.inventory.length : 0;
+              const statusCount = Array.isArray(parsed.status_effects) ? parsed.status_effects.length : 0;
+              state.importDraft = {
+                kind: "character",
+                filename: file.name,
+                summary: `Postać: ${parsed.name} · Poz. ${lvl} · ${itemsCount} przedm. · ${statusCount} statusów`,
+                username: stem || parsed.name.toLowerCase().replace(/\s+/g, "_"),
+                password: randomPassword(12),
+                payload: parsed,
+                busy: false,
+              };
+            } else {
+              toast("Nie rozpoznano formatu JSON (oczekiwano postaci lub tablicy Wozu).", "err");
+              return;
+            }
+            render();
+          } catch (err) {
+            toast(`Nieprawidłowy plik JSON: ${err.message}`, "err");
+          }
+        };
+      }
+
+      const importForm = document.getElementById("gm-import-json-form");
+      if (importForm) {
+        importForm.onsubmit = async (e) => {
+          e.preventDefault();
+          const draft = state.importDraft;
+          if (!draft || draft.busy) return;
+          draft.busy = true;
+          render();
+          try {
+            if (draft.kind === "wagon") {
+              const res = await apiJson("/api/gm/import/wagon", {
+                method: "POST",
+                body: JSON.stringify({ items: draft.payload }),
+              });
+              toast(`Zaimportowano Wóz (${res.items_migrated} przedm.)`, "ok");
+              state.importDraft = null;
+              render();
+            } else {
+              const userInp = document.getElementById("gm-import-user");
+              const passInp = document.getElementById("gm-import-pass");
+              const username = userInp ? userInp.value.trim() : draft.username;
+              const password = passInp ? passInp.value : draft.password;
+              const res = await apiJson("/api/gm/import/character", {
+                method: "POST",
+                body: JSON.stringify({
+                  username,
+                  password,
+                  export: draft.payload,
+                }),
+              });
+              if (res.created) {
+                state.createdCreds = {
+                  username: res.username,
+                  password,
+                  character_name: res.character_name,
+                };
+              }
+              const verb = res.created ? "Utworzono i zmigrowano" : "Zaktualizowano";
+              toast(
+                `${verb}: ${res.character_name} (${res.items_migrated} przedm., ${res.status_effects_migrated} statusów)`,
+                "ok",
+              );
+              state.importDraft = null;
+              await loadAccounts();
+            }
+          } catch (err) {
+            if (state.importDraft) state.importDraft.busy = false;
+            toast(err.message, "err");
+            render();
+          }
+        };
+      }
+
       const sqlInput = document.getElementById("gm-sql-input");
       if (sqlInput) {
         sqlInput.oninput = () => {
@@ -1225,6 +1386,17 @@
           if (inp) inp.value = randomPassword(12);
           break;
         }
+        case "gen-import-pass": {
+          const inp = document.getElementById("gm-import-pass");
+          const pw = randomPassword(12);
+          if (inp) inp.value = pw;
+          if (state.importDraft) state.importDraft.password = pw;
+          break;
+        }
+        case "clear-import-draft":
+          state.importDraft = null;
+          render();
+          break;
         case "copy-created-creds":
           if (state.createdCreds) {
             await copyText(
