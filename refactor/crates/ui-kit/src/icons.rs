@@ -37,6 +37,13 @@ pub enum IconId {
     ShieldAlert = 29,
     Sliders = 30,
     Hourglass = 31,
+    Dice = 32,
+    DieD4 = 33,
+    DieD6 = 34,
+    DieD8 = 35,
+    DieD10 = 36,
+    DieD12 = 37,
+    DieD20 = 38,
 }
 
 impl IconId {

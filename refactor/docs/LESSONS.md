@@ -96,3 +96,7 @@ Format: **Symptom** → **Root cause** → **Fix / Rule**.
 * **Content inside a `ui_scroll_area` bleeds out top & bottom once a child `ui_text_area` scrolls above the viewport**
   * *Root cause:* Nesting a `.clip(...)` container (like `ui_text_area`) inside a scrollable `.clip(...)` container (`ui_scroll_area`) causes Clay to cull the child's `ScissorStart` when scrolled off-screen while still emitting `ScissorEnd`, prematurely popping the enclosing scroll viewport's clip off `clipStack` so all subsequent siblings render unclipped.
   * *Fix / Rule:* Never put `.clip(...)` on non-scroll leaf widgets like `ui_text_area` that can live inside a `ui_scroll_area`; cap unfocused textarea lines with `.take(rows)` instead.
+
+* **All borders inside floating overlays (`ui_modal`, `ui_select`, `ui_tooltip_box`, `ui_toast_viewport`) disappear behind the modal backdrop**
+  * *Root cause:* Upstream `clay-layout 0.4.0` (`clay.h`) omits `.zIndex = root->zIndex` when constructing `CLAY_RENDER_COMMAND_TYPE_BORDER` (and `betweenChildren` border rectangles), emitting them with `zIndex = 0` even inside `zIndex = 120` modals.
+  * *Fix / Rule:* `emit_render_commands` in `ui-kit/src/context.rs` carries forward `current_z` from Clay's sorted floating root commands whenever `cmd.z_index == 0`, preserving the active floating layer `z_index` on all child borders.

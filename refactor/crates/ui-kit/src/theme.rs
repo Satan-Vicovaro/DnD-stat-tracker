@@ -136,6 +136,11 @@ pub struct Theme {
     pub toast_w: f32,
     pub toast_z: i16,
     pub toast_gap: u16,
+    pub dock_panel_z: i16,
+    pub roll_dock_w: f32,
+    pub roll_dock_max_h: f32,
+    pub die_token_size: f32,
+    pub roll_total_min_w: f32,
 
     pub divider_h: f32,
     pub vdivider_h: f32,
@@ -152,8 +157,24 @@ pub struct Theme {
     pub strip_row_h: f32,
     pub wide_layout_threshold: f32,
     pub centered_content_frac: f32,
+    pub compact_page_max_w: f32,
+    pub toolbar_control_h: f32,
     pub inline_action_h: f32,
     pub inline_action_pad_x: u16,
+
+    pub coin_panel_bg: Color,
+    pub coin_card_bg: Color,
+    pub coin_card_border: Color,
+    pub coin_input_bg: Color,
+    pub coin_input_border: Color,
+    pub coin_input_max_w: f32,
+    pub coin_input_h: f32,
+    pub coin_btn_bg: Color,
+    pub coin_btn_hover: Color,
+    pub coin_btn_border: Color,
+    pub coin_medallion_size: f32,
+    pub coin_btn_size: f32,
+    pub coin_accent_w: u16,
 }
 
 impl Default for Theme {
@@ -256,9 +277,14 @@ impl Default for Theme {
             modal_lg_w: 780.0,
             modal_xl_w: 960.0,
             modal_z: 120,
-            toast_w: 310.0,
+            toast_w: 480.0,
             toast_z: 160,
             toast_gap: 10,
+            dock_panel_z: 80,
+            roll_dock_w: 316.0,
+            roll_dock_max_h: 340.0,
+            die_token_size: 28.0,
+            roll_total_min_w: 34.0,
 
             divider_h: 1.0,
             vdivider_h: 20.0,
@@ -275,8 +301,24 @@ impl Default for Theme {
             strip_row_h: 46.0,
             wide_layout_threshold: 1220.0,
             centered_content_frac: 0.88,
+            compact_page_max_w: 1020.0,
+            toolbar_control_h: 36.0,
             inline_action_h: 28.0,
             inline_action_pad_x: 8,
+
+            coin_panel_bg: Color::rgba(12.0, 13.0, 16.0, 255.0),
+            coin_card_bg: Color::rgba(19.0, 21.0, 27.0, 255.0),
+            coin_card_border: Color::rgba(42.0, 45.0, 56.0, 255.0),
+            coin_input_bg: Color::rgba(12.0, 14.0, 19.0, 255.0),
+            coin_input_border: Color::rgba(48.0, 53.0, 68.0, 255.0),
+            coin_input_max_w: 112.0,
+            coin_input_h: 32.0,
+            coin_btn_bg: Color::rgba(31.0, 35.0, 46.0, 255.0),
+            coin_btn_hover: Color::rgba(45.0, 50.0, 64.0, 255.0),
+            coin_btn_border: Color::rgba(56.0, 61.0, 76.0, 255.0),
+            coin_medallion_size: 42.0,
+            coin_btn_size: 34.0,
+            coin_accent_w: 3,
         }
     }
 }
@@ -484,6 +526,47 @@ impl Theme {
             tile_border: Color::rgba(r, g, b, 200.0),
         }
     }
+
+    /// Returns refined metallic accent, label, and circular badge colors for a [`MetalTone`].
+    pub fn metal_shade(&self, tone: MetalTone) -> MetalShade {
+        match tone {
+            MetalTone::Gold => MetalShade {
+                accent: Color::rgba(224.0, 184.0, 96.0, 255.0),
+                label: Color::rgba(232.0, 206.0, 146.0, 255.0),
+                badge_bg: Color::rgba(40.0, 32.0, 16.0, 255.0),
+                badge_border: Color::rgba(224.0, 184.0, 96.0, 160.0),
+            },
+            MetalTone::Silver => MetalShade {
+                accent: Color::rgba(164.0, 189.0, 212.0, 255.0),
+                label: Color::rgba(176.0, 192.0, 208.0, 255.0),
+                badge_bg: Color::rgba(27.0, 33.0, 42.0, 255.0),
+                badge_border: Color::rgba(164.0, 189.0, 212.0, 160.0),
+            },
+            MetalTone::Copper => MetalShade {
+                accent: Color::rgba(206.0, 128.0, 82.0, 255.0),
+                label: Color::rgba(204.0, 146.0, 114.0, 255.0),
+                badge_bg: Color::rgba(40.0, 24.0, 17.0, 255.0),
+                badge_border: Color::rgba(206.0, 128.0, 82.0, 160.0),
+            },
+        }
+    }
+}
+
+/// Metallic visual tiers for currency badges and accent trims.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MetalTone {
+    Gold,
+    Silver,
+    Copper,
+}
+
+/// Refined metallic accent, label, and badge colors resolved by [`Theme::metal_shade`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MetalShade {
+    pub accent: Color,
+    pub label: Color,
+    pub badge_bg: Color,
+    pub badge_border: Color,
 }
 
 /// Distinct item-subcategory color shades (family hue + lighter/darker subcategory variants).

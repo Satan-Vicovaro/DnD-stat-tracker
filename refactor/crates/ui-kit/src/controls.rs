@@ -42,6 +42,7 @@ pub struct ButtonConfig<'render> {
     pub label: &'render str,
     pub style: ButtonStyle,
     pub size: ButtonSize,
+    pub height: Option<f32>,
     pub disabled: bool,
     pub fill_width: bool,
     pub bypass_readonly: bool,
@@ -55,6 +56,7 @@ impl<'render> ButtonConfig<'render> {
             label,
             style: ButtonStyle::Solid(Tone::Primary),
             size: ButtonSize::Md,
+            height: None,
             disabled: false,
             fill_width: false,
             bypass_readonly: false,
@@ -69,6 +71,11 @@ impl<'render> ButtonConfig<'render> {
 
     pub const fn with_size(mut self, size: ButtonSize) -> Self {
         self.size = size;
+        self
+    }
+
+    pub const fn with_height(mut self, height: f32) -> Self {
+        self.height = Some(height);
         self
     }
 
@@ -182,10 +189,12 @@ fn render_button_with_id<'clay: 'render, 'render>(
     let (bg, border_color, text_color) = resolve_button_colors(t, cfg.style, interactive, hovered);
 
     let mut decl = Declaration::new();
+    let pad_y_eff = if cfg.height.is_some() { 0 } else { pad_y };
     decl.id(id)
         .layout()
         .width(if cfg.fill_width { grow!() } else { Sizing::Fit(0.0, f32::MAX) })
-        .padding(Padding::new(pad_x, pad_x, pad_y, pad_y))
+        .height(cfg.height.map_or(Sizing::Fit(0.0, f32::MAX), |h| fixed!(h)))
+        .padding(Padding::new(pad_x, pad_x, pad_y_eff, pad_y_eff))
         .child_alignment(align_center())
         .end();
     style_surface(

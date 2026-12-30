@@ -374,15 +374,27 @@ pub fn emit_render_commands<'a>(
     sink: &mut impl RenderSink,
 ) {
     sink.clear();
+    // Workaround for upstream `clay-layout 0.4.0` (`clay.h`): Clay sorts floating roots in
+    // ascending `zIndex` order before emitting commands, but omits `.zIndex = root->zIndex` on
+    // `CLAY_RENDER_COMMAND_TYPE_BORDER` (and `betweenChildren` border rects), leaving them at `0`.
+    // Carry the active root's `z_index` forward so borders inside modals/dropdowns/toasts stay on
+    // their floating layer instead of sinking behind the backdrop.
+    let mut current_z: i16 = 0;
     for cmd in commands {
+        let z = if cmd.z_index != 0 {
+            current_z = cmd.z_index;
+            cmd.z_index
+        } else {
+            current_z
+        };
         match cmd.config {
             RenderCommandConfig::Rectangle(r) => {
                 if let Some(icon) = meta.get_icon(cmd.id) {
-                    sink.draw_icon(cmd.id, cmd.z_index, cmd.bounding_box, icon, r.color);
+                    sink.draw_icon(cmd.id, z, cmd.bounding_box, icon, r.color);
                 } else {
                     sink.draw_rect(
                         cmd.id,
-                        cmd.z_index,
+                        z,
                         cmd.bounding_box,
                         r.color,
                         r.corner_radii.into(),
@@ -393,7 +405,7 @@ pub fn emit_render_commands<'a>(
             RenderCommandConfig::Border(b) => {
                 sink.draw_border(
                     cmd.id,
-                    cmd.z_index,
+                    z,
                     cmd.bounding_box,
                     BorderSpec {
                         color: b.color,
@@ -408,7 +420,7 @@ pub fn emit_render_commands<'a>(
             RenderCommandConfig::Text(t) => {
                 sink.draw_text(
                     cmd.id,
-                    cmd.z_index,
+                    z,
                     cmd.bounding_box,
                     t.text,
                     t.font_id,

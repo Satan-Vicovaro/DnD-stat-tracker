@@ -10,12 +10,12 @@ use clay_layout::{
 use crate::{
     context::{ElementMeta, OverlayKind, UiContext},
     controls::ChoiceOption,
-    layout::{ScrollAreaConfig, ScrollRegionIds, ScrollState, render_scroll_region},
+    layout::{ScrollAreaConfig, ScrollRegionIds, ScrollState, render_scroll_region, ui_row_fit},
     primitives::{
         align_center, align_left_center, grow_box, render_icon_dismiss_btn, style_surface, text,
         text_nowrap,
     },
-    theme::{FONT_MONO, FONT_SANS, FONT_SANS_BOLD, Theme, Tone},
+    theme::{FONT_MONO, FONT_SANS, FONT_SANS_BOLD, MetalTone, Theme, Tone},
 };
 
 const MAX_PASSWORD_MASK_CHARS: usize = 48;
@@ -75,6 +75,7 @@ pub struct TextInputConfig<'render> {
     pub placeholder: &'render str,
     pub kind: OverlayKind,
     pub width: Sizing,
+    pub height: Option<f32>,
     pub font_id: u16,
     pub error: bool,
     pub disabled: bool,
@@ -90,6 +91,7 @@ impl<'render> TextInputConfig<'render> {
             placeholder,
             kind: OverlayKind::Text,
             width: grow!(),
+            height: None,
             font_id: FONT_SANS,
             error: false,
             disabled: false,
@@ -180,7 +182,7 @@ pub fn ui_text_input<'clay: 'render, 'render>(
         .id(id)
         .layout()
         .width(cfg.width)
-        .height(fixed!(t.input_height))
+        .height(fixed!(cfg.height.unwrap_or(t.input_height)))
         .padding(Padding::new(t.input_pad_x, t.space_xs, 0, 0))
         .child_gap(t.space_xs)
         .child_alignment(align_left_center())
@@ -712,6 +714,269 @@ pub fn ui_stepper<'clay: 'render, 'render>(
         ) {
             action = StepperAction::Increment;
         }
+    });
+
+    action
+}
+
+/// Configuration for [`ui_counter_tile`], a horizontal metallic-accented counter card with
+/// a simple circular symbol badge, uppercase label + inline editable value, and `−` / `+` buttons.
+#[derive(Debug, Clone, Copy)]
+pub struct CounterTileConfig<'render> {
+    pub card_id: &'static str,
+    pub field_id: &'static str,
+    pub symbol: &'render str,
+    pub label: &'render str,
+    pub value_text: &'render str,
+    pub metal: MetalTone,
+    pub can_decrement: bool,
+    pub can_increment: bool,
+    pub editable: bool,
+    pub disabled: bool,
+    pub dec_id: &'static str,
+    pub val_id: &'static str,
+    pub inc_id: &'static str,
+    pub dec_meta: Option<ElementMeta>,
+    pub val_meta: Option<ElementMeta>,
+    pub inc_meta: Option<ElementMeta>,
+}
+
+fn render_counter_tile_btn<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    id: Id,
+    meta: Option<ElementMeta>,
+    glyph: &'render str,
+    enabled: bool,
+) -> bool {
+    let t = ctx.theme;
+    ctx.register_meta(id, meta);
+    let hovered = enabled && clay.pointer_over(id);
+
+    let bg = if !enabled {
+        t.coin_card_bg
+    } else if hovered {
+        t.coin_btn_hover
+    } else {
+        t.coin_btn_bg
+    };
+    let border_color = if !enabled {
+        t.coin_card_border
+    } else if hovered {
+        t.border_strong
+    } else {
+        t.coin_btn_border
+    };
+    let glyph_color = if !enabled {
+        t.text_muted
+    } else if hovered {
+        t.white
+    } else {
+        t.text_primary
+    };
+
+    let mut decl = Declaration::new();
+    decl.id(id)
+        .layout()
+        .width(fixed!(t.coin_btn_size))
+        .height(fixed!(t.coin_btn_size))
+        .child_alignment(align_center())
+        .end();
+    style_surface(&mut decl, bg, Some((border_color, t.border_thin)), t.radius_sm);
+
+    let mut clicked = false;
+    clay.with(&decl, |clay| {
+        if enabled && clay.hovered() && ctx.input.pressed {
+            clicked = true;
+        }
+        text_nowrap(clay, glyph, FONT_SANS_BOLD, t.font_md, glyph_color);
+    });
+    clicked
+}
+
+/// Horizontal dark metallic-accented counter card with a 3px curved top accent trim,
+/// left medallion icon, label + directly editable inline value, and right `−` / `+` buttons.
+pub fn ui_counter_tile<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    cfg: &CounterTileConfig<'render>,
+) -> StepperAction {
+    let t = ctx.theme;
+    let shade = t.metal_shade(cfg.metal);
+    let interactive = ctx.is_interactive(cfg.disabled, false);
+
+    let card_id = clay.id(cfg.card_id);
+    let dec_id = clay.id(cfg.dec_id);
+    let val_id = clay.id(cfg.val_id);
+    let inc_id = clay.id(cfg.inc_id);
+    ctx.register_meta(val_id, cfg.val_meta);
+
+    let mut action = StepperAction::None;
+
+    let val_clickable = interactive && cfg.editable;
+    let val_hovered = val_clickable && clay.pointer_over(val_id);
+    if val_clickable && val_hovered && ctx.input.pressed {
+        ctx.focus.request_focus(cfg.field_id);
+        action = StepperAction::FocusInput;
+    }
+    let val_focused = val_clickable && ctx.focus.is_focused(cfg.field_id);
+
+    // Outer card has 1px subtle borders on left/right/bottom so the inner 3px top accent
+    // curves cleanly into the top-left and top-right rounded corners without overhang.
+    let mut card = Declaration::new();
+    card.id(card_id)
+        .layout()
+        .width(grow!())
+        .direction(LayoutDirection::TopToBottom)
+        .end()
+        .corner_radius()
+        .all(t.radius_md)
+        .end()
+        .border()
+        .color(t.coin_card_border)
+        .left(t.border_thin)
+        .right(t.border_thin)
+        .bottom(t.border_thin)
+        .top(0)
+        .end()
+        .background_color(t.coin_card_bg);
+
+    clay.with(&card, |clay| {
+        let mut inner = Declaration::new();
+        inner
+            .layout()
+            .width(grow!())
+            .padding(Padding::new(
+                t.space_md,
+                t.space_md,
+                t.space_md + t.space_3xs,
+                t.space_md,
+            ))
+            .child_gap(t.space_md)
+            .child_alignment(align_left_center())
+            .direction(LayoutDirection::LeftToRight)
+            .end()
+            .corner_radius()
+            .all(t.radius_md)
+            .end()
+            .border()
+            .color(shade.accent)
+            .top(t.coin_accent_w)
+            .left(0)
+            .right(0)
+            .bottom(0)
+            .end();
+
+        clay.with(&inner, |clay| {
+            let mut badge = Declaration::new();
+            badge
+                .layout()
+                .width(fixed!(t.coin_medallion_size))
+                .height(fixed!(t.coin_medallion_size))
+                .child_alignment(align_center())
+                .end();
+            style_surface(
+                &mut badge,
+                shade.badge_bg,
+                Some((shade.badge_border, t.border_thin)),
+                t.radius_pill,
+            );
+            clay.with(&badge, |clay| {
+                text_nowrap(clay, cfg.symbol, FONT_SANS_BOLD, t.font_sm, shade.accent);
+            });
+
+            let mut mid = Declaration::new();
+            mid.layout()
+                .width(grow!())
+                .child_gap(t.space_2xs)
+                .direction(LayoutDirection::TopToBottom)
+                .end();
+
+            clay.with(&mid, |clay| {
+                text_nowrap(clay, cfg.label, FONT_SANS_BOLD, t.font_2xs, shade.label);
+
+                let val_bg = if val_focused {
+                    t.bg_sunken
+                } else if val_hovered {
+                    t.bg_input
+                } else {
+                    t.coin_input_bg
+                };
+                let (val_border, val_border_w) = if val_focused {
+                    (t.border_focus, t.border_thick)
+                } else if val_hovered {
+                    (t.border_strong, t.border_thin)
+                } else {
+                    (t.coin_input_border, t.border_thin)
+                };
+
+                let mut val_decl = Declaration::new();
+                val_decl
+                    .id(val_id)
+                    .layout()
+                    .width(Sizing::Grow(0.0, t.coin_input_max_w))
+                    .height(fixed!(t.coin_input_h))
+                    .padding(Padding::horizontal(t.space_xs))
+                    .child_alignment(align_left_center())
+                    .end();
+                style_surface(
+                    &mut val_decl,
+                    val_bg,
+                    Some((val_border, val_border_w)),
+                    t.radius_sm,
+                );
+
+                clay.with(&val_decl, |clay| {
+                    if !val_focused || !ctx.hide_focused_text {
+                        text_nowrap(
+                            clay,
+                            cfg.value_text,
+                            FONT_SANS_BOLD,
+                            t.font_md,
+                            if interactive { t.text_primary } else { t.text_disabled },
+                        );
+                    }
+                });
+
+                if val_focused {
+                    ctx.register_text_overlay(
+                        val_id,
+                        cfg.field_id,
+                        cfg.val_meta,
+                        OverlayKind::Text,
+                        cfg.value_text,
+                        "",
+                        FONT_SANS_BOLD,
+                        t.font_md,
+                        t.space_xs,
+                        0,
+                    );
+                }
+            });
+
+            ui_row_fit(clay, t.space_xs, |clay| {
+                if render_counter_tile_btn(
+                    clay,
+                    ctx,
+                    dec_id,
+                    cfg.dec_meta,
+                    "−",
+                    interactive && cfg.can_decrement,
+                ) {
+                    action = StepperAction::Decrement;
+                }
+                if render_counter_tile_btn(
+                    clay,
+                    ctx,
+                    inc_id,
+                    cfg.inc_meta,
+                    "+",
+                    interactive && cfg.can_increment,
+                ) {
+                    action = StepperAction::Increment;
+                }
+            });
+        });
     });
 
     action

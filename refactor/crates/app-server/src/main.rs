@@ -63,6 +63,10 @@ async fn main() {
     let gm_password = env_or(&dotenv, "GM_PASSWORD", "password123");
     let secure_cookies = env_or(&dotenv, "SECURE_COOKIES", "false")
         .eq_ignore_ascii_case("true");
+    let roll_token = Some(env_or(&dotenv, "ROLL20_TOKEN", "")).filter(|t| !t.is_empty());
+    if roll_token.is_none() {
+        info!("ROLL20_TOKEN not set; POST /api/rolls is disabled");
+    }
 
     let db = match Database::open(&db_path) {
         Ok(db) => db,
@@ -86,6 +90,7 @@ async fn main() {
         hub: Hub::new(),
         web_dir: web_dir.clone(),
         secure_cookies,
+        roll_token,
     };
 
     let app = build_router(state);

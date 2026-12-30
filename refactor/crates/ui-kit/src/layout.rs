@@ -250,6 +250,7 @@ pub struct PageContainerConfig {
     pub pad_y: u16,
     pub wide_threshold: Option<f32>,
     pub centered_frac: Option<f32>,
+    pub max_width: Option<f32>,
 }
 
 impl PageContainerConfig {
@@ -262,6 +263,7 @@ impl PageContainerConfig {
             pad_y: 0,
             wide_threshold: None,
             centered_frac: None,
+            max_width: None,
         }
     }
 
@@ -285,7 +287,9 @@ pub fn ui_page_container<'clay: 'render, 'render, F>(
     let t = ctx.theme;
     let threshold = cfg.wide_threshold.unwrap_or(t.wide_layout_threshold);
     let frac = cfg.centered_frac.unwrap_or(t.centered_content_frac);
-    let content_width = if ctx.input.width >= threshold {
+    let content_width = if let Some(max_w) = cfg.max_width {
+        Sizing::Grow(0.0, max_w)
+    } else if ctx.input.width >= threshold {
         Sizing::Percent(frac)
     } else {
         grow!()

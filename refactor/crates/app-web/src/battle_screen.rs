@@ -16,14 +16,15 @@ use ui_kit::{
         ui_inline_action,
     },
     display::{
-        AnimatedBarConfig, AnimatedBarState, AnimatedProgressBarConfig, ChipStyle, ui_animated_bar,
-        ui_animated_progress_bar, ui_chip,
+        AnimatedBarConfig, AnimatedBarState, AnimatedProgressBarConfig, ChipStyle,
+        DualAnimatedBarConfig, DualBarChamber, ui_animated_bar, ui_animated_progress_bar, ui_chip,
+        ui_dual_animated_bar,
     },
     icons::{IconId, ui_icon},
     inputs::{TextInputConfig, ui_text_input},
     layout::{
         CardConfig, PageContainerConfig, ui_card, ui_col, ui_grow, ui_hairline, ui_page_container,
-        ui_row, ui_row_center, ui_row_fit, ui_text, ui_text_nowrap,
+        ui_row, ui_row_center, ui_row_fit, ui_text, ui_text_nowrap, ui_vspacer,
     },
     table::{
         ColumnAlign, DataCell, DataColumn, DataRow, DataTableConfig, TableDensity, TableStyle,
@@ -46,6 +47,7 @@ const WIDE_SPLIT_THRESHOLD: f32 = 960.0;
 const TOP_ROW_SPLIT_THRESHOLD: f32 = 1140.0;
 const THREE_COL_SLOT_THRESHOLD: f32 = 1140.0;
 const TWO_COL_SLOT_THRESHOLD: f32 = 760.0;
+const AP_BAR_MAX_W: f32 = 880.0;
 const AP_INPUT_W: f32 = 72.0;
 const STEP_INPUT_W: f32 = 56.0;
 const STEP_BTN_W: f32 = 34.0;
@@ -53,7 +55,7 @@ const SLOT_CARD_INPUT_W: f32 = 68.0;
 const MANA_BTN_W: f32 = 30.0;
 const MANA_COUNT_W: f32 = 28.0;
 const MAIN_BAR_H: f32 = 10.0;
-const VITAL_BAR_H: f32 = 10.0;
+const DUAL_VITAL_BAR_H: f32 = 18.0;
 const MANA_BAR_H: f32 = 8.0;
 const DMG_TYPE_BTN_H: f32 = 38.0;
 const SURVIVAL_COL_FRAC: f32 = 0.58;
@@ -62,6 +64,7 @@ const DMG_AMOUNT_COL_FRAC: f32 = 0.42;
 const DMG_TYPE_COL_FRAC: f32 = 0.58;
 
 const MAX_SLOT_INPUTS: usize = 48;
+const MAX_VITAL_LOG_ENTRIES: usize = 4;
 const SLOT_INPUT_IDS: [&str; MAX_SLOT_INPUTS] = [
     "battle-slot-in-0",  "battle-slot-in-1",  "battle-slot-in-2",  "battle-slot-in-3",
     "battle-slot-in-4",  "battle-slot-in-5",  "battle-slot-in-6",  "battle-slot-in-7",
@@ -90,8 +93,16 @@ pub enum BattleUiAction {
     ActivatePlannedMana,
     ToggleCheatsheet(u64),
     ToggleQuiverAmmo(u64),
-    ToggleUnravelSlot { item_id: u64, slot_index: usize },
     UseWeaponSlot { item_id: u64, slot_index: usize },
+    ClearVitalLog,
+}
+
+/// One compact entry in the combat damage / healing history panel.
+#[derive(Debug, Clone)]
+pub struct VitalLogEntry {
+    pub badge: String,
+    pub detail: String,
+    pub tone: Tone,
 }
 
 /// Interactive UI state for the Battle (`Walka`) tab.
@@ -107,7 +118,9 @@ pub struct BattleScreenState {
     pub slot_errors: BTreeMap<(u64, usize), String>,
     pub open_cheatsheets: BTreeSet<u64>,
     pub closed_quiver_ammo: BTreeSet<u64>,
-    pub unraveled_slots: BTreeSet<(u64, usize)>,
+    pub vital_log: Vec<VitalLogEntry>,
+    pub total_dmg_taken: i32,
+    pub total_healed: i32,
     pub ap_bar: AnimatedBarState,
     pub hp_bar: AnimatedBarState,
     pub armor_bar: AnimatedBarState,
@@ -129,7 +142,9 @@ impl Default for BattleScreenState {
             slot_errors: BTreeMap::new(),
             open_cheatsheets: BTreeSet::new(),
             closed_quiver_ammo: BTreeSet::new(),
-            unraveled_slots: BTreeSet::new(),
+            vital_log: Vec::new(),
+            total_dmg_taken: 0,
+            total_healed: 0,
             ap_bar: AnimatedBarState::default(),
             hp_bar: AnimatedBarState::default(),
             armor_bar: AnimatedBarState::default(),
@@ -190,8 +205,82 @@ impl BattleScreenState {
     pub fn clear_round_ui(&mut self) {
         self.slot_drafts.clear();
         self.slot_errors.clear();
-        self.unraveled_slots.clear();
         self.planned_mana_buffs.clear();
+    }
+
+    pub fn push_vital_entry(&mut self, badge: String, detail: String, tone: Tone) {
+        self.vital_log.insert(0, VitalLogEntry { badge, detail, tone });
+        if self.vital_log.len() > MAX_VITAL_LOG_ENTRIES {
+            self.vital_log.truncate(MAX_VITAL_LOG_ENTRIES);
+        }
+    }
+
+    pub fn clear_vital_log(&mut self) {
+        self.vital_log.clear();
+        self.total_dmg_taken = 0;
+        self.total_healed = 0;
+    }
+
+    pub fn record_damage(
+        &mut self,
+        damage_type: DamageType,
+        raw_amount: i32,
+        mitigation: i32,
+        armor_absorbed: i32,
+        base_hp_damage: i32,
+    ) {
+        let dealt = armor_absorbed + base_hp_damage;
+        self.total_dmg_taken = self.total_dmg_taken.saturating_add(dealt);
+        let (badge, tone) = match damage_type {
+            DamageType::Physical if dealt == 0 => ("0 Fiz.".to_string(), Tone::Amber),
+            DamageType::Physical => (format!("-{dealt} Fiz."), Tone::Rose),
+            DamageType::Magical => (format!("-{dealt} Mag."), Tone::Purple),
+        };
+        let mut parts = Vec::new();
+        if armor_absorbed > 0 {
+            parts.push(format!("Pancerz -{armor_absorbed}"));
+        }
+        if base_hp_damage > 0 {
+            parts.push(format!("HP -{base_hp_damage}"));
+        }
+        let mut detail = if parts.is_empty() {
+            format!("Zablokowane ({raw_amount} fiz.)")
+        } else {
+            parts.join(" · ")
+        };
+        if mitigation > 0 {
+            detail.push_str(&format!(" (red. {mitigation})"));
+        }
+        self.push_vital_entry(badge, detail, tone);
+    }
+
+    pub fn record_hp_adjust(&mut self, delta: i32) {
+        if delta > 0 {
+            self.total_healed = self.total_healed.saturating_add(delta);
+            self.push_vital_entry(format!("+{delta} HP"), "Leczenie".to_string(), Tone::Emerald);
+        } else if delta < 0 {
+            let amt = delta.saturating_abs();
+            self.total_dmg_taken = self.total_dmg_taken.saturating_add(amt);
+            self.push_vital_entry(format!("-{amt} HP"), "Obrażenia ręczne".to_string(), Tone::Rose);
+        }
+    }
+
+    pub fn record_armor_adjust(&mut self, repair: bool, amount: i32) {
+        if repair {
+            self.total_healed = self.total_healed.saturating_add(amount);
+            self.push_vital_entry(
+                format!("+{amount} Panc."),
+                "Naprawa pancerza".to_string(),
+                Tone::Sky,
+            );
+        } else {
+            self.total_dmg_taken = self.total_dmg_taken.saturating_add(amount);
+            self.push_vital_entry(
+                format!("-{amount} Panc."),
+                "Uszkodzenie pancerza".to_string(),
+                Tone::Amber,
+            );
+        }
     }
 
     pub fn planned_mana_total(&self) -> i32 {
@@ -246,7 +335,7 @@ pub struct FormattedRoll {
     pub calc_badge: Option<String>,
 }
 
-/// Pre-formatted unlocked weapon action card (for primary slot view or lower-variant drawer).
+/// Pre-formatted unlocked weapon action card.
 pub struct FormattedSlotAction {
     pub action_index: usize,
     pub card_value: i32,
@@ -255,7 +344,6 @@ pub struct FormattedSlotAction {
     pub ap_cost: f64,
     pub ap_badge: String,
     pub use_btn_label: String,
-    pub select_btn_label: String,
     pub is_ultimate: bool,
     pub hit: FormattedRoll,
     pub dmg: FormattedRoll,
@@ -274,8 +362,9 @@ pub enum FormattedSlotContent {
     },
     Unlocked {
         primary: Box<FormattedSlotAction>,
-        alternatives: Vec<FormattedSlotAction>,
-        unravel_label: String,
+        prev_action_index: Option<usize>,
+        next_action_index: Option<usize>,
+        variant_label: String,
     },
 }
 
@@ -287,7 +376,6 @@ pub struct FormattedWeaponSlot {
     pub title: String,
     pub draft_value: String,
     pub used: bool,
-    pub unraveled: bool,
     pub error_msg: Option<String>,
     pub content: FormattedSlotContent,
 }
@@ -348,8 +436,6 @@ pub struct FormattedBattleWeapon {
 pub struct BattleScreenStrings {
     pub char_name: String,
     pub level_label: String,
-    pub round_badge: String,
-    pub next_round_label: String,
 
     // Sidebar derived + core stats
     pub side_hp_val: String,
@@ -370,7 +456,11 @@ pub struct BattleScreenStrings {
     pub mitigation_extra: Option<String>,
     pub base_hp_label: String,
     pub armor_hp_label: String,
+    pub total_vital_label: Option<String>,
+    pub hp_bar_share: f32,
     pub has_armor: bool,
+    pub vital_dmg_sum: Option<String>,
+    pub vital_heal_sum: Option<String>,
 
     // Magic card
     pub mana_pool_label: String,
@@ -394,8 +484,6 @@ impl BattleScreenStrings {
 
         self.char_name = engine.character.name.clone();
         self.level_label = engine.character.level.to_string();
-        self.round_badge = format!("Runda {}", combat.round_number);
-        self.next_round_label = format!("Runda {} →", combat.round_number.saturating_add(1));
 
         self.side_hp_val = format!("{} / {}", combat.base_current_hp, combat.base_max_hp);
         self.side_def_val = stats.defense.total.to_string();
@@ -432,6 +520,20 @@ impl BattleScreenStrings {
         } else {
             "0 / 0".to_string()
         };
+        if self.has_armor {
+            let total_max = (combat.base_max_hp + combat.armor_max_hp).max(1) as f32;
+            self.hp_bar_share = (combat.base_max_hp as f32 / total_max).clamp(0.18, 0.82);
+            self.total_vital_label = Some(format!(
+                "{} / {}",
+                combat.base_current_hp + combat.armor_current_hp,
+                combat.base_max_hp + combat.armor_max_hp
+            ));
+        } else {
+            self.hp_bar_share = 1.0;
+            self.total_vital_label = None;
+        }
+        self.vital_dmg_sum = (ui.total_dmg_taken > 0).then(|| format!("-{}", ui.total_dmg_taken));
+        self.vital_heal_sum = (ui.total_healed > 0).then(|| format!("+{}", ui.total_healed));
 
         // Magic card
         self.mana_pool_label = format!("{} / {}", combat.current_mana, combat.max_mana);
@@ -591,7 +693,6 @@ fn format_slot_action(
         ap_cost: act.action_cost,
         ap_badge: format!("{ap_str} PA"),
         use_btn_label: format!("Użyj Atak ({ap_str} PA)"),
-        select_btn_label: format!("Wybierz ten wariant (Karta {}+)", act.card_value),
         is_ultimate: act.card_value >= ULTIMATE_CARD_VALUE,
         hit: format_roll(&act.hit_roll, stats),
         dmg: format_roll(&act.damage_roll, stats),
@@ -775,7 +876,6 @@ fn format_battle_weapon(
                 .unwrap_or_default()
         });
         let used = engine_slot.is_some_and(|s| s.used);
-        let unraveled = ui.unraveled_slots.contains(&key);
         let error_msg = ui.slot_errors.get(&key).cloned();
 
         let resolution = resolve_slot_actions(
@@ -801,23 +901,21 @@ fn format_battle_weapon(
                 alternatives,
             } => {
                 let primary_fmt = format_slot_action(primary_index, primary, stats);
-                let alt_vals: Vec<String> = alternatives
+                let mut all_unlocked: Vec<(usize, &ActionCard)> = alternatives;
+                all_unlocked.push((primary_index, primary));
+                all_unlocked.sort_by_key(|(idx, a)| (a.card_value, *idx));
+                let cur_pos = all_unlocked
                     .iter()
-                    .map(|(_, a)| a.card_value.to_string())
-                    .collect();
-                let alt_fmt: Vec<FormattedSlotAction> = alternatives
-                    .into_iter()
-                    .map(|(idx, a)| format_slot_action(idx, a, stats))
-                    .collect();
-                let unravel_label = if unraveled {
-                    "▲ Zwiń warianty".to_string()
-                } else {
-                    format!("▼ Rozwiń niższe warianty ({})", alt_vals.join(", "))
-                };
+                    .position(|(idx, _)| *idx == primary_index)
+                    .unwrap_or(0);
+                let prev_action_index = cur_pos.checked_sub(1).map(|p| all_unlocked[p].0);
+                let next_action_index = all_unlocked.get(cur_pos + 1).map(|(idx, _)| *idx);
+                let variant_label = format!("Wariant {} / {}", cur_pos + 1, all_unlocked.len());
                 FormattedSlotContent::Unlocked {
                     primary: Box::new(primary_fmt),
-                    alternatives: alt_fmt,
-                    unravel_label,
+                    prev_action_index,
+                    next_action_index,
+                    variant_label,
                 }
             }
         };
@@ -829,7 +927,6 @@ fn format_battle_weapon(
             title: format!("Slot {}", slot_index + 1),
             draft_value,
             used,
-            unraveled,
             error_msg,
             content,
         });
@@ -864,11 +961,23 @@ pub fn render_battle_ap_bar<'clay: 'render, 'render>(
 ) {
     let t = ctx.theme;
     let amber = t.palette(Tone::Amber);
+    let bar_w = AP_BAR_MAX_W.min((ctx.input.width - f32::from(t.space_xl)).max(320.0));
+
+    let mut center_wrap = Declaration::new();
+    center_wrap
+        .layout()
+        .width(grow!())
+        .child_alignment(Alignment::new(
+            LayoutAlignmentX::Center,
+            LayoutAlignmentY::Top,
+        ))
+        .direction(LayoutDirection::TopToBottom)
+        .end();
 
     let mut bar = Declaration::new();
     bar.id(clay.id("battle-sticky-ap-bar"))
         .layout()
-        .width(grow!())
+        .width(fixed!(bar_w))
         .padding(Padding::new(t.space_md, t.space_md, t.space_sm, t.space_sm))
         .child_gap(t.space_md)
         .child_alignment(Alignment::new(
@@ -890,93 +999,99 @@ pub fn render_battle_ap_bar<'clay: 'render, 'render>(
         Some(ElementMeta::new("battle-ap-bar", "region")),
     );
 
-    clay.with(&bar, |clay| {
-        ui_chip(clay, ctx, &strings.round_badge, Tone::Amber, ChipStyle::Subtle);
+    clay.with(&center_wrap, |clay| {
+        clay.with(&bar, |clay| {
+            // Progress gauge block (smooth glide + trailing spend ghost)
+            ui_grow(clay, |clay| {
+                ui_animated_progress_bar(
+                    clay,
+                    ctx,
+                    &AnimatedProgressBarConfig {
+                        id: "battle-ap-progress",
+                        label: Some("Punkty Akcji"),
+                        value_text: Some(&strings.ap_ratio_label),
+                        state: ui.ap_bar,
+                        tone: Tone::Amber,
+                        trail_tone: Some(Tone::Rose),
+                        height: MAIN_BAR_H,
+                        meta: Some(ElementMeta::new("battle-ap-progress", "progressbar")),
+                    },
+                );
+            });
 
-        // Progress gauge block (smooth glide + trailing spend ghost)
-        ui_grow(clay, |clay| {
-            ui_animated_progress_bar(
+            // Manual AP controls: -0.5 | input | Ustaw | +0.5 (uniform toolbar height)
+            let ctrl_h = t.toolbar_control_h;
+            ui_row_fit(clay, t.space_xs, |clay| {
+                if ui_button(
+                    clay,
+                    ctx,
+                    &ButtonConfig::new("battle-ap-dec", "−0.5")
+                        .with_style(ButtonStyle::Subtle(Tone::Neutral))
+                        .with_size(ButtonSize::Sm)
+                        .with_height(ctrl_h)
+                        .with_test_id(),
+                ) {
+                    actions_out.push(BattleUiAction::Command(GameCommand::ModifyActionPoints {
+                        delta: -0.5,
+                    }));
+                }
+
+                let ap_in = ui_text_input(
+                    clay,
+                    ctx,
+                    &TextInputConfig {
+                        kind: OverlayKind::Number,
+                        width: fixed!(AP_INPUT_W),
+                        height: Some(ctrl_h),
+                        font_id: FONT_MONO,
+                        meta: Some(ElementMeta::new("battle-ap-input", "textbox")),
+                        ..TextInputConfig::new(FIELD_BATTLE_AP, &ui.ap_draft, "PA")
+                    },
+                );
+                if ap_in.focused && ctx.input.key_enter {
+                    actions_out.push(BattleUiAction::SetApFromDraft);
+                }
+
+                if ui_button(
+                    clay,
+                    ctx,
+                    &ButtonConfig::new("battle-ap-set", "Ustaw")
+                        .with_style(ButtonStyle::Outline(Tone::Amber))
+                        .with_size(ButtonSize::Sm)
+                        .with_height(ctrl_h)
+                        .with_test_id(),
+                ) {
+                    actions_out.push(BattleUiAction::SetApFromDraft);
+                }
+
+                if ui_button(
+                    clay,
+                    ctx,
+                    &ButtonConfig::new("battle-ap-inc", "+0.5")
+                        .with_style(ButtonStyle::Subtle(Tone::Neutral))
+                        .with_size(ButtonSize::Sm)
+                        .with_height(ctrl_h)
+                        .with_test_id(),
+                ) {
+                    actions_out.push(BattleUiAction::Command(GameCommand::ModifyActionPoints {
+                        delta: 0.5,
+                    }));
+                }
+            });
+
+            // Next Round CTA (matches toolbar height, no round counter)
+            if ui_button(
                 clay,
                 ctx,
-                &AnimatedProgressBarConfig {
-                    id: "battle-ap-progress",
-                    label: Some("Punkty Akcji"),
-                    value_text: Some(&strings.ap_ratio_label),
-                    state: ui.ap_bar,
-                    tone: Tone::Amber,
-                    trail_tone: Some(Tone::Rose),
-                    height: MAIN_BAR_H,
-                    meta: Some(ElementMeta::new("battle-ap-progress", "progressbar")),
-                },
-            );
+                &ButtonConfig::new("battle-next-round", "Nowa runda →")
+                    .with_style(ButtonStyle::Solid(Tone::Emerald))
+                    .with_size(ButtonSize::Md)
+                    .with_height(ctrl_h)
+                    .with_test_id(),
+            ) {
+                actions_out.push(BattleUiAction::Command(GameCommand::NextRound));
+            }
         });
-
-        // Manual AP controls: -0.5 | input | Ustaw | +0.5
-        ui_row_fit(clay, t.space_xs, |clay| {
-            if ui_button(
-                clay,
-                ctx,
-                &ButtonConfig::new("battle-ap-dec", "−0.5")
-                    .with_style(ButtonStyle::Subtle(Tone::Neutral))
-                    .with_size(ButtonSize::Sm)
-                    .with_test_id(),
-            ) {
-                actions_out.push(BattleUiAction::Command(GameCommand::ModifyActionPoints {
-                    delta: -0.5,
-                }));
-            }
-
-            let ap_in = ui_text_input(
-                clay,
-                ctx,
-                &TextInputConfig {
-                    kind: OverlayKind::Number,
-                    width: fixed!(AP_INPUT_W),
-                    font_id: FONT_MONO,
-                    meta: Some(ElementMeta::new("battle-ap-input", "textbox")),
-                    ..TextInputConfig::new(FIELD_BATTLE_AP, &ui.ap_draft, "PA")
-                },
-            );
-            if ap_in.focused && ctx.input.key_enter {
-                actions_out.push(BattleUiAction::SetApFromDraft);
-            }
-
-            if ui_button(
-                clay,
-                ctx,
-                &ButtonConfig::new("battle-ap-set", "Ustaw")
-                    .with_style(ButtonStyle::Outline(Tone::Amber))
-                    .with_size(ButtonSize::Sm)
-                    .with_test_id(),
-            ) {
-                actions_out.push(BattleUiAction::SetApFromDraft);
-            }
-
-            if ui_button(
-                clay,
-                ctx,
-                &ButtonConfig::new("battle-ap-inc", "+0.5")
-                    .with_style(ButtonStyle::Subtle(Tone::Neutral))
-                    .with_size(ButtonSize::Sm)
-                    .with_test_id(),
-            ) {
-                actions_out.push(BattleUiAction::Command(GameCommand::ModifyActionPoints {
-                    delta: 0.5,
-                }));
-            }
-        });
-
-        // Next Round CTA
-        if ui_button(
-            clay,
-            ctx,
-            &ButtonConfig::new("battle-next-round", &strings.next_round_label)
-                .with_style(ButtonStyle::Solid(Tone::Emerald))
-                .with_size(ButtonSize::Md)
-                .with_test_id(),
-        ) {
-            actions_out.push(BattleUiAction::Command(GameCommand::NextRound));
-        }
     });
 }
 
@@ -988,6 +1103,7 @@ pub fn render_battle_screen<'clay: 'render, 'render>(
     ctx: &mut UiContext<'render>,
     ui: &'render BattleScreenState,
     strings: &'render BattleScreenStrings,
+    scroll_offset_y: f32,
     actions_out: &mut Vec<BattleUiAction>,
 ) {
     let t = ctx.theme;
@@ -1008,45 +1124,70 @@ pub fn render_battle_screen<'clay: 'render, 'render>(
     ui_page_container(clay, ctx, &page_cfg, |clay, ctx| {
         let t = ctx.theme;
 
-        // 1. Left Sidebar: Statystyki Postaci
+        // 1. Left Sidebar: Statystyki Postaci (sticky on wide layouts, clamped to right column height)
+        let sidebar_card_id = clay.id("battle-sidebar-card");
+        let main_col_id = clay.id("battle-main-col");
+        let sticky_y = if wide {
+            let sidebar_h = clay.bounding_box(sidebar_card_id).map_or(0.0, |b| b.height);
+            let main_h = clay.bounding_box(main_col_id).map_or(0.0, |b| b.height);
+            let max_sticky = (main_h - sidebar_h).max(0.0);
+            scroll_offset_y.clamp(0.0, max_sticky).floor()
+        } else {
+            0.0
+        };
+
         let mut sidebar_decl = Declaration::new();
         sidebar_decl
             .layout()
             .width(if wide { fixed!(SIDEBAR_W) } else { grow!() })
             .direction(LayoutDirection::TopToBottom)
-            .child_gap(t.space_md)
             .end();
         clay.with(&sidebar_decl, |clay| {
+            if sticky_y > 0.5 {
+                let mut spacer = Declaration::new();
+                spacer.layout().width(grow!()).height(fixed!(sticky_y)).end();
+                clay.with(&spacer, |_| {});
+            }
             render_battle_sidebar(clay, ctx, strings);
         });
 
         // 2. Right Main Column: Survival + Magic row, then full-width Weapons & Action Card Slots
-        ui_col(clay, t.space_lg, |clay| {
+        let mut main_col = Declaration::new();
+        main_col
+            .id(main_col_id)
+            .layout()
+            .width(grow!())
+            .child_gap(t.space_lg)
+            .direction(LayoutDirection::TopToBottom)
+            .end();
+        clay.with(&main_col, |clay| {
             let two_col_top = ctx.input.width >= TOP_ROW_SPLIT_THRESHOLD;
             if two_col_top {
                 ui_row(clay, t.space_lg, |clay| {
                     let mut left = Declaration::new();
                     left.layout()
                         .width(Sizing::Percent(SURVIVAL_COL_FRAC))
+                        .height(grow!())
                         .direction(LayoutDirection::TopToBottom)
                         .end();
                     clay.with(&left, |clay| {
-                        render_survival_card(clay, ctx, ui, strings, actions_out);
+                        render_survival_card(clay, ctx, ui, strings, true, actions_out);
                     });
 
                     let mut right = Declaration::new();
                     right
                         .layout()
                         .width(Sizing::Percent(MAGIC_COL_FRAC))
+                        .height(grow!())
                         .direction(LayoutDirection::TopToBottom)
                         .end();
                     clay.with(&right, |clay| {
-                        render_magic_card(clay, ctx, ui, strings, actions_out);
+                        render_magic_card(clay, ctx, ui, strings, true, actions_out);
                     });
                 });
             } else {
-                render_survival_card(clay, ctx, ui, strings, actions_out);
-                render_magic_card(clay, ctx, ui, strings, actions_out);
+                render_survival_card(clay, ctx, ui, strings, false, actions_out);
+                render_magic_card(clay, ctx, ui, strings, false, actions_out);
             }
 
             // 3. Full-width Weapons & Action Card Slots (SUPER IMPORTANT)
@@ -1247,6 +1388,7 @@ fn render_survival_card<'clay: 'render, 'render>(
     ctx: &mut UiContext<'render>,
     ui: &'render BattleScreenState,
     strings: &'render BattleScreenStrings,
+    stretch_height: bool,
     actions_out: &mut Vec<BattleUiAction>,
 ) {
     let t = ctx.theme;
@@ -1259,6 +1401,11 @@ fn render_survival_card<'clay: 'render, 'render>(
         clay,
         ctx,
         &CardConfig {
+            height: if stretch_height {
+                grow!()
+            } else {
+                Sizing::Fit(0.0, f32::MAX)
+            },
             meta: Some(ElementMeta::new("battle-survival-card", "region")),
             ..CardConfig::new("battle-survival-card")
         },
@@ -1335,35 +1482,8 @@ fn render_survival_card<'clay: 'render, 'render>(
 
             ui_hairline(clay, ctx);
 
-            // 2. Side-by-Side ZDROWIE & PANCERZ Sub-Cards (animated + trailing damage ghost)
-            ui_row(clay, t.space_md, |clay| {
-                render_vital_subcard(
-                    clay,
-                    ctx,
-                    "battle-base-hp-bar",
-                    0,
-                    IconId::Heart,
-                    "ZDROWIE",
-                    &strings.base_hp_label,
-                    ui.hp_bar,
-                    Tone::Emerald,
-                    Some(Tone::Rose),
-                    emerald.text_bright,
-                );
-                render_vital_subcard(
-                    clay,
-                    ctx,
-                    "battle-armor-hp-bar",
-                    1,
-                    IconId::Shield,
-                    "PANCERZ",
-                    &strings.armor_hp_label,
-                    ui.armor_bar,
-                    Tone::Sky,
-                    Some(Tone::Amber),
-                    t.text_primary,
-                );
-            });
+            // 2. Unified Dual-Part ZDROWIE + PANCERZ Tactical Gauge
+            render_merged_vital_bar(clay, ctx, ui, strings);
 
             // 3. Inner Box: OTRZYMANE OBRAŻENIA
             let mut dmg_panel = Declaration::new();
@@ -1571,31 +1691,173 @@ fn render_survival_card<'clay: 'render, 'render>(
                     }
                 });
             });
+
+            // 5. Compact Damage & Healing Log (fills remaining height cleanly)
+            render_vital_log_panel(clay, ctx, ui, strings, stretch_height, actions_out);
         },
     );
 }
 
-#[allow(clippy::too_many_arguments)]
-fn render_vital_subcard<'clay: 'render, 'render>(
+fn render_vital_log_panel<'clay: 'render, 'render>(
     clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
     ctx: &mut UiContext<'render>,
-    id: &'static str,
-    icon_idx: u32,
-    icon: IconId,
-    title: &'static str,
-    value_label: &'render str,
-    bar_state: AnimatedBarState,
-    tone: Tone,
-    trail_tone: Option<Tone>,
-    value_color: clay_layout::Color,
+    ui: &'render BattleScreenState,
+    strings: &'render BattleScreenStrings,
+    stretch_height: bool,
+    actions_out: &mut Vec<BattleUiAction>,
 ) {
     let t = ctx.theme;
-    let pal = t.palette(tone);
-    let elem_id = clay.id(id);
-    ctx.register_meta(elem_id, Some(ElementMeta::new(id, "progressbar")));
+    let rose = t.palette(Tone::Rose);
+    let emerald = t.palette(Tone::Emerald);
+
+    let panel_id = clay.id("battle-vital-log");
+    ctx.register_meta(panel_id, Some(ElementMeta::new("battle-vital-log", "region")));
+
+    let mut panel = Declaration::new();
+    panel
+        .id(panel_id)
+        .layout()
+        .width(grow!())
+        .height(if stretch_height {
+            grow!()
+        } else {
+            Sizing::Fit(0.0, f32::MAX)
+        })
+        .padding(Padding::new(t.space_md, t.space_md, t.space_sm, t.space_sm))
+        .child_gap(t.space_xs)
+        .direction(LayoutDirection::TopToBottom)
+        .end()
+        .corner_radius()
+        .all(t.radius_md)
+        .end()
+        .border()
+        .color(t.border_subtle)
+        .all_directions(t.border_thin)
+        .end()
+        .background_color(t.bg_sunken);
+
+    clay.with(&panel, |clay| {
+        ui_row_center(clay, t.space_xs, |clay| {
+            ui_grow(clay, |clay| {
+                ui_text_nowrap(
+                    clay,
+                    "HISTORIA OBRAŻEŃ I LECZENIA",
+                    FONT_SANS_BOLD,
+                    t.font_2xs,
+                    t.text_muted,
+                );
+            });
+            if let Some(dmg) = &strings.vital_dmg_sum {
+                ui_text_nowrap(clay, dmg, FONT_MONO, t.font_2xs, rose.text);
+            }
+            if let Some(heal) = &strings.vital_heal_sum {
+                ui_text_nowrap(clay, heal, FONT_MONO, t.font_2xs, emerald.text);
+            }
+            if !ui.vital_log.is_empty()
+                && ui_inline_action(
+                    clay,
+                    ctx,
+                    &InlineActionConfig {
+                        id_prefix: "battle-log-clear",
+                        index: 1,
+                        icon: None,
+                        label: "Wyczyść",
+                        style: ButtonStyle::Ghost,
+                        disabled: false,
+                        bypass_readonly: true,
+                        meta: Some(ElementMeta::new("battle-log-clear", "button")),
+                    },
+                )
+            {
+                actions_out.push(BattleUiAction::ClearVitalLog);
+            }
+        });
+
+        ui_hairline(clay, ctx);
+
+        if ui.vital_log.is_empty() {
+            ui_text(
+                clay,
+                "Brak wpisów — obrażenia i leczenie pojawią się tutaj.",
+                FONT_SANS,
+                t.font_2xs,
+                t.text_muted,
+            );
+        } else {
+            ui_col(clay, t.space_2xs, |clay| {
+                for (i, entry) in ui.vital_log.iter().enumerate() {
+                    let pal = t.palette(entry.tone);
+                    let mut row = Declaration::new();
+                    row.id(clay.id_index("battle-vlog-row", i as u32 + 1))
+                        .layout()
+                        .width(grow!())
+                        .padding(Padding::new(t.space_xs, t.space_xs, t.space_3xs, t.space_3xs))
+                        .child_gap(t.space_sm)
+                        .child_alignment(Alignment::new(
+                            LayoutAlignmentX::Left,
+                            LayoutAlignmentY::Center,
+                        ))
+                        .direction(LayoutDirection::LeftToRight)
+                        .end()
+                        .corner_radius()
+                        .all(t.radius_xs)
+                        .end()
+                        .background_color(t.bg_panel);
+                    clay.with(&row, |clay| {
+                        let mut badge = Declaration::new();
+                        badge
+                            .layout()
+                            .padding(Padding::new(t.space_xs, t.space_xs, 1, 1))
+                            .child_alignment(Alignment::new(
+                                LayoutAlignmentX::Center,
+                                LayoutAlignmentY::Center,
+                            ))
+                            .end()
+                            .corner_radius()
+                            .all(t.radius_xs)
+                            .end()
+                            .border()
+                            .color(pal.border)
+                            .all_directions(t.border_thin)
+                            .end()
+                            .background_color(pal.bg_subtle);
+                        clay.with(&badge, |clay| {
+                            ui_text_nowrap(
+                                clay,
+                                &entry.badge,
+                                FONT_MONO,
+                                t.font_2xs,
+                                pal.text_bright,
+                            );
+                        });
+                        ui_grow(clay, |clay| {
+                            ui_text_nowrap(
+                                clay,
+                                &entry.detail,
+                                FONT_SANS,
+                                t.font_2xs,
+                                t.text_secondary,
+                            );
+                        });
+                    });
+                }
+            });
+        }
+    });
+}
+
+fn render_merged_vital_bar<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    ui: &'render BattleScreenState,
+    strings: &'render BattleScreenStrings,
+) {
+    let t = ctx.theme;
+    let emerald = t.palette(Tone::Emerald);
+    let sky = t.palette(Tone::Sky);
 
     let mut card = Declaration::new();
-    card.id(elem_id)
+    card.id(clay.id("battle-vital-card"))
         .layout()
         .width(grow!())
         .padding(Padding::all(t.space_md))
@@ -1612,21 +1874,129 @@ fn render_vital_subcard<'clay: 'render, 'render>(
         .background_color(t.bg_sunken);
 
     clay.with(&card, |clay| {
-        ui_row_center(clay, t.space_xs, |clay| {
-            ui_icon(clay, ctx, "battle-vital-ico", icon_idx, icon, t.icon_sm, pal.text);
-            ui_grow(clay, |clay| {
-                ui_text_nowrap(clay, title, FONT_SANS_BOLD, t.font_xs, pal.text);
+        // Telemetry header: [Heart ZDROWIE 38/39]  [RAZEM 58/69]  [Shield PANCERZ 20/30]
+        ui_row_center(clay, t.space_sm, |clay| {
+            ui_row_fit(clay, t.space_xs, |clay| {
+                ui_icon(clay, ctx, "battle-vital-ico", 1, IconId::Heart, t.icon_sm, emerald.text);
+                ui_text_nowrap(clay, "ZDROWIE", FONT_SANS_BOLD, t.font_xs, emerald.text);
+                let mut hp_pill = Declaration::new();
+                hp_pill
+                    .layout()
+                    .padding(Padding::new(t.space_xs, t.space_xs, t.space_3xs, t.space_3xs))
+                    .child_alignment(Alignment::new(
+                        LayoutAlignmentX::Center,
+                        LayoutAlignmentY::Center,
+                    ))
+                    .end()
+                    .corner_radius()
+                    .all(t.radius_xs)
+                    .end()
+                    .border()
+                    .color(emerald.border)
+                    .all_directions(t.border_thin)
+                    .end()
+                    .background_color(emerald.bg_subtle);
+                clay.with(&hp_pill, |clay| {
+                    ui_text_nowrap(
+                        clay,
+                        &strings.base_hp_label,
+                        FONT_MONO,
+                        t.font_xs,
+                        emerald.text_bright,
+                    );
+                });
             });
-            ui_text_nowrap(clay, value_label, FONT_MONO, t.font_sm, value_color);
+
+            let mut mid = Declaration::new();
+            mid.layout()
+                .width(grow!())
+                .child_alignment(Alignment::new(
+                    LayoutAlignmentX::Center,
+                    LayoutAlignmentY::Center,
+                ))
+                .direction(LayoutDirection::LeftToRight)
+                .child_gap(t.space_2xs)
+                .end();
+            clay.with(&mid, |clay| {
+                if let Some(tot) = &strings.total_vital_label {
+                    ui_text_nowrap(clay, "RAZEM", FONT_SANS_BOLD, t.font_2xs, t.text_muted);
+                    ui_text_nowrap(clay, tot, FONT_MONO, t.font_xs, t.text_primary);
+                }
+            });
+
+            ui_row_fit(clay, t.space_xs, |clay| {
+                ui_icon(
+                    clay,
+                    ctx,
+                    "battle-vital-ico",
+                    2,
+                    IconId::Shield,
+                    t.icon_sm,
+                    if strings.has_armor { sky.text } else { t.text_muted },
+                );
+                ui_text_nowrap(
+                    clay,
+                    "PANCERZ",
+                    FONT_SANS_BOLD,
+                    t.font_xs,
+                    if strings.has_armor { sky.text } else { t.text_muted },
+                );
+                let mut armor_pill = Declaration::new();
+                armor_pill
+                    .layout()
+                    .padding(Padding::new(t.space_xs, t.space_xs, t.space_3xs, t.space_3xs))
+                    .child_alignment(Alignment::new(
+                        LayoutAlignmentX::Center,
+                        LayoutAlignmentY::Center,
+                    ))
+                    .end()
+                    .corner_radius()
+                    .all(t.radius_xs)
+                    .end()
+                    .border()
+                    .color(if strings.has_armor { sky.border } else { t.border_subtle })
+                    .all_directions(t.border_thin)
+                    .end()
+                    .background_color(if strings.has_armor { sky.bg_subtle } else { t.bg_panel });
+                clay.with(&armor_pill, |clay| {
+                    ui_text_nowrap(
+                        clay,
+                        &strings.armor_hp_label,
+                        FONT_MONO,
+                        t.font_xs,
+                        if strings.has_armor { sky.text_bright } else { t.text_muted },
+                    );
+                });
+            });
         });
-        ui_animated_bar(
+
+        // Merged dual-chamber animated bar (Emerald HP + Sky Armor)
+        let secondary = if strings.has_armor {
+            Some(DualBarChamber {
+                state: ui.armor_bar,
+                share: 1.0 - strings.hp_bar_share,
+                tone: Tone::Sky,
+                trail_tone: Some(Tone::Amber),
+                meta: Some(ElementMeta::new("battle-armor-hp-bar", "progressbar")),
+            })
+        } else {
+            None
+        };
+        ui_dual_animated_bar(
             clay,
             ctx,
-            &AnimatedBarConfig {
-                state: bar_state,
-                tone,
-                trail_tone,
-                height: VITAL_BAR_H,
+            &DualAnimatedBarConfig {
+                id: "battle-vital-bar",
+                primary: DualBarChamber {
+                    state: ui.hp_bar,
+                    share: strings.hp_bar_share,
+                    tone: Tone::Emerald,
+                    trail_tone: Some(Tone::Rose),
+                    meta: Some(ElementMeta::new("battle-base-hp-bar", "progressbar")),
+                },
+                secondary,
+                height: DUAL_VITAL_BAR_H,
+                meta: Some(ElementMeta::new("battle-vital-bar", "progressbar")),
             },
         );
     });
@@ -1726,12 +2096,14 @@ fn render_manual_adjust_box<'clay: 'render, 'render>(
             ui_text_nowrap(clay, label, FONT_SANS_BOLD, t.font_sm, label_color);
         });
 
+        let ctrl_h = t.toolbar_control_h;
         ui_text_input(
             clay,
             ctx,
             &TextInputConfig {
                 kind: OverlayKind::Number,
                 width: fixed!(STEP_INPUT_W),
+                height: Some(ctrl_h),
                 font_id: FONT_MONO,
                 disabled,
                 meta: Some(ElementMeta::new(input_test_id, "textbox")),
@@ -1748,6 +2120,7 @@ fn render_manual_adjust_box<'clay: 'render, 'render>(
                 &ButtonConfig::new(inc_id, "+")
                     .with_style(ButtonStyle::Subtle(Tone::Neutral))
                     .with_size(ButtonSize::Sm)
+                    .with_height(ctrl_h)
                     .with_fill_width(true)
                     .with_disabled(disabled)
                     .with_test_id(),
@@ -1765,6 +2138,7 @@ fn render_manual_adjust_box<'clay: 'render, 'render>(
                 &ButtonConfig::new(dec_id, "−")
                     .with_style(ButtonStyle::Subtle(Tone::Neutral))
                     .with_size(ButtonSize::Sm)
+                    .with_height(ctrl_h)
                     .with_fill_width(true)
                     .with_disabled(disabled)
                     .with_test_id(),
@@ -1781,6 +2155,7 @@ fn render_magic_card<'clay: 'render, 'render>(
     ctx: &mut UiContext<'render>,
     ui: &'render BattleScreenState,
     strings: &'render BattleScreenStrings,
+    stretch_height: bool,
     actions_out: &mut Vec<BattleUiAction>,
 ) {
     let t = ctx.theme;
@@ -1791,6 +2166,11 @@ fn render_magic_card<'clay: 'render, 'render>(
         clay,
         ctx,
         &CardConfig {
+            height: if stretch_height {
+                grow!()
+            } else {
+                Sizing::Fit(0.0, f32::MAX)
+            },
             meta: Some(ElementMeta::new("battle-magic-card", "region")),
             ..CardConfig::new("battle-magic-card")
         },
@@ -2397,6 +2777,7 @@ fn render_quiver_ammo_panel<'clay: 'render, 'render>(
                     card.id(clay.id_index("battle-ammo-card", unique_idx))
                         .layout()
                         .width(grow!())
+                        .height(grow!())
                         .padding(Padding::all(t.space_sm))
                         .child_gap(t.space_xs)
                         .direction(LayoutDirection::TopToBottom)
@@ -2534,12 +2915,43 @@ fn render_weapon_slot_card<'clay: 'render, 'render>(
 ) {
     let t = ctx.theme;
     let unique_slot = (w_idx * 32 + slot.slot_index) as u32;
+    let card_id = clay.id_index("battle-slot-card", unique_slot);
+    if unique_slot == 0 {
+        ctx.register_meta(card_id, Some(ElementMeta::new("battle-slot-card-0", "region")));
+    } else if unique_slot == 1 {
+        ctx.register_meta(card_id, Some(ElementMeta::new("battle-slot-card-1", "region")));
+    }
+
+    // Clicking anywhere on the card (outside its interactive action/swap buttons or the input box
+    // itself, which handles its own click) immediately focuses the slot's card-value input.
+    if !slot.used
+        && ctx.can_interact(true)
+        && ctx.input.pressed
+        && clay.pointer_over(card_id)
+        && let Some(in_idx) = slot.input_slot_idx
+    {
+        let field_id = SLOT_INPUT_IDS[in_idx];
+        let input_id = clay.id(field_id);
+        let prev_id = clay.id_index("battle-slot-prev", unique_slot);
+        let next_id = clay.id_index("battle-slot-next", unique_slot);
+        let use_id = clay.id_index("battle-slot-use", unique_slot);
+        let undo_id = clay.id_index("battle-slot-undo", unique_slot);
+        let over_interactive_child = clay.pointer_over(input_id)
+            || clay.pointer_over(prev_id)
+            || clay.pointer_over(next_id)
+            || clay.pointer_over(use_id)
+            || clay.pointer_over(undo_id);
+        if !over_interactive_child {
+            ctx.focus.request_focus(field_id);
+        }
+    }
 
     let mut outer = Declaration::new();
     outer
-        .id(clay.id_index("battle-slot-card", unique_slot))
+        .id(card_id)
         .layout()
         .width(grow!())
+        .height(grow!())
         .padding(Padding::all(t.space_md))
         .child_gap(t.space_sm)
         .direction(LayoutDirection::TopToBottom)
@@ -2594,6 +3006,7 @@ fn render_weapon_slot_card<'clay: 'render, 'render>(
                 empty
                     .layout()
                     .width(grow!())
+                    .height(grow!())
                     .padding(Padding::all(t.space_md))
                     .child_alignment(Alignment::new(
                         LayoutAlignmentX::Center,
@@ -2632,6 +3045,7 @@ fn render_weapon_slot_card<'clay: 'render, 'render>(
                 let mut warn = Declaration::new();
                 warn.layout()
                     .width(grow!())
+                    .height(grow!())
                     .padding(Padding::all(t.space_sm))
                     .end()
                     .corner_radius()
@@ -2648,8 +3062,9 @@ fn render_weapon_slot_card<'clay: 'render, 'render>(
             }
             FormattedSlotContent::Unlocked {
                 primary,
-                alternatives,
-                unravel_label,
+                prev_action_index,
+                next_action_index,
+                variant_label,
             } => {
                 let amber = t.palette(Tone::Amber);
                 let border_col = if slot.used {
@@ -2669,6 +3084,7 @@ fn render_weapon_slot_card<'clay: 'render, 'render>(
                 act_card
                     .layout()
                     .width(grow!())
+                    .height(grow!())
                     .padding(Padding::all(t.space_md))
                     .child_gap(t.space_xs)
                     .direction(LayoutDirection::TopToBottom)
@@ -2750,93 +3166,8 @@ fn render_weapon_slot_card<'clay: 'render, 'render>(
                         );
                     }
 
-                    // Lower unlocked variants toggle & drawer
-                    if !alternatives.is_empty() && !slot.used {
-                        if ui_button_indexed(
-                            clay,
-                            ctx,
-                            unique_slot,
-                            &ButtonConfig::new("battle-slot-unravel", unravel_label)
-                                .with_style(ButtonStyle::Outline(Tone::Amber))
-                                .with_size(ButtonSize::Sm)
-                                .with_fill_width(true)
-                                .with_meta(if unique_slot == 0 {
-                                    Some(ElementMeta::new("battle-slot-unravel-0", "button"))
-                                } else {
-                                    None
-                                }),
-                        ) {
-                            actions_out.push(BattleUiAction::ToggleUnravelSlot {
-                                item_id: slot.item_id,
-                                slot_index: slot.slot_index,
-                            });
-                        }
-
-                        if slot.unraveled {
-                            ui_text_nowrap(
-                                clay,
-                                "NIŻSZE ODBLOKOWANE WARIANTY:",
-                                FONT_SANS_BOLD,
-                                t.font_2xs,
-                                amber.text,
-                            );
-                            for (alt_pos, alt) in alternatives.iter().enumerate() {
-                                let alt_uid = unique_slot * 16 + alt_pos as u32;
-                                let mut sub = Declaration::new();
-                                sub.id(clay.id_index("battle-slot-alt", alt_uid))
-                                    .layout()
-                                    .width(grow!())
-                                    .padding(Padding::all(t.space_xs))
-                                    .child_gap(t.space_2xs)
-                                    .direction(LayoutDirection::TopToBottom)
-                                    .end()
-                                    .corner_radius()
-                                    .all(t.radius_xs)
-                                    .end()
-                                    .border()
-                                    .color(t.border_subtle)
-                                    .all_directions(t.border_thin)
-                                    .end()
-                                    .background_color(t.bg_elevated);
-                                clay.with(&sub, |clay| {
-                                    ui_row_center(clay, t.space_2xs, |clay| {
-                                        ui_grow(clay, |clay| {
-                                            ui_text(clay, &alt.name, FONT_SANS_BOLD, t.font_xs, amber.text);
-                                        });
-                                        ui_chip(clay, ctx, &alt.card_badge, Tone::Neutral, ChipStyle::Subtle);
-                                        ui_chip(clay, ctx, &alt.ap_badge, Tone::Amber, ChipStyle::Subtle);
-                                    });
-                                    render_roll_row(clay, t, "Traf", &alt.hit, Tone::Sky);
-                                    render_roll_row(clay, t, "Obr", &alt.dmg, Tone::Rose);
-                                    if let Some(first_bullet) = alt.bullets.first() {
-                                        ui_text(clay, first_bullet, FONT_SANS, t.font_2xs, t.text_muted);
-                                    }
-                                    if ui_button_indexed(
-                                        clay,
-                                        ctx,
-                                        alt_uid,
-                                        &ButtonConfig::new("battle-slot-pick-alt", &alt.select_btn_label)
-                                            .with_style(ButtonStyle::Subtle(Tone::Amber))
-                                            .with_size(ButtonSize::Sm)
-                                            .with_fill_width(true)
-                                            .with_meta(if unique_slot == 0 && alt_pos == 0 {
-                                                Some(ElementMeta::new("battle-slot-pick-alt-0", "button"))
-                                            } else {
-                                                None
-                                            }),
-                                    ) {
-                                        actions_out.push(BattleUiAction::Command(
-                                            GameCommand::SelectWeaponSlotAction {
-                                                item_id: slot.item_id,
-                                                slot_index: slot.slot_index,
-                                                action_index: alt.action_index,
-                                            },
-                                        ));
-                                    }
-                                });
-                            }
-                        }
-                    }
+                    // Push footer CTA & variant switcher cleanly to the bottom of equal-height cards
+                    ui_vspacer(clay);
 
                     // Footer: Use Attack or Used + Undo
                     if slot.used {
@@ -2883,6 +3214,74 @@ fn render_weapon_slot_card<'clay: 'render, 'render>(
                             actions_out.push(BattleUiAction::UseWeaponSlot {
                                 item_id: slot.item_id,
                                 slot_index: slot.slot_index,
+                            });
+                        }
+                        if prev_action_index.is_some() || next_action_index.is_some() {
+                            ui_row_center(clay, t.space_xs, |clay| {
+                                if ui_button_indexed(
+                                    clay,
+                                    ctx,
+                                    unique_slot,
+                                    &ButtonConfig::new("battle-slot-prev", "◀")
+                                        .with_style(ButtonStyle::Outline(Tone::Amber))
+                                        .with_size(ButtonSize::Sm)
+                                        .with_disabled(prev_action_index.is_none())
+                                        .with_meta(if unique_slot == 0 {
+                                            Some(ElementMeta::new("battle-slot-prev-0", "button"))
+                                        } else {
+                                            None
+                                        }),
+                                ) && let Some(action_index) = prev_action_index
+                                {
+                                    actions_out.push(BattleUiAction::Command(
+                                        GameCommand::SelectWeaponSlotAction {
+                                            item_id: slot.item_id,
+                                            slot_index: slot.slot_index,
+                                            action_index: *action_index,
+                                        },
+                                    ));
+                                }
+                                let mut center_lbl = Declaration::new();
+                                center_lbl
+                                    .layout()
+                                    .width(grow!())
+                                    .child_alignment(Alignment::new(
+                                        LayoutAlignmentX::Center,
+                                        LayoutAlignmentY::Center,
+                                    ))
+                                    .end();
+                                clay.with(&center_lbl, |clay| {
+                                    ui_text_nowrap(
+                                        clay,
+                                        variant_label,
+                                        FONT_SANS_BOLD,
+                                        t.font_2xs,
+                                        t.text_muted,
+                                    );
+                                });
+                                if ui_button_indexed(
+                                    clay,
+                                    ctx,
+                                    unique_slot,
+                                    &ButtonConfig::new("battle-slot-next", "▶")
+                                        .with_style(ButtonStyle::Outline(Tone::Amber))
+                                        .with_size(ButtonSize::Sm)
+                                        .with_disabled(next_action_index.is_none())
+                                        .with_meta(if unique_slot == 0 {
+                                            Some(ElementMeta::new("battle-slot-next-0", "button"))
+                                        } else {
+                                            None
+                                        }),
+                                ) && let Some(action_index) = next_action_index
+                                {
+                                    actions_out.push(BattleUiAction::Command(
+                                        GameCommand::SelectWeaponSlotAction {
+                                            item_id: slot.item_id,
+                                            slot_index: slot.slot_index,
+                                            action_index: *action_index,
+                                        },
+                                    ));
+                                }
                             });
                         }
                         if let Some(err) = &slot.error_msg {

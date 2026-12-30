@@ -2018,6 +2018,9 @@ fn render_modal_draft_list<'clay: 'render, 'render>(
         .padding(Padding::all(t.space_sm))
         .direction(LayoutDirection::TopToBottom)
         .end()
+        .corner_radius()
+        .all(t.radius_sm)
+        .end()
         .border()
         .color(t.border_subtle)
         .all_directions(t.border_thin)
@@ -2052,7 +2055,34 @@ fn render_modal_draft_list<'clay: 'render, 'render>(
                         .enumerate()
                     {
                         let pal = t.palette(*tone);
-                        ui_row_center(clay, t.space_sm, |clay| {
+                        let mut row_decl = Declaration::new();
+                        row_decl
+                            .id(clay.id_index("se-draft-row", i as u32 + 1))
+                            .layout()
+                            .width(grow!())
+                            .padding(Padding::new(
+                                t.space_sm,
+                                t.space_2xs,
+                                t.space_2xs,
+                                t.space_2xs,
+                            ))
+                            .child_gap(t.space_sm)
+                            .child_alignment(Alignment::new(
+                                LayoutAlignmentX::Left,
+                                LayoutAlignmentY::Center,
+                            ))
+                            .direction(LayoutDirection::LeftToRight)
+                            .end()
+                            .corner_radius()
+                            .all(t.radius_sm)
+                            .end()
+                            .border()
+                            .color(pal.border)
+                            .all_directions(t.border_thin)
+                            .end()
+                            .background_color(pal.bg_subtle);
+
+                        clay.with(&row_decl, |clay| {
                             ui_grow(clay, |clay| {
                                 ui_text_nowrap(
                                     clay,

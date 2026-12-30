@@ -30,7 +30,7 @@ use crate::{
     item_components::{
         FormattedActionCard, FormattedArmorStats, ItemStripHeaderSpec, format_cards_count,
         format_compact_f64, item_category_visual, render_action_card_grid,
-        render_armor_stats_table, render_item_strip_header,
+        render_armor_stats_table, render_item_strip_header_with_trailing,
     },
 };
 
@@ -442,6 +442,7 @@ pub fn render_shop_screen<'clay: 'render, 'render>(
     let t = ctx.theme;
     let page_cfg = PageContainerConfig {
         id: Some("shop-screen-col"),
+        max_width: Some(t.compact_page_max_w),
         ..PageContainerConfig::column(t.space_lg)
     };
     ui_page_container(clay, ctx, &page_cfg, |clay, ctx| {
@@ -633,12 +634,13 @@ fn render_shop_item_card<'clay: 'render, 'render>(
         )
     };
 
+    let mut buy_clicked = false;
     let toggle_clicked = ui_strip_card(
         clay,
         ctx,
         &strip_cfg,
         |clay, ctx| {
-            render_item_strip_header(
+            render_item_strip_header_with_trailing(
                 clay,
                 ctx,
                 &ItemStripHeaderSpec {
@@ -656,43 +658,40 @@ fn render_shop_item_card<'clay: 'render, 'render>(
                     metric_fixed_w: None,
                     expanded,
                 },
+                |clay, ctx| {
+                    if ui_button(
+                        clay,
+                        ctx,
+                        &ButtonConfig {
+                            style: ButtonStyle::Solid(Tone::Emerald),
+                            size: ButtonSize::Sm,
+                            meta: Some(ElementMeta::new(buy_str, "button")),
+                            ..ButtonConfig::new(buy_str, "Kup")
+                        },
+                    ) {
+                        buy_clicked = true;
+                    }
+                },
             );
         },
         |clay, ctx| {
             let t = ctx.theme;
-            ui_row_center(clay, t.space_md, |clay| {
-                ui_grow(clay, |clay| {
-                    ui_row_center(clay, t.space_sm, |clay| {
-                        ui_text_nowrap(
-                            clay,
-                            item.space_label.as_str(),
-                            FONT_MONO,
-                            t.font_xs,
-                            t.text_secondary,
-                        );
-                        if !item.action_cost_note.is_empty() {
-                            ui_chip(
-                                clay,
-                                ctx,
-                                item.action_cost_note.as_str(),
-                                Tone::Neutral,
-                                ChipStyle::Subtle,
-                            );
-                        }
-                    });
-                });
-
-                if ui_button(
+            ui_row_center(clay, t.space_sm, |clay| {
+                ui_text_nowrap(
                     clay,
-                    ctx,
-                    &ButtonConfig {
-                        style: ButtonStyle::Solid(Tone::Emerald),
-                        size: ButtonSize::Sm,
-                        meta: Some(ElementMeta::new(buy_str, "button")),
-                        ..ButtonConfig::new(buy_str, "Kup")
-                    },
-                ) {
-                    actions_out.push(ShopUiAction::OpenBuyModal(item.id.clone()));
+                    item.space_label.as_str(),
+                    FONT_MONO,
+                    t.font_xs,
+                    t.text_secondary,
+                );
+                if !item.action_cost_note.is_empty() {
+                    ui_chip(
+                        clay,
+                        ctx,
+                        item.action_cost_note.as_str(),
+                        Tone::Neutral,
+                        ChipStyle::Subtle,
+                    );
                 }
             });
 
@@ -716,7 +715,9 @@ fn render_shop_item_card<'clay: 'render, 'render>(
         },
     );
 
-    if toggle_clicked {
+    if buy_clicked {
+        actions_out.push(ShopUiAction::OpenBuyModal(item.id.clone()));
+    } else if toggle_clicked {
         actions_out.push(ShopUiAction::ToggleExpand(item.id.clone()));
     }
 }

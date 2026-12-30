@@ -912,6 +912,17 @@ fn tooltip_modal_toast_and_radial_menu() {
     });
     assert!(!h.sink.has_test_id("tt-pop"));
     assert!(h.sink.has_text("Zapisano!"));
+    let toast_rect = h.sink.bbox_of("toast-0");
+    let toast_cx = toast_rect.x + toast_rect.width * 0.5;
+    assert!((toast_cx - 400.0).abs() < 2.0, "toast should be horizontally centered");
+    assert!(toast_rect.y <= 24.0, "toast should be anchored near the top");
+    assert!(toast_rect.width >= 440.0, "toast should be wide and prominent");
+
+    toasts.tick(1.5);
+    assert!(toasts.entries.is_empty());
+    harness_idle_at!(h, 0.0, 0.0, |c, x| {
+        scene!(c, x);
+    });
 
     let (hx, hy) = h.sink.center_of("tt-host");
     harness_idle_at!(h, hx, hy, |c, x| {
@@ -938,9 +949,6 @@ fn tooltip_modal_toast_and_radial_menu() {
         scene!(c, x);
     });
     assert!(!modal_open);
-
-    toasts.tick(1.5);
-    assert!(toasts.entries.is_empty());
 
     let (rx, ry) = h.sink.center_of("rad-trig");
     harness_click_at!(h, rx, ry, |c, x| {
@@ -2154,4 +2162,342 @@ fn animated_bar_glides_and_trails_damage_ghost() {
     bar.tick(0.9, 0.05);
     assert!(bar.current > 0.4 && bar.current < 0.9);
     assert!((bar.trailing - bar.current).abs() < 1e-4);
+}
+
+#[test]
+fn counter_tile_steps_and_focuses_editable_overlay() {
+    use crate::inputs::{CounterTileConfig, StepperAction, ui_counter_tile};
+    use crate::theme::MetalTone;
+
+    let mut h = HeadlessHarness::new(480.0, 200.0);
+    let mut val = 1u32;
+
+    macro_rules! scene {
+        ($c:expr, $x:expr, $v:expr, $s:expr) => {{
+            ui_counter_tile(
+                &mut $c,
+                &mut $x,
+                &CounterTileConfig {
+                    card_id: "ct-card",
+                    field_id: "ct-field",
+                    symbol: "Au",
+                    label: "GOLD",
+                    value_text: $s,
+                    metal: MetalTone::Gold,
+                    can_decrement: $v > 0,
+                    can_increment: $v < 99,
+                    editable: true,
+                    disabled: false,
+                    dec_id: "ct-dec",
+                    val_id: "ct-val",
+                    inc_id: "ct-inc",
+                    dec_meta: Some(ElementMeta::new("ct-dec", "button")),
+                    val_meta: Some(ElementMeta::new("ct-val", "spinbutton")),
+                    inc_meta: Some(ElementMeta::new("ct-inc", "button")),
+                },
+            )
+        }};
+    }
+
+    let s1 = val.to_string();
+    harness_frame!(h, InputState::default(), |c, x| {
+        let _ = scene!(c, x, val, s1.as_str());
+    });
+    assert!(h.sink.has_text("Au"));
+    assert!(h.sink.has_test_id("ct-dec"));
+    assert!(h.sink.has_test_id("ct-val"));
+    assert!(h.sink.has_test_id("ct-inc"));
+
+    let (ix, iy) = h.sink.center_of("ct-inc");
+    let mut act = StepperAction::None;
+    let s2 = val.to_string();
+    harness_click_at!(h, ix, iy, |c, x| {
+        let a = scene!(c, x, val, s2.as_str());
+        if a != StepperAction::None {
+            act = a;
+        }
+    });
+    assert_eq!(act, StepperAction::Increment);
+    val += 1;
+
+    let (dx, dy) = h.sink.center_of("ct-dec");
+    act = StepperAction::None;
+    let s3 = val.to_string();
+    harness_click_at!(h, dx, dy, |c, x| {
+        let a = scene!(c, x, val, s3.as_str());
+        if a != StepperAction::None {
+            act = a;
+        }
+    });
+    assert_eq!(act, StepperAction::Decrement);
+    val -= 1;
+
+    let (vx, vy) = h.sink.center_of("ct-val");
+    act = StepperAction::None;
+    let s4 = val.to_string();
+    harness_click_at!(h, vx, vy, |c, x| {
+        let a = scene!(c, x, val, s4.as_str());
+        if a != StepperAction::None {
+            act = a;
+        }
+    });
+    assert_eq!(act, StepperAction::FocusInput);
+    let ov = h
+        .sink
+        .active_overlay()
+        .expect("clicking counter tile value must open overlay");
+    assert_eq!(ov.field_id, "ct-field");
+    assert_eq!(ov.kind, OverlayKind::Text);
+}
+
+#[test]
+fn modal_borders_inherit_floating_z_index() {
+    use crate::inputs::{TextInputConfig, ui_text_input};
+    use crate::overlays::{ModalConfig, ModalSize, ui_modal};
+
+    let mut h = HeadlessHarness::new(800.0, 600.0);
+    let modal_z = h.theme.modal_z;
+    harness_frame!(h, InputState::default(), |c, x| {
+        let _ = ui_modal(
+            &mut c,
+            &mut x,
+            &ModalConfig {
+                id: "z-modal",
+                title: "Test",
+                subtitle: None,
+                size: ModalSize::Sm,
+                tone: Tone::Amber,
+                backdrop_meta: Some(ElementMeta::new("z-backdrop", "presentation")),
+                dialog_meta: Some(ElementMeta::new("z-dialog", "dialog")),
+                close_meta: Some(ElementMeta::new("z-close", "button")),
+            },
+            |c, x| {
+                let _ = ui_text_input(
+                    c,
+                    x,
+                    &TextInputConfig {
+                        meta: Some(ElementMeta::new("z-input", "textbox")),
+                        ..TextInputConfig::new("z-input-f", "abc", "")
+                    },
+                );
+            },
+            |_, _| {},
+        );
+    });
+
+    assert!(
+        !h.sink.borders.is_empty(),
+        "modal dialog and child input must emit borders"
+    );
+    assert!(
+        h.sink.borders.iter().all(|b| b.z_index == modal_z),
+        "all borders inside modal must inherit modal z_index ({modal_z}), got: {:?}",
+        h.sink.borders.iter().map(|b| b.z_index).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn dual_animated_bar_renders_independent_chambers_and_ghosts() {
+    use crate::display::{
+        AnimatedBarState, DualAnimatedBarConfig, DualBarChamber, ui_dual_animated_bar,
+    };
+
+    let mut h = HeadlessHarness::new(600.0, 120.0);
+    let mut hp = AnimatedBarState::new(1.0);
+    hp.tick(0.6, 0.05); // dropping -> Rose ghost visible
+    let mut armor = AnimatedBarState::new(1.0);
+    armor.tick(0.4, 0.05); // dropping -> Amber ghost visible
+
+    harness_frame!(h, InputState::default(), |c, x| {
+        ui_dual_animated_bar(
+            &mut c,
+            &mut x,
+            &DualAnimatedBarConfig {
+                id: "dual-bar",
+                primary: DualBarChamber {
+                    state: hp,
+                    share: 0.6,
+                    tone: Tone::Emerald,
+                    trail_tone: Some(Tone::Rose),
+                    meta: Some(ElementMeta::new("dual-hp", "progressbar")),
+                },
+                secondary: Some(DualBarChamber {
+                    state: armor,
+                    share: 0.4,
+                    tone: Tone::Sky,
+                    trail_tone: Some(Tone::Amber),
+                    meta: Some(ElementMeta::new("dual-armor", "progressbar")),
+                }),
+                height: 18.0,
+                meta: Some(ElementMeta::new("dual-bar", "progressbar")),
+            },
+        );
+    });
+
+    assert!(h.sink.has_test_id("dual-bar"));
+    assert!(h.sink.has_test_id("dual-hp"));
+    assert!(h.sink.has_test_id("dual-armor"));
+    let hp_box = h.sink.bbox_of("dual-hp");
+    let armor_box = h.sink.bbox_of("dual-armor");
+    assert!(hp_box.width > armor_box.width, "60/40 share must make primary wider");
+    assert!(armor_box.x >= hp_box.x + hp_box.width, "chambers must sit side by side");
+}
+
+#[test]
+fn roll_feed_dock_renders_latest_at_bottom_and_handles_clicks() {
+    use crate::dice::{
+        DieShape, DieTokenView, DieTone, RollEntryView, RollFeedDockConfig, RollFeedDockOutcome,
+        ui_roll_feed_dock,
+    };
+
+    let mut h = HeadlessHarness::new(1000.0, 700.0);
+    let mut scroll = ScrollState::default();
+    let d4 = [DieTokenView {
+        shape: DieShape::D4,
+        value: "1",
+        tone: DieTone::CritFail,
+    }];
+    let d20s = [
+        DieTokenView {
+            shape: DieShape::D20,
+            value: "1",
+            tone: DieTone::CritFail,
+        },
+        DieTokenView {
+            shape: DieShape::D20,
+            value: "14",
+            tone: DieTone::Normal,
+        },
+        DieTokenView {
+            shape: DieShape::D20,
+            value: "20",
+            tone: DieTone::CritSuccess,
+        },
+    ];
+    let entries = [
+        RollEntryView {
+            sender: "Khorak:",
+            show_sender: true,
+            formula: "rolling 1d4",
+            dice: &d4,
+            total: "1",
+            action_hint: Some("Kliknij → karty"),
+            is_latest: false,
+            meta: Some(ElementMeta::new("roll-item-0", "button")),
+        },
+        RollEntryView {
+            sender: "Khorak:",
+            show_sender: false,
+            formula: "rolling 3d20",
+            dice: &d20s,
+            total: "35",
+            action_hint: Some("Kliknij → karty"),
+            is_latest: true,
+            meta: Some(ElementMeta::new("roll-item-1", "button")),
+        },
+    ];
+
+    let base_input = InputState {
+        width: 1000.0,
+        height: 700.0,
+        ..InputState::default()
+    };
+    let mut outcome;
+    harness_frame!(h, base_input, |c, x| {
+        let cfg = RollFeedDockConfig {
+            id: "test-roll-dock",
+            scroll_id: "test-roll-scroll",
+            title: "Rzuty (Roll20)",
+            count_badge: "2",
+            entries: &entries,
+            collapsed: false,
+            header_meta: Some(ElementMeta::new("roll-dock-hdr", "button")),
+            list_meta: Some(ElementMeta::new("roll-dock-list", "region")),
+        };
+        outcome = ui_roll_feed_dock(&mut c, &mut x, &mut scroll, &cfg);
+    });
+    assert!(h.sink.has_test_id("roll-dock-hdr"));
+    assert!(h.sink.has_test_id("roll-item-0"));
+    assert!(h.sink.has_test_id("roll-item-1"));
+    assert_eq!(outcome, RollFeedDockOutcome::default());
+
+    let top_box = h.sink.bbox_of("roll-item-0");
+    let latest_box = h.sink.bbox_of("roll-item-1");
+    assert!(
+        latest_box.y > top_box.y,
+        "latest roll must sit below older rolls (top.y={}, latest.y={})",
+        top_box.y,
+        latest_box.y
+    );
+
+    // Click the latest roll entry
+    let click_x = latest_box.x + latest_box.width * 0.5;
+    let click_y = latest_box.y + latest_box.height * 0.5;
+    harness_frame!(
+        h,
+        InputState {
+            mouse_x: click_x,
+            mouse_y: click_y,
+            down: true,
+            pressed: true,
+            ..base_input
+        },
+        |c, x| {
+            let cfg = RollFeedDockConfig {
+                id: "test-roll-dock",
+                scroll_id: "test-roll-scroll",
+                title: "Rzuty (Roll20)",
+                count_badge: "2",
+                entries: &entries,
+                collapsed: false,
+                header_meta: Some(ElementMeta::new("roll-dock-hdr", "button")),
+                list_meta: Some(ElementMeta::new("roll-dock-list", "region")),
+            };
+            outcome = ui_roll_feed_dock(&mut c, &mut x, &mut scroll, &cfg);
+        }
+    );
+    assert_eq!(outcome.clicked_index, Some(1));
+    assert!(!outcome.toggled);
+
+    // Release mouse button before next click
+    harness_frame!(h, base_input, |c, x| {
+        let cfg = RollFeedDockConfig {
+            id: "test-roll-dock",
+            scroll_id: "test-roll-scroll",
+            title: "Rzuty (Roll20)",
+            count_badge: "2",
+            entries: &entries,
+            collapsed: false,
+            header_meta: Some(ElementMeta::new("roll-dock-hdr", "button")),
+            list_meta: Some(ElementMeta::new("roll-dock-list", "region")),
+        };
+        let _ = ui_roll_feed_dock(&mut c, &mut x, &mut scroll, &cfg);
+    });
+
+    // Click the header to toggle collapse
+    let hdr_box = h.sink.bbox_of("roll-dock-hdr");
+    harness_frame!(
+        h,
+        InputState {
+            mouse_x: hdr_box.x + hdr_box.width * 0.5,
+            mouse_y: hdr_box.y + hdr_box.height * 0.5,
+            down: true,
+            pressed: true,
+            ..base_input
+        },
+        |c, x| {
+            let cfg = RollFeedDockConfig {
+                id: "test-roll-dock",
+                scroll_id: "test-roll-scroll",
+                title: "Rzuty (Roll20)",
+                count_badge: "2",
+                entries: &entries,
+                collapsed: false,
+                header_meta: Some(ElementMeta::new("roll-dock-hdr", "button")),
+                list_meta: Some(ElementMeta::new("roll-dock-list", "region")),
+            };
+            outcome = ui_roll_feed_dock(&mut c, &mut x, &mut scroll, &cfg);
+        }
+    );
+    assert!(outcome.toggled);
 }

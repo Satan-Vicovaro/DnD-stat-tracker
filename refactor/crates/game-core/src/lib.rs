@@ -35,7 +35,8 @@ pub use items::{
     normalize_search_text, repair_kit_suggested_cost,
 };
 pub use protocol::{
-    AccountRole, ClientWsMessage, GmCharacterSummary, GmWsMessage, ServerWsMessage,
+    AccountRole, ClientWsMessage, GmCharacterSummary, GmWsMessage, RollDie, RollEntry,
+    ServerWsMessage,
 };
 pub use rules::{ProgressionRules, Ruleset, ScalingSource, ScalingTerm, StatScalingRule};
 pub use stats::{

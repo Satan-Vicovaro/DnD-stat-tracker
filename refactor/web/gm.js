@@ -7,7 +7,7 @@
     root.style.display = "block";
 
     const WS_RECONNECT_MS = 2000;
-    const TOAST_TTL_MS = 3500;
+    const TOAST_TTL_MS = 4500;
     const DEFAULT_PASSWORD_LEN = 12;
     const REPAIR_KIT_SPACE_PER_SILVER = 0.05;
     const SQL_RESULT_ROW_OFFSET = 10000;

@@ -959,24 +959,35 @@
 /* Toast notifications */
 .gm-toasts {
   position: fixed;
-  right: 18px;
-  bottom: 18px;
+  top: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(520px, calc(100vw - 32px));
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   z-index: 200;
 }
 
 .gm-toast {
-  padding: 10px 14px;
+  padding: 14px 18px;
   border-radius: 10px;
   background: var(--gm-elevated);
-  border: 1px solid var(--gm-border-strong);
+  border: 2px solid var(--gm-border-strong);
   color: var(--gm-text);
-  font-size: 13px;
-  font-weight: 600;
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.35;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
 }
 
-.gm-toast.ok { border-color: var(--gm-emerald-border); color: var(--gm-emerald); }
-.gm-toast.err { border-color: var(--gm-rose-border); color: var(--gm-rose); }
+.gm-toast.ok {
+  background: rgba(10, 40, 28, 0.96);
+  border-color: var(--gm-emerald-border);
+  color: var(--gm-emerald);
+}
+.gm-toast.err {
+  background: rgba(54, 14, 20, 0.96);
+  border-color: var(--gm-rose-border);
+  color: #fecaca;
+}

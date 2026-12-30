@@ -297,6 +297,8 @@ pub struct RollEvaluation {
     pub dice_terms: Vec<String>,
     /// True if the formula contained at least one numeric or attribute bonus term.
     pub has_bonus_terms: bool,
+    /// True if the formula referenced at least one character attribute (`str`/`dex`/`wis`/`cha`).
+    pub has_stat_terms: bool,
     /// Rounded total modifier bonus across all non-dice terms.
     pub bonus: i32,
     /// True if the formula is static/non-computable (`"—"`, `"zawsze"`, complex ammo note, etc.).
@@ -304,9 +306,11 @@ pub struct RollEvaluation {
 }
 
 impl RollEvaluation {
-    /// Formatted calculated bonus badge (`"+6"`, `"-2"`, `"8"`), or `None` when nothing to compute.
+    /// Formatted calculated bonus badge (`"+6"`, `"-2"`, `"8"`), or `None` when nothing dynamic
+    /// was computed (e.g. static strings, pure dice, or plain numeric constants like `"-2"` or
+    /// `"3d10+12"` whose bonus is already written literally in the formula).
     pub fn calc_badge(&self) -> Option<String> {
-        if self.is_static {
+        if self.is_static || !self.has_stat_terms {
             return None;
         }
         if !self.dice_terms.is_empty() {
@@ -332,6 +336,7 @@ pub fn evaluate_roll_formula(formula: &str, stats: &CharacterStatsSnapshot) -> R
             raw: "—".to_string(),
             dice_terms: Vec::new(),
             has_bonus_terms: false,
+            has_stat_terms: false,
             bonus: 0,
             is_static: true,
         };
@@ -345,6 +350,7 @@ pub fn evaluate_roll_formula(formula: &str, stats: &CharacterStatsSnapshot) -> R
             raw: trimmed.to_string(),
             dice_terms: Vec::new(),
             has_bonus_terms: false,
+            has_stat_terms: false,
             bonus: 0,
             is_static: true,
         };
@@ -365,6 +371,7 @@ pub fn evaluate_roll_formula(formula: &str, stats: &CharacterStatsSnapshot) -> R
         cha_val: f64::from(stats.cha.total),
         dice_terms: Vec::new(),
         has_bonus_terms: false,
+        has_stat_terms: false,
     };
 
     match parser.parse_full_expr() {
@@ -372,6 +379,7 @@ pub fn evaluate_roll_formula(formula: &str, stats: &CharacterStatsSnapshot) -> R
             raw: trimmed.to_string(),
             dice_terms: parser.dice_terms,
             has_bonus_terms: parser.has_bonus_terms,
+            has_stat_terms: parser.has_stat_terms,
             bonus: round_stat(total_bonus),
             is_static: false,
         },
@@ -379,6 +387,7 @@ pub fn evaluate_roll_formula(formula: &str, stats: &CharacterStatsSnapshot) -> R
             raw: trimmed.to_string(),
             dice_terms: Vec::new(),
             has_bonus_terms: false,
+            has_stat_terms: false,
             bonus: 0,
             is_static: true,
         },
@@ -394,6 +403,7 @@ struct FormulaParser<'a> {
     cha_val: f64,
     dice_terms: Vec<String>,
     has_bonus_terms: bool,
+    has_stat_terms: bool,
 }
 
 impl<'a> FormulaParser<'a> {
@@ -563,6 +573,7 @@ impl<'a> FormulaParser<'a> {
         ] {
             if rem.starts_with(prefix) {
                 self.pos += prefix.len();
+                self.has_stat_terms = true;
                 return Some(val);
             }
         }
@@ -628,10 +639,18 @@ mod tests {
         let e7 = evaluate_roll_formula("d8+1.5str", &stats);
         assert_eq!(e7.bonus, 6);
 
-        // Pure dice: d20 -> no redundant calc badge
+        // Pure dice & pure constants: no redundant calc badge (already literal in formula)
         let e8 = evaluate_roll_formula("d20", &stats);
         assert_eq!(e8.dice_terms, vec!["d20"]);
         assert_eq!(e8.calc_badge(), None);
+
+        let e9 = evaluate_roll_formula("-2", &stats);
+        assert_eq!(e9.bonus, -2);
+        assert_eq!(e9.calc_badge(), None);
+
+        let e10 = evaluate_roll_formula("3d10+12", &stats);
+        assert_eq!(e10.bonus, 12);
+        assert_eq!(e10.calc_badge(), None);
 
         // Static strings
         assert!(evaluate_roll_formula("zawsze", &stats).is_static);

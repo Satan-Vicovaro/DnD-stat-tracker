@@ -6,6 +6,7 @@ mod economy_bar;
 mod gallery;
 mod inventory_screen;
 mod item_components;
+mod roll_feed_dock;
 mod shop_screen;
 mod strip_showcase;
 
@@ -31,7 +32,8 @@ use ui_kit::{
         ButtonConfig, ButtonSize, ButtonStyle, SliderState, ToggleConfig, ui_button, ui_toggle,
     },
     display::{ChipStyle, ui_chip},
-    layout::{ScrollAreaConfig, ui_grow, ui_scroll_area, ui_text, ui_text_nowrap},
+    dice::RollFeedDockOutcome,
+    layout::{ScrollAreaConfig, ScrollState, ui_grow, ui_scroll_area, ui_text, ui_text_nowrap},
     overlays::{TabItem, TabStyle, TabsConfig, ToastView, ui_tabs, ui_toast_viewport},
     theme::{FONT_SANS_BOLD, Theme, Tone},
 };
@@ -55,6 +57,7 @@ use crate::{
         InventoryScreenState, InventoryScreenStrings, InventoryUiAction, ItemModalControls,
         render_inventory_modals, render_inventory_screen,
     },
+    roll_feed_dock::{RollFeedStrings, RollFeedUiState, render_roll_feed_dock},
     shop_screen::{
         ShopScreenState, ShopScreenStrings, ShopUiAction, render_shop_payment_modal,
         render_shop_screen,
@@ -66,7 +69,7 @@ const MIN_VIEWPORT_WIDTH: f32 = 320.0;
 const MIN_VIEWPORT_HEIGHT: f32 = 240.0;
 const KEY_ESCAPE: i32 = 1;
 const KEY_ENTER: i32 = 2;
-const TOAST_DURATION_SECS: f32 = 3.0;
+const TOAST_DURATION_SECS: f32 = 4.5;
 const SNAPSHOT_TYPING_DEBOUNCE_SECS: f32 = 0.25;
 const TOAST_IDS: [&str; 4] = ["toast-0", "toast-1", "toast-2", "toast-3"];
 const TOAST_DISMISS_IDS: [&str; 4] = [
@@ -149,6 +152,8 @@ pub struct ShowcaseApp {
     pub shop_ui: ShopScreenState,
     pub shop_strings: ShopScreenStrings,
     pub strip_ui: StripShowcaseState,
+    pub roll_feed: RollFeedUiState,
+    roll_feed_strings: RollFeedStrings,
     pub state: GalleryState,
     pub widgets: GalleryWidgets,
     pub strings: GalleryStrings,
@@ -231,6 +236,8 @@ impl ShowcaseApp {
             shop_ui,
             shop_strings,
             strip_ui: StripShowcaseState::default(),
+            roll_feed: RollFeedUiState::default(),
+            roll_feed_strings: RollFeedStrings::default(),
             state,
             widgets,
             strings,
@@ -384,6 +391,9 @@ impl ShowcaseApp {
                     .push(reason, Tone::Rose, TOAST_DURATION_SECS);
                 self.pending_logout = true;
             }
+            ServerWsMessage::RollFeed { rolls } => {
+                self.roll_feed.set_rolls(rolls);
+            }
             ServerWsMessage::Pong => {}
         }
     }
@@ -529,7 +539,7 @@ impl ShowcaseApp {
             "gal-search" => self.state.search_val = text.to_string(),
             "gal-pass" => self.state.pass_val = text.to_string(),
             "gal-ta" => self.state.area_val = text.to_string(),
-            "gal-stepper" => {
+            "gal-stepper" | "gal-counter" => {
                 if let Ok(v) = text.trim().parse::<i32>() {
                     self.state.stepper_val = v.clamp(0, 99);
                 }
@@ -558,6 +568,7 @@ impl ShowcaseApp {
         self.inv_ui.actions.clear();
         self.shop_ui.actions.clear();
         self.strip_ui.actions.clear();
+        self.roll_feed.pending_outcome = RollFeedDockOutcome::default();
         self.pending_view = None;
     }
 
@@ -684,8 +695,12 @@ impl ShowcaseApp {
                     c.scroll.apply_wheel(&self.clay, scroll_dy);
                 }
             } else if !self.is_modal_open() {
-                let consumed = self.view == AppView::Gallery
-                    && self.widgets.table_scroll.apply_wheel(&self.clay, scroll_dy);
+                let mut consumed = !self.roll_feed.collapsed
+                    && !self.roll_feed.rolls.is_empty()
+                    && self.roll_feed.scroll.apply_wheel(&self.clay, scroll_dy);
+                if !consumed && self.view == AppView::Gallery {
+                    consumed = self.widgets.table_scroll.apply_wheel(&self.clay, scroll_dy);
+                }
                 if !consumed {
                     self.widgets.page_scroll.apply_wheel(&self.clay, scroll_dy);
                 }
@@ -700,6 +715,7 @@ impl ShowcaseApp {
         let inv_actions = std::mem::take(&mut self.inv_ui.actions);
         let shop_actions = std::mem::take(&mut self.shop_ui.actions);
         let strip_actions = std::mem::take(&mut self.strip_ui.actions);
+        let roll_outcome = std::mem::take(&mut self.roll_feed.pending_outcome);
         let next_view = self.pending_view.take();
 
         if !gallery_actions.is_empty()
@@ -708,6 +724,8 @@ impl ShowcaseApp {
             || !inv_actions.is_empty()
             || !shop_actions.is_empty()
             || !strip_actions.is_empty()
+            || roll_outcome.toggled
+            || roll_outcome.clicked_index.is_some()
             || next_view.is_some()
         {
             if let Some(target_view) = next_view {
@@ -726,6 +744,12 @@ impl ShowcaseApp {
             self.apply_inventory_actions(inv_actions);
             self.apply_shop_actions(shop_actions);
             self.apply_strip_actions(strip_actions);
+            if roll_outcome.toggled {
+                self.roll_feed.toggle_collapsed();
+            }
+            if let Some(roll_idx) = roll_outcome.clicked_index {
+                self.populate_battle_cards_from_roll(roll_idx);
+            }
             if let Some(prev) = prev_engine
                 && prev != self.engine
             {
@@ -767,6 +791,8 @@ impl ShowcaseApp {
             AppView::Gallery => self.strings.rebuild(&self.state, &self.widgets),
         }
 
+        self.roll_feed_strings.rebuild(&self.roll_feed.rolls);
+
         let view = self.view;
         let overlay_blocking = self.is_modal_open();
         let mut status_controls = self.char_ui.status_modal.controls;
@@ -777,6 +803,8 @@ impl ShowcaseApp {
         let mut inv_actions = Vec::new();
         let mut shop_actions = Vec::new();
         let mut strip_actions = Vec::new();
+        let mut roll_feed_scroll = self.roll_feed.scroll;
+        let mut roll_feed_outcome = RollFeedDockOutcome::default();
         let mut next_view: Option<AppView> = None;
         let mut logout_clicked = false;
 
@@ -810,6 +838,10 @@ impl ShowcaseApp {
                 shop_actions: &mut shop_actions,
                 strip_ui: &self.strip_ui,
                 strip_actions: &mut strip_actions,
+                roll_feed_collapsed: self.roll_feed.collapsed,
+                roll_feed_scroll: &mut roll_feed_scroll,
+                roll_feed_strings: &self.roll_feed_strings,
+                roll_feed_outcome: &mut roll_feed_outcome,
                 state: &self.state,
                 strings: &self.strings,
                 widgets: &mut self.widgets,
@@ -832,6 +864,8 @@ impl ShowcaseApp {
         self.inv_ui.actions = inv_actions;
         self.shop_ui.actions = shop_actions;
         self.strip_ui.actions = strip_actions;
+        self.roll_feed.scroll = roll_feed_scroll;
+        self.roll_feed.pending_outcome = roll_feed_outcome;
         self.pending_view = next_view;
         if logout_clicked {
             self.pending_logout = true;
@@ -840,6 +874,13 @@ impl ShowcaseApp {
         emit_text_overlay(&self.clay, pending_ov.as_ref(), sink);
         self.focus.end_frame(input.pressed);
         self.widgets.page_scroll.sync_metrics(&self.clay);
+        if !self.roll_feed.collapsed && !self.roll_feed.rolls.is_empty() {
+            self.roll_feed.scroll.sync_metrics(&self.clay);
+            if self.roll_feed.scroll_to_bottom && self.roll_feed.scroll.viewport_h > 0.0 {
+                self.roll_feed.scroll.offset_y = self.roll_feed.scroll.max_scroll();
+                self.roll_feed.scroll_to_bottom = false;
+            }
+        }
         if self.view == AppView::Gallery {
             self.widgets.table_scroll.sync_metrics(&self.clay);
         } else if self.view == AppView::Character && self.char_ui.status_modal.open {
@@ -930,14 +971,6 @@ impl ShowcaseApp {
                             if is_next_round {
                                 self.battle_ui.clear_round_ui();
                                 self.focus.blur();
-                                self.state.toasts.push(
-                                    format!(
-                                        "Runda {} — PA i karty zresetowane.",
-                                        self.engine.combat.round_number
-                                    ),
-                                    Tone::Emerald,
-                                    TOAST_DURATION_SECS,
-                                );
                             } else if is_end_day {
                                 self.battle_ui.planned_mana_buffs.clear();
                                 self.state.toasts.push(
@@ -963,7 +996,25 @@ impl ShowcaseApp {
                                 damage_type,
                                 amount,
                             }) {
-                                Ok(_) => {
+                                Ok(events) => {
+                                    for ev in events {
+                                        if let game_core::DomainEvent::DamageApplied {
+                                            damage_type,
+                                            raw_amount,
+                                            mitigation,
+                                            armor_absorbed,
+                                            base_hp_damage,
+                                        } = ev
+                                        {
+                                            self.battle_ui.record_damage(
+                                                damage_type,
+                                                raw_amount,
+                                                mitigation,
+                                                armor_absorbed,
+                                                base_hp_damage,
+                                            );
+                                        }
+                                    }
                                     self.battle_ui.damage_draft = "1".to_string();
                                     self.focus.blur();
                                 }
@@ -1019,12 +1070,13 @@ impl ShowcaseApp {
                         .abs();
                     if step > 0 {
                         let delta = if heal { step } else { -step };
-                        if let Err(err) =
-                            self.engine.apply(GameCommand::AdjustBaseHealth { delta })
-                        {
-                            self.state
-                                .toasts
-                                .push(err.to_string(), Tone::Rose, TOAST_DURATION_SECS);
+                        match self.engine.apply(GameCommand::AdjustBaseHealth { delta }) {
+                            Ok(_) => self.battle_ui.record_hp_adjust(delta),
+                            Err(err) => {
+                                self.state
+                                    .toasts
+                                    .push(err.to_string(), Tone::Rose, TOAST_DURATION_SECS);
+                            }
                         }
                     }
                 }
@@ -1039,12 +1091,13 @@ impl ShowcaseApp {
                     if step > 0 {
                         // AdjustArmorDamage: positive increases damage taken, negative repairs
                         let delta = if repair { -step } else { step };
-                        if let Err(err) =
-                            self.engine.apply(GameCommand::AdjustArmorDamage { delta })
-                        {
-                            self.state
-                                .toasts
-                                .push(err.to_string(), Tone::Rose, TOAST_DURATION_SECS);
+                        match self.engine.apply(GameCommand::AdjustArmorDamage { delta }) {
+                            Ok(_) => self.battle_ui.record_armor_adjust(repair, step),
+                            Err(err) => {
+                                self.state
+                                    .toasts
+                                    .push(err.to_string(), Tone::Rose, TOAST_DURATION_SECS);
+                            }
                         }
                     }
                 }
@@ -1101,15 +1154,6 @@ impl ShowcaseApp {
                         self.battle_ui.closed_quiver_ammo.insert(item_id);
                     }
                 }
-                BattleUiAction::ToggleUnravelSlot {
-                    item_id,
-                    slot_index,
-                } => {
-                    let key = (item_id, slot_index);
-                    if !self.battle_ui.unraveled_slots.remove(&key) {
-                        self.battle_ui.unraveled_slots.insert(key);
-                    }
-                }
                 BattleUiAction::UseWeaponSlot {
                     item_id,
                     slot_index,
@@ -1121,7 +1165,6 @@ impl ShowcaseApp {
                     }) {
                         Ok(_) => {
                             self.battle_ui.slot_errors.remove(&key);
-                            self.battle_ui.unraveled_slots.remove(&key);
                         }
                         Err(err) => {
                             let msg = err.to_string();
@@ -1129,6 +1172,9 @@ impl ShowcaseApp {
                             self.state.toasts.push(msg, Tone::Rose, TOAST_DURATION_SECS);
                         }
                     }
+                }
+                BattleUiAction::ClearVitalLog => {
+                    self.battle_ui.clear_vital_log();
                 }
             }
         }
@@ -1457,10 +1503,6 @@ impl ShowcaseApp {
                     self.focus.blur();
                     self.inv_ui.item_modal.open_new();
                 }
-                InventoryUiAction::OpenNewWagonItemModal => {
-                    self.focus.blur();
-                    self.inv_ui.item_modal.open_new_in_wagon();
-                }
                 InventoryUiAction::OpenEditItemModal { id, is_wagon } => {
                     if !is_wagon && self.pending_deposit_ids.contains(&id) {
                         continue;
@@ -1721,6 +1763,62 @@ impl ShowcaseApp {
             }
         }
     }
+
+    fn populate_battle_cards_from_roll(&mut self, roll_idx: usize) {
+        let Some(values) = self.roll_feed.card_values_for(roll_idx) else {
+            return;
+        };
+        let stamina_slots = self.engine.combat_snapshot().stamina_slots;
+        let weapon_ids: Vec<u64> = self
+            .engine
+            .inventory
+            .iter()
+            .filter(|i| {
+                i.location == ItemLocation::Equipped
+                    && matches!(
+                        i.category,
+                        game_core::ItemCategory::Melee
+                            | game_core::ItemCategory::Ranged
+                            | game_core::ItemCategory::Shield
+                    )
+            })
+            .map(|i| i.id)
+            .collect();
+
+        if weapon_ids.is_empty() || stamina_slots == 0 {
+            self.state.toasts.push(
+                "Brak wyekwipowanej broni do uzupełnienia kart.".to_string(),
+                Tone::Amber,
+                TOAST_DURATION_SECS,
+            );
+            return;
+        }
+
+        let filled_count = values.len().min(stamina_slots);
+        for item_id in weapon_ids {
+            for (slot_index, &val) in values.iter().take(filled_count).enumerate() {
+                let key = (item_id, slot_index);
+                self.battle_ui.slot_drafts.insert(key, val.to_string());
+                self.battle_ui.slot_errors.remove(&key);
+                let _ = self.engine.apply(game_core::GameCommand::SetWeaponSlotCard {
+                    item_id,
+                    slot_index,
+                    card_value: Some(val),
+                });
+            }
+        }
+
+        let summary: Vec<String> = values
+            .iter()
+            .take(filled_count)
+            .map(i32::to_string)
+            .collect();
+        self.state.toasts.push(
+            format!("Wpisano karty: {}", summary.join(", ")),
+            Tone::Sky,
+            TOAST_DURATION_SECS,
+        );
+    }
 }
 
 struct RootRenderCtx<'render, 'frame> {
@@ -1747,6 +1845,10 @@ struct RootRenderCtx<'render, 'frame> {
     shop_actions: &'frame mut Vec<ShopUiAction>,
     strip_ui: &'render StripShowcaseState,
     strip_actions: &'frame mut Vec<StripShowcaseAction>,
+    roll_feed_collapsed: bool,
+    roll_feed_scroll: &'frame mut ScrollState,
+    roll_feed_strings: &'render RollFeedStrings,
+    roll_feed_outcome: &'frame mut RollFeedDockOutcome,
     state: &'render GalleryState,
     strings: &'render GalleryStrings,
     widgets: &'frame mut GalleryWidgets,
@@ -1983,6 +2085,7 @@ fn render_root<'clay: 'render, 'render>(
         }
 
         let mut page_scroll = root.widgets.page_scroll;
+        let battle_scroll_y = page_scroll.offset_y;
         ui_scroll_area(
             clay,
             ctx,
@@ -2011,6 +2114,7 @@ fn render_root<'clay: 'render, 'render>(
                         ctx,
                         root.battle_ui,
                         root.battle_strings,
+                        battle_scroll_y,
                         root.battle_actions,
                     );
                 }
@@ -2044,6 +2148,14 @@ fn render_root<'clay: 'render, 'render>(
         );
         root.widgets.page_scroll = page_scroll;
     });
+
+    *root.roll_feed_outcome = render_roll_feed_dock(
+        clay,
+        ctx,
+        root.roll_feed_collapsed,
+        root.roll_feed_scroll,
+        root.roll_feed_strings,
+    );
 
     if root.view == AppView::Character && root.char_ui.status_modal.open {
         render_status_modal(
@@ -2480,15 +2592,16 @@ mod tests {
         app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
         assert_eq!(app.engine.wallet.silver, 500);
 
-        // Filter to Ekwipunek tab + search "mieszczan" -> expand & buy with pockets (+20%: 50 -> 60 Ag)
+        // Filter to Ekwipunek tab + search "mieszczan" -> Kup is visible immediately without expanding
         click_test_id(&mut app, &mut sink, "shop-tab-gear");
         app.on_text_input("shop-search-input", "mieszczan");
         app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
         assert!(sink.has_text("Ubrania mieszczańskie"));
+        assert!(sink.has_test_id("shop-buy-0"));
 
-        click_test_id(&mut app, &mut sink, "shop-item-0");
         click_test_id(&mut app, &mut sink, "shop-buy-0");
         assert!(app.shop_ui.payment_modal.open);
+        assert!(app.shop_ui.expanded_ids.is_empty());
         assert_eq!(app.shop_ui.payment_modal.silver_input, "50");
 
         // Toggle "Z kieszeniami (+20%)" -> suggested silver updates to 60
@@ -3240,12 +3353,17 @@ mod tests {
         click_test_id(&mut app, &mut sink, "nav-tab-battle");
         assert_eq!(app.view, AppView::Battle);
 
-        // Sticky AP bar sits OUTSIDE/ABOVE page-scroll so scrolling never hides it
+        // Sticky AP bar sits OUTSIDE/ABOVE page-scroll so scrolling never hides it,
+        // and stays compact/centered instead of spanning the entire viewport width
         let ap_bar_box = sink.bbox_of("battle-ap-bar");
         let scroll_box = sink.bbox_of("page-scroll");
         assert!(
             ap_bar_box.y + ap_bar_box.height <= scroll_box.y + 1.0,
             "sticky AP bar must be pinned above page-scroll"
+        );
+        assert!(
+            ap_bar_box.width <= 900.0 && ap_bar_box.x > 40.0,
+            "sticky AP bar should be centered and narrower than the full viewport"
         );
         // Consumables belt and Szczegóły Zbroi drawer were removed per user request
         assert!(!sink.has_text("Przedmioty Użytkowe"));
@@ -3289,8 +3407,26 @@ mod tests {
         // Manual Base HP heal (+1)
         click_test_id(&mut app, &mut sink, "battle-hp-inc");
         assert_eq!(app.engine.combat_snapshot().base_current_hp, base_max - 4);
+        assert!(sink.has_test_id("battle-vital-log"));
+        assert!(sink.has_text("+1 HP"));
+        assert!(sink.has_text("Leczenie"));
 
-        // Sticky AP controls: -0.5 then Next Round resets AP and increments round
+        // Sticky AP controls: uniform heights, no round counter, -0.5 then Next Round resets AP
+        assert!(!sink.has_text("Runda 1"));
+        assert!(sink.has_text("Nowa runda →"));
+        let expected_h = sink.bbox_of("battle-ap-input").height;
+        for tid in [
+            "battle-ap-dec",
+            "battle-ap-set",
+            "battle-ap-inc",
+            "battle-next-round",
+        ] {
+            let h = sink.bbox_of(tid).height;
+            assert!(
+                (h - expected_h).abs() < 0.5,
+                "sticky AP bar control {tid} height ({h}) must match input height ({expected_h})"
+            );
+        }
         let max_ap = app.engine.combat_snapshot().max_ap;
         click_test_id(&mut app, &mut sink, "battle-ap-dec");
         assert!((app.engine.combat_snapshot().current_ap - (max_ap - 0.5)).abs() < 1e-6);
@@ -3318,7 +3454,14 @@ mod tests {
         click_test_id(&mut app, &mut sink, "nav-tab-battle");
 
         // Verify mana +/- buttons are aligned flush to the right edge of the Magic card
+        let surv_box = sink.bbox_of("battle-survival-card");
         let card_box = sink.bbox_of("battle-magic-card");
+        assert!(
+            (surv_box.height - card_box.height).abs() < 1.0,
+            "ZDROWIE & OBRAŻENIA and MAGIA I EFEKTY must match height when side-by-side (surv={}, magic={})",
+            surv_box.height,
+            card_box.height
+        );
         let inc_def = sink.bbox_of("battle-mana-inc-def");
         let inc_dr = sink.bbox_of("battle-mana-inc-dr");
         let inc_other = sink.bbox_of("battle-mana-inc-other");
@@ -3393,9 +3536,19 @@ mod tests {
         app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
         click_test_id(&mut app, &mut sink, "nav-tab-battle");
 
-        // Scroll page down to the Weapons & Action Card Slots section
+        // Scroll page down to the Weapons & Action Card Slots section and confirm left sidebar stays sticky
+        let sidebar_y_before = sink.bbox_of("battle-sidebar-card").y;
         app.on_wheel(0.0, 500.0);
         app.update(TEST_W, TEST_H, 640.0, 500.0, false, TEST_DT, &mut sink);
+        let sidebar_y_after = sink.bbox_of("battle-sidebar-card").y;
+        assert!(
+            app.widgets.page_scroll.offset_y > 100.0,
+            "page should have scrolled down"
+        );
+        assert!(
+            (sidebar_y_after - sidebar_y_before).abs() < 2.0,
+            "STATYSTYKI POSTACI sidebar must stay sticky while scrolling (before={sidebar_y_before}, after={sidebar_y_after})"
+        );
 
         // Open cheatsheet table on weapon 0 (Miecz)
         click_test_id(&mut app, &mut sink, "battle-cheatsheet-toggle-0");
@@ -3404,18 +3557,46 @@ mod tests {
         // Collapse cheatsheet so slot 0 sits cleanly in viewport
         click_test_id(&mut app, &mut sink, "battle-cheatsheet-toggle-0");
 
-        // Enter card "7" into slot 0 -> unlocks Pchnięcie (card 7+) with lower variants (0, 2, 5)
+        // Clicking anywhere on slot 0 card focuses its card-value input overlay
+        click_test_id(&mut app, &mut sink, "battle-slot-card-0");
+        assert_eq!(
+            sink.active_overlay().map(|o| o.field_id),
+            Some("battle-slot-in-0")
+        );
+
+        // Enter card "7" into slot 0 -> unlocks Pchnięcie (card 7+) as the single displayed best variant
         app.on_text_input("battle-slot-in-0", "7");
         app.update(TEST_W, TEST_H, 640.0, 500.0, false, TEST_DT, &mut sink);
         assert!(sink.has_text("Pchnięcie"));
+        assert!(!sink.has_text("NIŻSZE ODBLOKOWANE WARIANTY:"));
 
-        // Unravel lower variants and pick the lowest variant (Cięcie, card 0+, 1 PA)
+        // Equal row heights: populated slot 0 and empty slot 1 in the same row must match heights
+        if sink.has_test_id("battle-slot-card-1") {
+            let h0 = sink.bbox_of("battle-slot-card-0").height;
+            let h1 = sink.bbox_of("battle-slot-card-1").height;
+            assert!(
+                (h0 - h1).abs() < 1.0,
+                "adjacent slot cards in the same row must match height (h0={h0}, h1={h1})"
+            );
+        }
+
+        // Swap down through lower unlocked variants using the bottom ◀ arrow to Cięcie (0+, 1 PA),
+        // then verify ▶ can step back up and ◀ steps back down.
         app.on_wheel(0.0, 250.0);
         app.update(TEST_W, TEST_H, 640.0, 500.0, false, TEST_DT, &mut sink);
-        click_test_id(&mut app, &mut sink, "battle-slot-unravel-0");
-        app.on_wheel(0.0, 200.0);
-        app.update(TEST_W, TEST_H, 640.0, 500.0, false, TEST_DT, &mut sink);
-        click_test_id(&mut app, &mut sink, "battle-slot-pick-alt-0");
+        click_test_id(&mut app, &mut sink, "battle-slot-prev-0"); // 7+ -> 5+
+        click_test_id(&mut app, &mut sink, "battle-slot-prev-0"); // 5+ -> 2+
+        click_test_id(&mut app, &mut sink, "battle-slot-prev-0"); // 2+ -> 0+ (Cięcie)
+        assert_eq!(
+            app.engine.combat.slot(sword_id, 0).unwrap().override_action_index,
+            Some(0)
+        );
+        click_test_id(&mut app, &mut sink, "battle-slot-next-0"); // 0+ -> 2+
+        assert_ne!(
+            app.engine.combat.slot(sword_id, 0).unwrap().override_action_index,
+            Some(0)
+        );
+        click_test_id(&mut app, &mut sink, "battle-slot-prev-0"); // 2+ -> 0+
         assert_eq!(
             app.engine.combat.slot(sword_id, 0).unwrap().override_action_index,
             Some(0)
@@ -3519,13 +3700,14 @@ mod tests {
         app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
         assert!(sink.has_test_id("tb-logout"));
 
-        // Switch to Przedmioty and verify Wóz section renders with Limit & Add buttons
+        // Switch to Przedmioty and verify Wóz section renders with Limit button (no Merge All / Add to Wagon)
         click_test_id(&mut app, &mut sink, "nav-tab-inventory");
         app.on_wheel(0.0, 600.0);
         app.update(TEST_W, TEST_H, 640.0, 400.0, false, TEST_DT, &mut sink);
         assert!(sink.has_test_id("inv-sec-wagon"));
         assert!(sink.has_test_id("inv-wagon-limit-btn"));
-        assert!(sink.has_test_id("inv-wagon-add-btn"));
+        assert!(!sink.has_test_id("inv-wagon-add-btn"));
+        assert!(!sink.has_test_id("inv-mrg-all-wagon"));
 
         // Set Wagon space limit = 150 -> emits ClientWsMessage::WagonAction(SetSpaceLimit)
         click_test_id(&mut app, &mut sink, "inv-wagon-limit-btn");
@@ -3610,5 +3792,149 @@ mod tests {
                 expected_rev: Some(r),
             } if *id == wagon_item_id && *r == wagon_rev_before_edit
         )));
+    }
+
+    #[test]
+    fn economy_bar_renders_medallions_steps_and_edits_coins() {
+        let (mut app, mut sink) = new_test_app();
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+
+        click_test_id(&mut app, &mut sink, "nav-tab-inventory");
+        assert_eq!(app.view, AppView::Inventory);
+        assert!(sink.has_test_id("economy-bar"));
+        assert!(sink.has_icon(ui_kit::icons::IconId::Coins));
+        assert!(sink.has_text("FINANSE"));
+        assert!(sink.has_text("Au"));
+        assert!(sink.has_text("Ag"));
+        assert!(sink.has_text("Cu"));
+        assert!(sink.has_text("ZŁOTO"));
+        assert!(sink.has_text("SREBRO"));
+        assert!(sink.has_text("BRĄZ"));
+
+        // Decrement at 0 is a no-op; increment adds 1
+        click_test_id(&mut app, &mut sink, "eco-gold-dec");
+        assert_eq!(app.engine.wallet.gold, 0);
+        click_test_id(&mut app, &mut sink, "eco-gold-inc");
+        click_test_id(&mut app, &mut sink, "eco-gold-inc");
+        assert_eq!(app.engine.wallet.gold, 2);
+        click_test_id(&mut app, &mut sink, "eco-gold-dec");
+        assert_eq!(app.engine.wallet.gold, 1);
+
+        // Clicking value opens native overlay and typing sets amount directly
+        click_test_id(&mut app, &mut sink, "eco-copper-val");
+        let ov = sink
+            .active_overlay()
+            .expect("expected active text overlay on copper value");
+        assert_eq!(ov.field_id, "eco-copper");
+        app.on_text_input("eco-copper", "42");
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+        assert_eq!(app.engine.wallet.copper, 42);
+        assert!(sink.has_text("42"));
+    }
+
+    #[test]
+    fn roll_feed_dock_populates_battle_cards_left_to_right_top_to_bottom() {
+        let (mut app, mut sink) = new_test_app();
+        // Ensure character has at least 4 stamina slots and an equipped melee weapon.
+        let _ = app.engine.apply(game_core::GameCommand::ModifyBaseStat {
+            stat: CoreStat::Str,
+            delta: 4,
+        });
+        let _ = app.engine.apply(game_core::GameCommand::BuyCatalogItem {
+            template_id: "melee-rece".to_string(),
+            quantity: 1,
+            payment: game_core::Payment::ZERO,
+            with_pockets: false,
+            repair_budget_silver: None,
+        });
+        let weapon_id = app.engine.inventory.last().expect("bought weapon").id;
+        let _ = app.engine.apply(game_core::GameCommand::MoveItem {
+            id: weapon_id,
+            destination: ItemLocation::Equipped,
+        });
+        app.view = AppView::Battle;
+
+        let feed_json = serde_json::to_string(&ServerWsMessage::RollFeed {
+            rolls: vec![
+                game_core::RollEntry {
+                    id: "r1".to_string(),
+                    who: "Khorak".to_string(),
+                    formula: "1d4".to_string(),
+                    total: 1.0,
+                    dice: vec![game_core::RollDie {
+                        sides: 4,
+                        value: 1,
+                        crit_success: false,
+                        crit_fail: true,
+                    }],
+                    received_at: 100,
+                },
+                game_core::RollEntry {
+                    id: "r2".to_string(),
+                    who: "Khorak".to_string(),
+                    formula: "4d20".to_string(),
+                    total: 12.0,
+                    dice: vec![
+                        game_core::RollDie {
+                            sides: 20,
+                            value: 1,
+                            crit_success: false,
+                            crit_fail: true,
+                        },
+                        game_core::RollDie {
+                            sides: 20,
+                            value: 3,
+                            crit_success: false,
+                            crit_fail: false,
+                        },
+                        game_core::RollDie {
+                            sides: 20,
+                            value: 3,
+                            crit_success: false,
+                            crit_fail: false,
+                        },
+                        game_core::RollDie {
+                            sides: 20,
+                            value: 5,
+                            crit_success: false,
+                            crit_fail: false,
+                        },
+                    ],
+                    received_at: 101,
+                },
+            ],
+        })
+        .expect("serialize roll feed");
+        app.on_ws_message(&feed_json);
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+
+        assert!(sink.has_test_id("roll-feed-item-0"));
+        assert!(sink.has_test_id("roll-feed-item-1"));
+        assert!(sink.has_icon(ui_kit::icons::IconId::DieD4));
+        assert!(sink.has_icon(ui_kit::icons::IconId::DieD20));
+        assert!(
+            sink.bbox_of("roll-feed-item-1").y > sink.bbox_of("roll-feed-item-0").y,
+            "newest roll must appear at the bottom"
+        );
+
+        // Clicking the 4d20 roll populates slot 0..3 left-to-right, top-to-bottom.
+        click_test_id(&mut app, &mut sink, "roll-feed-item-1");
+        let slots = app.engine.combat_snapshot().stamina_slots;
+        let expected = [1, 3, 3, 5];
+        for (idx, &val) in expected.iter().take(slots).enumerate() {
+            assert_eq!(
+                app.engine
+                    .combat
+                    .weapon_slots
+                    .get(&(weapon_id, idx))
+                    .and_then(|s| s.card_input),
+                Some(val),
+                "slot {idx} should receive die value {val}"
+            );
+            assert_eq!(
+                app.battle_ui.slot_drafts.get(&(weapon_id, idx)).map(String::as_str),
+                Some(val.to_string().as_str())
+            );
+        }
     }
 }

@@ -1,17 +1,24 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
-use game_core::{GmWsMessage, ServerWsMessage, WagonState};
+use game_core::{GmWsMessage, RollEntry, ServerWsMessage, WagonState};
 use tokio::sync::mpsc;
 
 type TextTx = mpsc::UnboundedSender<String>;
 pub type TextRx = mpsc::UnboundedReceiver<String>;
 
+/// How many recent Roll20 rolls are kept in memory and shown to players.
+pub const MAX_RECENT_ROLLS: usize = 20;
+/// Upper bound of remembered roll ids (de-dup across Roll20 page reloads); cleared when exceeded.
+const MAX_SEEN_ROLL_IDS: usize = 10_000;
+
 #[derive(Default)]
 struct HubInner {
     players: HashMap<i64, Vec<(u64, TextTx)>>,
     gms: Vec<(u64, TextTx)>,
+    rolls: VecDeque<RollEntry>,
+    seen_roll_ids: HashSet<String>,
 }
 
 /// Live in-memory registry of connected Player and GM WebSockets.
@@ -163,5 +170,54 @@ impl Hub {
                 }
             }
         }
+    }
+
+    /// Snapshot of the most recent Roll20 rolls (oldest first).
+    pub fn recent_rolls(&self) -> Vec<RollEntry> {
+        self.inner
+            .read()
+            .map(|g| g.rolls.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// Append new (not yet seen) rolls, keep the last [`MAX_RECENT_ROLLS`], and push the
+    /// updated feed to every connected player. Returns how many rolls were new.
+    pub fn push_rolls(&self, incoming: Vec<RollEntry>) -> usize {
+        let mut added = 0;
+        let snapshot = {
+            let Ok(mut guard) = self.inner.write() else {
+                return 0;
+            };
+            if guard.seen_roll_ids.len() > MAX_SEEN_ROLL_IDS {
+                let keep: HashSet<String> = guard.rolls.iter().map(|r| r.id.clone()).collect();
+                guard.seen_roll_ids = keep;
+            }
+            for roll in incoming {
+                if guard.seen_roll_ids.insert(roll.id.clone()) {
+                    guard.rolls.push_back(roll);
+                    added += 1;
+                }
+            }
+            while guard.rolls.len() > MAX_RECENT_ROLLS {
+                guard.rolls.pop_front();
+            }
+            if added == 0 {
+                return 0;
+            }
+            guard.rolls.iter().cloned().collect::<Vec<_>>()
+        };
+
+        let Ok(payload) = serde_json::to_string(&ServerWsMessage::RollFeed { rolls: snapshot })
+        else {
+            return added;
+        };
+        if let Ok(guard) = self.inner.read() {
+            for list in guard.players.values() {
+                for (_, tx) in list {
+                    let _ = tx.send(payload.clone());
+                }
+            }
+        }
+        added
     }
 }

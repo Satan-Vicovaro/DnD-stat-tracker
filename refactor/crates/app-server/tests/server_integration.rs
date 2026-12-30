@@ -14,6 +14,8 @@ use http_body_util::BodyExt;
 use tokio_tungstenite::tungstenite::{Message as WsMsg, client::IntoClientRequest};
 use tower::ServiceExt;
 
+const TEST_ROLL_TOKEN: &str = "test-roll-token";
+
 fn temp_db_path(label: &str) -> PathBuf {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -34,6 +36,7 @@ fn setup_state(label: &str) -> (AppState, PathBuf) {
         hub: Hub::new(),
         web_dir: PathBuf::from("./web"),
         secure_cookies: false,
+        roll_token: Some(TEST_ROLL_TOKEN.to_string()),
     };
     (state, path)
 }
@@ -565,4 +568,68 @@ async fn live_websocket_sync_presence_and_atomic_shared_wagon() {
 
     server_handle.abort();
     let _ = std::fs::remove_file(&db_path);
+}
+
+fn rolls_request(token: &str, ids: &[&str]) -> Request<Body> {
+    let rolls: Vec<serde_json::Value> = ids
+        .iter()
+        .map(|id| {
+            serde_json::json!({
+                "id": id,
+                "who": "Khorak",
+                "formula": "1d20",
+                "total": 20,
+                "dice": [{ "sides": 20, "value": 20, "crit_success": true }]
+            })
+        })
+        .collect();
+    Request::builder()
+        .method("POST")
+        .uri("/api/rolls")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("X-Roll-Token", token)
+        .body(Body::from(serde_json::json!({ "rolls": rolls }).to_string()))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn roll20_ingest_requires_token_and_dedupes() {
+    let (state, db_path) = setup_state("rolls");
+    let hub = state.hub.clone();
+    let app = build_router(state);
+
+    let resp = app.clone().oneshot(rolls_request("wrong", &["a"])).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    assert!(hub.recent_rolls().is_empty());
+
+    let resp = app
+        .clone()
+        .oneshot(rolls_request(TEST_ROLL_TOKEN, &["a", "b"]))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(read_json(resp).await["added"], 2);
+
+    // Re-sending (e.g. after Roll20 page reload) must not duplicate.
+    let resp = app
+        .clone()
+        .oneshot(rolls_request(TEST_ROLL_TOKEN, &["a", "b", "c"]))
+        .await
+        .unwrap();
+    assert_eq!(read_json(resp).await["added"], 1);
+
+    let rolls = hub.recent_rolls();
+    let ids: Vec<&str> = rolls.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(ids, vec!["a", "b", "c"]);
+    assert!(rolls[0].dice[0].crit_success);
+    assert!(rolls[0].received_at > 0);
+
+    let _ = std::fs::remove_file(db_path);
+}
+
+/// `web/index.html` intercepts the feed by this exact JSON prefix before forwarding to Wasm.
+#[test]
+fn roll_feed_json_prefix_matches_html_host() {
+    let json = serde_json::to_string(&ServerWsMessage::RollFeed { rolls: vec![] }).unwrap();
+    assert!(json.starts_with(r#"{"type":"roll_feed""#), "{json}");
 }

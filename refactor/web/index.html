@@ -281,8 +281,8 @@
         17: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/>',
         // 18: Trash
         18: '<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>',
-        // 19: Coins
-        19: '<circle cx="9" cy="9" r="6"/><path d="M18.1 10.4a6 6 0 1 1-7.7 7.7"/>',
+        // 19: Coins (stacked coin piles)
+        19: '<ellipse cx="14.5" cy="5.8" rx="5.5" ry="2.1"/><path d="M9 5.8v3.2c0 1.16 2.46 2.1 5.5 2.1s5.5-.94 5.5-2.1V5.8"/><path d="M20 9v3.2c0 .95-1.55 1.75-3.85 2.02"/><path d="M20 12.2v3.1c0 .95-1.55 1.75-3.85 2.02"/><ellipse cx="9.5" cy="12.2" rx="5.5" ry="2.1"/><path d="M4 12.2v3.2c0 1.16 2.46 2.1 5.5 2.1s5.5-.94 5.5-2.1v-3.2"/><path d="M4 15.4v3.2c0 1.16 2.46 2.1 5.5 2.1s5.5-.94 5.5-2.1v-3.2"/>',
         // 20: Sparkles
         20: '<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8L12 3z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z"/>',
         // 21: Check
@@ -307,6 +307,20 @@
         30: '<line x1="4" x2="4" y1="21" y2="14"/><line x1="4" x2="4" y1="10" y2="3"/><line x1="12" x2="12" y1="21" y2="12"/><line x1="12" x2="12" y1="8" y2="3"/><line x1="20" x2="20" y1="21" y2="16"/><line x1="20" x2="20" y1="12" y2="3"/><line x1="2" x2="6" y1="14" y2="14"/><line x1="10" x2="14" y1="8" y2="8"/><line x1="18" x2="22" y1="16" y2="16"/>',
         // 31: Hourglass
         31: '<path d="M5 22h14"/><path d="M5 2h14"/><path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22"/><path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"/>',
+        // 32: Dice (d20 emblem)
+        32: '<polygon points="12,2 21,7 21,17 12,22 3,17 3,7"/><polygon points="12,6 18,16 6,16"/><path d="M12 2v4M21 7l-3 9M3 7l3 9M12 22l6-6M12 22l-6-6"/>',
+        // 33: DieD4 (triangle wireframe)
+        33: '<polygon points="12,3 22,20 2,20" stroke-width="1.5"/>',
+        // 34: DieD6 (square wireframe)
+        34: '<rect x="3.5" y="3.5" width="17" height="17" rx="1.5" stroke-width="1.5"/>',
+        // 35: DieD8 (diamond / octahedron wireframe)
+        35: '<polygon points="12,2 21.5,12 12,22 2.5,12" stroke-width="1.5"/><path d="M12 2v20M2.5 12h19" stroke-width="1" stroke-opacity="0.35"/>',
+        // 36: DieD10 (kite wireframe)
+        36: '<polygon points="12,2 21,10 18,19.5 12,22 6,19.5 3,10" stroke-width="1.5"/>',
+        // 37: DieD12 (pentagon wireframe)
+        37: '<polygon points="12,2 21.5,9 18,20.5 6,20.5 2.5,9" stroke-width="1.5"/>',
+        // 38: DieD20 (icosahedron wireframe)
+        38: '<polygon points="12,2 21,7 21,17 12,22 3,17 3,7" stroke-width="1.5"/><polygon points="12,5.5 18.5,16.5 5.5,16.5" stroke-width="1" stroke-opacity="0.45"/><path d="M12 2v3.5M21 7l-2.5 9.5M3 7l2.5 9.5M21 17l-2.5-.5M3 17l2.5-.5M12 22l6.5-5.5M12 22l-6.5-5.5" stroke-width="1" stroke-opacity="0.35"/>',
       };
       const KEY_CODE = { ESCAPE: 1, ENTER: 2, UNDO: 3, REDO: 4 };
       const Z_INDEX_STRIDE = 10000;

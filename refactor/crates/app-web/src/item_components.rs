@@ -389,7 +389,7 @@ pub struct ItemStripHeaderSpec<'render> {
 }
 
 /// Renders the shared item strip header content (optional grip, category icon, title/badges,
-/// optional custom trailing slot, right metric, and expand chevron).
+/// right metric, optional custom trailing slot, and expand chevron).
 pub fn render_item_strip_header_with_trailing<'clay: 'render, 'render, F>(
     clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
     ctx: &mut UiContext<'render>,
@@ -439,8 +439,6 @@ pub fn render_item_strip_header_with_trailing<'clay: 'render, 'render, F>(
         });
     });
 
-    trailing(clay, ctx);
-
     if let Some(w) = spec.metric_fixed_w {
         ui_fixed_box(clay, w, LayoutAlignmentX::Right, |clay| {
             ui_text_nowrap(clay, spec.metric_text, FONT_MONO, t.font_xs, spec.metric_color);
@@ -448,6 +446,8 @@ pub fn render_item_strip_header_with_trailing<'clay: 'render, 'render, F>(
     } else {
         ui_text_nowrap(clay, spec.metric_text, FONT_MONO, t.font_xs, spec.metric_color);
     }
+
+    trailing(clay, ctx);
 
     ui_icon(
         clay,

@@ -549,14 +549,6 @@ impl ItemEditorModalState {
         };
     }
 
-    pub fn open_new_in_wagon(&mut self) {
-        *self = Self {
-            open: true,
-            is_wagon: true,
-            ..Self::default()
-        };
-    }
-
     pub fn set_armor_stats_inputs(&mut self, stats: ArmorTierStats) {
         self.armor_hp_input = stats.hp_per_fragment.to_string();
         self.armor_red_input = stats.reduction_per_fragment.to_string();
@@ -1013,7 +1005,6 @@ pub enum InventoryUiAction {
     ToggleCategoryUnlimited,
     ConfirmCategoryModal,
     OpenNewItemModal,
-    OpenNewWagonItemModal,
     OpenEditItemModal {
         id: u64,
         is_wagon: bool,
@@ -1346,7 +1337,7 @@ impl InventoryScreenStrings {
             Tone::Amber,
             wagon_space.used,
             wagon_space.max,
-            wagon.has_mergeable_duplicates(),
+            false,
             None,
             wagon_cards,
         ));
@@ -1839,19 +1830,18 @@ fn render_inventory_section<'clay: 'render, 'render>(
                 });
             });
 
-            // Merge all duplicates button (only when compatible duplicates exist)
-            if section.has_duplicates {
+            // Merge all duplicates button (only when compatible duplicates exist; omitted on Wagon)
+            if section.has_duplicates && section.location != ItemLocation::Wagon {
                 let btn_id = match section.location {
                     ItemLocation::Equipped => "inv-mrg-all-eq",
                     ItemLocation::Backpack => "inv-mrg-all-bp",
                     ItemLocation::Back => "inv-mrg-all-bk",
                     ItemLocation::Quiver => "inv-mrg-all-qv",
                     ItemLocation::Stash => "inv-mrg-all-st",
-                    ItemLocation::Wagon => "inv-mrg-all-wagon",
                     ItemLocation::Custom { .. } => section
                         .custom_slot_idx
                         .map_or("inv-mrg-all-st", |ci| CUSTOM_CAT_MERGE_IDS[ci]),
-                    ItemLocation::Worn => "inv-mrg-all-st",
+                    ItemLocation::Worn | ItemLocation::Wagon => "inv-mrg-all-st",
                 };
                 if ui_button(
                     clay,
@@ -1863,23 +1853,17 @@ fn render_inventory_section<'clay: 'render, 'render>(
                         ..ButtonConfig::new(btn_id, "Połącz duplikaty")
                     },
                 ) {
-                    if section.location == ItemLocation::Wagon {
-                        actions_out.push(InventoryUiAction::WagonCommand(
-                            WagonCommand::MergeAllDuplicates,
-                        ));
-                    } else {
-                        actions_out.push(InventoryUiAction::Command(
-                            GameCommand::MergeAllDuplicates {
-                                location: section.location,
-                            },
-                        ));
-                    }
+                    actions_out.push(InventoryUiAction::Command(
+                        GameCommand::MergeAllDuplicates {
+                            location: section.location,
+                        },
+                    ));
                 }
             }
 
-            // Shared Wagon controls (Limit + Add custom item directly to Wagon)
-            if section.location == ItemLocation::Wagon {
-                if ui_button(
+            // Shared Wagon space limit button
+            if section.location == ItemLocation::Wagon
+                && ui_button(
                     clay,
                     ctx,
                     &ButtonConfig {
@@ -1888,21 +1872,9 @@ fn render_inventory_section<'clay: 'render, 'render>(
                         meta: Some(ElementMeta::new("inv-wagon-limit-btn", "button")),
                         ..ButtonConfig::new("inv-wagon-limit-btn", "Limit")
                     },
-                ) {
-                    actions_out.push(InventoryUiAction::OpenLimitModal(ItemLocation::Wagon));
-                }
-                if ui_button(
-                    clay,
-                    ctx,
-                    &ButtonConfig {
-                        style: ButtonStyle::Subtle(Tone::Amber),
-                        size: ButtonSize::Sm,
-                        meta: Some(ElementMeta::new("inv-wagon-add-btn", "button")),
-                        ..ButtonConfig::new("inv-wagon-add-btn", "+ Dodaj do wozu")
-                    },
-                ) {
-                    actions_out.push(InventoryUiAction::OpenNewWagonItemModal);
-                }
+                )
+            {
+                actions_out.push(InventoryUiAction::OpenLimitModal(ItemLocation::Wagon));
             }
 
             // Stash limit button

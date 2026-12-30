@@ -764,17 +764,23 @@ fn render_toast_card<'clay: 'render, 'render>(
         .id(card_id)
         .layout()
         .width(grow!())
-        .padding(Padding::new(t.space_md, t.space_sm, t.space_sm, t.space_sm))
-        .child_gap(t.space_sm)
+        .padding(Padding::new(t.space_lg, t.space_md, t.space_md, t.space_md))
+        .child_gap(t.space_md)
         .child_alignment(align_left_center())
         .direction(LayoutDirection::LeftToRight)
         .end();
-    style_surface(&mut card_decl, t.bg_panel, Some((pal.border, t.border_thin)), t.radius_sm);
+    style_surface(&mut card_decl, pal.bg_subtle, Some((pal.border, t.border_thick)), t.radius_md);
+
+    let font_size = if entry.tone == Tone::Rose {
+        t.font_md
+    } else {
+        t.font_sm
+    };
 
     let mut dismissed = false;
     clay.with(&card_decl, |clay| {
         grow_box(clay, |clay| {
-            text(clay, entry.message, FONT_SANS_BOLD, t.font_xs, pal.text_bright);
+            text(clay, entry.message, FONT_SANS_BOLD, font_size, pal.text_bright);
         });
         let x_id = clay.id_index(id_prefix, 100 + idx as u32);
         if render_icon_dismiss_btn(clay, ctx, x_id, entry.dismiss_meta, t.radius_xs) {
@@ -784,7 +790,7 @@ fn render_toast_card<'clay: 'render, 'render>(
     dismissed
 }
 
-/// Top-right floating toast notification stack. Returns `Some(id)` when a toast is dismissed.
+/// Top-center floating toast notification stack. Returns `Some(id)` when a toast is dismissed.
 pub fn ui_toast_viewport<'clay: 'render, 'render>(
     clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
     ctx: &mut UiContext<'render>,
@@ -795,6 +801,9 @@ pub fn ui_toast_viewport<'clay: 'render, 'render>(
         return None;
     }
     let t = ctx.theme;
+    let stack_w = t
+        .toast_w
+        .min((ctx.input.width - f32::from(t.space_xl)).max(t.modal_min_w));
     let mut dismissed_id = None;
 
     ctx.with_overlay_layer(|ctx| {
@@ -802,17 +811,17 @@ pub fn ui_toast_viewport<'clay: 'render, 'render>(
         stack_decl
             .id(clay.id(id_prefix))
             .layout()
-            .width(fixed!(t.toast_w))
+            .width(fixed!(stack_w))
             .child_gap(t.toast_gap)
             .direction(LayoutDirection::TopToBottom)
             .end()
             .floating()
             .attach_to(FloatingAttachToElement::Root)
             .attach_points(
-                FloatingAttachPointType::RightTop,
-                FloatingAttachPointType::RightTop,
+                FloatingAttachPointType::CenterTop,
+                FloatingAttachPointType::CenterTop,
             )
-            .offset(Vector2::new(-f32::from(t.space_lg), f32::from(t.space_lg)))
+            .offset(Vector2::new(0.0, f32::from(t.space_lg)))
             .z_index(t.toast_z)
             .pointer_capture_mode(PointerCaptureMode::Capture)
             .end();

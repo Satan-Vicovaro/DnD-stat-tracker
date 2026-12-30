@@ -594,6 +594,216 @@ pub fn ui_animated_progress_bar<'clay: 'render, 'render>(
     });
 }
 
+/// One independent animated chamber inside [`ui_dual_animated_bar`].
+#[derive(Debug, Clone, Copy)]
+pub struct DualBarChamber {
+    pub state: AnimatedBarState,
+    pub share: f32,
+    pub tone: Tone,
+    pub trail_tone: Option<Tone>,
+    pub meta: Option<ElementMeta>,
+}
+
+/// Configuration for [`ui_dual_animated_bar`], a unified two-chamber tactical HUD gauge
+/// (e.g. Health + Armor) where each chamber animates and trails damage independently.
+#[derive(Debug, Clone, Copy)]
+pub struct DualAnimatedBarConfig {
+    pub id: &'static str,
+    pub primary: DualBarChamber,
+    pub secondary: Option<DualBarChamber>,
+    pub height: f32,
+    pub meta: Option<ElementMeta>,
+}
+
+fn render_dual_chamber<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    id: clay_layout::id::Id,
+    chamber: &DualBarChamber,
+    width: Sizing,
+    left_r: f32,
+    right_r: f32,
+) {
+    const TOP_SHEEN_H: f32 = 3.0;
+    const LEADING_TIP_W: f32 = 2.0;
+    const TOP_SHEEN_ALPHA: f32 = 52.0;
+
+    let t = ctx.theme;
+    let pal = t.palette(chamber.tone);
+    ctx.register_meta(id, chamber.meta);
+
+    let cur = chamber.state.current.clamp(0.0, 1.0);
+    let trail = chamber.state.trailing.clamp(cur, 1.0);
+    let ghost_delta = if chamber.trail_tone.is_some() {
+        (trail - cur).max(0.0)
+    } else {
+        0.0
+    };
+    let ghost_presence = (ghost_delta / BAR_GHOST_FADE_SPAN).clamp(0.0, 1.0);
+    let fill_right_r = if cur >= 0.99 && ghost_delta <= BAR_VISIBLE_EPSILON {
+        right_r
+    } else {
+        0.0
+    };
+
+    let mut well = Declaration::new();
+    well.id(id)
+        .layout()
+        .width(width)
+        .height(grow!())
+        .direction(LayoutDirection::LeftToRight)
+        .end()
+        .corner_radius()
+        .top_left(left_r)
+        .bottom_left(left_r)
+        .top_right(right_r)
+        .bottom_right(right_r)
+        .end()
+        .background_color(pal.bg_subtle);
+
+    clay.with(&well, |clay| {
+        if cur > BAR_VISIBLE_EPSILON {
+            let mut fill = Declaration::new();
+            fill.layout()
+                .width(Sizing::Percent(cur))
+                .height(grow!())
+                .direction(LayoutDirection::LeftToRight)
+                .end()
+                .corner_radius()
+                .top_left(left_r)
+                .bottom_left(left_r)
+                .top_right(fill_right_r)
+                .bottom_right(fill_right_r)
+                .end()
+                .background_color(pal.fill_hover);
+
+            clay.with(&fill, |clay| {
+                // Top specular sheen along the active energy bar
+                let mut sheen_col = Declaration::new();
+                sheen_col
+                    .layout()
+                    .width(grow!())
+                    .height(grow!())
+                    .direction(LayoutDirection::TopToBottom)
+                    .end();
+                clay.with(&sheen_col, |clay| {
+                    let mut sheen = Declaration::new();
+                    sheen
+                        .layout()
+                        .width(grow!())
+                        .height(fixed!(TOP_SHEEN_H))
+                        .end()
+                        .corner_radius()
+                        .top_left(left_r)
+                        .top_right(fill_right_r)
+                        .end()
+                        .background_color(Color::rgba(255.0, 255.0, 255.0, TOP_SHEEN_ALPHA));
+                    clay.with(&sheen, |_| {});
+                });
+
+                // Crisp bright leading edge when partially filled
+                if cur > 0.03 && cur < 0.99 {
+                    let mut tip = Declaration::new();
+                    tip.layout()
+                        .width(fixed!(LEADING_TIP_W))
+                        .height(grow!())
+                        .end()
+                        .background_color(pal.text_bright);
+                    clay.with(&tip, |_| {});
+                }
+            });
+        }
+
+        if ghost_delta > BAR_VISIBLE_EPSILON
+            && let Some(ghost_tone) = chamber.trail_tone
+        {
+            let base = t.palette(ghost_tone).fill_hover;
+            let faded = Color::rgba(base.r, base.g, base.b, base.a * ghost_presence);
+            let ghost_left_r = if cur > BAR_VISIBLE_EPSILON { 0.0 } else { left_r };
+            let ghost_right_r = if cur + ghost_delta >= 0.99 { right_r } else { 0.0 };
+            let mut ghost = Declaration::new();
+            ghost
+                .layout()
+                .width(Sizing::Percent(ghost_delta))
+                .height(grow!())
+                .end()
+                .corner_radius()
+                .top_left(ghost_left_r)
+                .bottom_left(ghost_left_r)
+                .top_right(ghost_right_r)
+                .bottom_right(ghost_right_r)
+                .end()
+                .background_color(faded);
+            clay.with(&ghost, |_| {});
+        }
+    });
+}
+
+/// Unified two-chamber animated HUD gauge (e.g. Health + Armor) inside a recessed metallic bezel.
+pub fn ui_dual_animated_bar<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    cfg: &DualAnimatedBarConfig,
+) {
+    const SEAM_CORNER_R: f32 = 2.0;
+
+    let t = ctx.theme;
+    let outer_id = clay.id(cfg.id);
+    ctx.register_meta(outer_id, cfg.meta);
+
+    let pad = t.space_3xs;
+    let outer_h = cfg.height + f32::from(pad) * 2.0 + f32::from(t.border_thin) * 2.0;
+    let inner_r = (t.radius_sm - f32::from(pad)).max(2.0);
+    let has_secondary = cfg.secondary.is_some();
+
+    let mut frame = Declaration::new();
+    frame
+        .id(outer_id)
+        .layout()
+        .width(grow!())
+        .height(fixed!(outer_h))
+        .padding(Padding::all(pad))
+        .child_gap(t.space_3xs)
+        .direction(LayoutDirection::LeftToRight)
+        .end();
+    style_surface(
+        &mut frame,
+        t.bg_canvas,
+        Some((t.border_input, t.border_thin)),
+        t.radius_sm,
+    );
+
+    clay.with(&frame, |clay| {
+        let primary_w = if has_secondary {
+            Sizing::Percent(cfg.primary.share.clamp(0.05, 0.95))
+        } else {
+            grow!()
+        };
+        let primary_right_r = if has_secondary { SEAM_CORNER_R } else { inner_r };
+        render_dual_chamber(
+            clay,
+            ctx,
+            clay.id_index(cfg.id, 1),
+            &cfg.primary,
+            primary_w,
+            inner_r,
+            primary_right_r,
+        );
+
+        if let Some(sec) = &cfg.secondary {
+            render_dual_chamber(
+                clay,
+                ctx,
+                clay.id_index(cfg.id, 2),
+                sec,
+                grow!(),
+                SEAM_CORNER_R,
+                inner_r,
+            );
+        }
+    });
+}
+
 /// Segment inside [`ui_segmented_bar`].
 #[derive(Debug, Clone, Copy)]
 pub struct BarSegment {

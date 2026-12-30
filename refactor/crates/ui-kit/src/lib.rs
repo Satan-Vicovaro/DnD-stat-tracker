@@ -3,6 +3,7 @@
 
 pub mod context;
 pub mod controls;
+pub mod dice;
 pub mod display;
 pub mod icons;
 pub mod inputs;

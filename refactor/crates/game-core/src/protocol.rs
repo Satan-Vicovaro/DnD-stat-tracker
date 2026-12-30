@@ -172,6 +172,32 @@ pub enum ClientWsMessage {
     Ping,
 }
 
+/// A single die inside an external (Roll20) roll.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RollDie {
+    pub sides: u32,
+    pub value: i64,
+    #[serde(default)]
+    pub crit_success: bool,
+    #[serde(default)]
+    pub crit_fail: bool,
+}
+
+/// One dice roll scraped from the Roll20 chat by the userscript (`tools/roll20-rolls.user.js`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RollEntry {
+    /// Roll20 `data-messageid` (unique, used for de-duplication).
+    pub id: String,
+    pub who: String,
+    pub formula: String,
+    pub total: f64,
+    #[serde(default)]
+    pub dice: Vec<RollDie>,
+    /// Unix epoch seconds when the server received the roll (set server-side).
+    #[serde(default)]
+    pub received_at: i64,
+}
+
 /// Messages sent from the server to a Player Wasm client over `/ws/player`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -220,6 +246,10 @@ pub enum ServerWsMessage {
     /// Sent when GM deletes the account or resets its password; client logs out cleanly.
     ForceLogout {
         reason: String,
+    },
+    /// Latest Roll20 dice rolls (oldest first). Rendered by the HTML host (`index.html`), not Wasm.
+    RollFeed {
+        rolls: Vec<RollEntry>,
     },
     Pong,
 }

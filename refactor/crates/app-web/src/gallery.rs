@@ -9,14 +9,16 @@ use ui_kit::{
         SliderState, ToggleConfig, ToggleState, ui_button, ui_checkbox, ui_radio_group,
         ui_segmented_control, ui_slider, ui_toggle,
     },
+    dice::{DieShape, DieTokenView, DieTone, RollEntryView, ui_roll_entry_card},
     display::{
         AlertConfig, BarSegment, EmptyStateConfig, ProgressBarConfig, TableCell, TableColumn,
         TableConfig, TableRow, ui_alert, ui_badge, ui_empty_state, ui_progress_bar,
         ui_segmented_bar, ui_status_dot, ui_table,
     },
     inputs::{
-        SelectConfig, SelectState, StepperAction, StepperConfig, StepperSize, TextAreaConfig,
-        TextInputConfig, ui_select, ui_stepper, ui_text_area, ui_text_input,
+        CounterTileConfig, SelectConfig, SelectState, StepperAction, StepperConfig, StepperSize,
+        TextAreaConfig, TextInputConfig, ui_counter_tile, ui_select, ui_stepper, ui_text_area,
+        ui_text_input,
     },
     layout::{
         CardConfig, ScrollAreaConfig, ScrollState, SectionHeaderConfig, ui_card, ui_col,
@@ -28,7 +30,7 @@ use ui_kit::{
         TabItem, TabStyle, TabsConfig, ToastQueue, TooltipBoxConfig, TooltipPlacement, TooltipRow,
         ui_accordion, ui_modal, ui_radial_menu, ui_tabs, ui_tooltip_box,
     },
-    theme::{FONT_MONO, FONT_SANS, FONT_SANS_BOLD, Tone},
+    theme::{FONT_MONO, FONT_SANS, FONT_SANS_BOLD, MetalTone, Tone},
 };
 
 const SLIDER_W: f32 = 280.0;
@@ -439,6 +441,33 @@ fn render_inputs_card<'clay: 'render, 'render>(
                 widgets.actions.push(GalleryAction::PickSelect(i));
             }
         });
+
+        match ui_counter_tile(
+            clay,
+            ctx,
+            &CounterTileConfig {
+                card_id: "gal-counter-tile",
+                field_id: "gal-counter",
+                symbol: "Au",
+                label: "ZŁOTO",
+                value_text: strings.stepper.as_str(),
+                metal: MetalTone::Gold,
+                can_decrement: state.stepper_val > 0,
+                can_increment: state.stepper_val < MAX_STEPPER_VAL,
+                editable: true,
+                disabled: false,
+                dec_id: "gal-ct-dec",
+                val_id: "gal-ct-val",
+                inc_id: "gal-ct-inc",
+                dec_meta: Some(ElementMeta::new("gal-ct-dec", "button")),
+                val_meta: Some(ElementMeta::new("gal-ct-val", "spinbutton")),
+                inc_meta: Some(ElementMeta::new("gal-ct-inc", "button")),
+            },
+        ) {
+            StepperAction::Decrement => widgets.actions.push(GalleryAction::StepperDelta(-1)),
+            StepperAction::Increment => widgets.actions.push(GalleryAction::StepperDelta(1)),
+            StepperAction::None | StepperAction::FocusInput => {}
+        }
     });
 }
 
@@ -787,6 +816,27 @@ fn render_overlays_card<'clay: 'render, 'render>(
                         widgets
                             .actions
                             .push(GalleryAction::PushToast("Przykładowe ostrzeżenie.", Tone::Amber));
+                    }
+
+                    let sample_dice = [
+                        DieTokenView { shape: DieShape::D20, value: "1", tone: DieTone::CritFail },
+                        DieTokenView { shape: DieShape::D20, value: "14", tone: DieTone::Normal },
+                        DieTokenView { shape: DieShape::D20, value: "20", tone: DieTone::CritSuccess },
+                    ];
+                    let sample_roll = RollEntryView {
+                        sender: "Khorak:",
+                        show_sender: true,
+                        formula: "rolling 3d20",
+                        dice: &sample_dice,
+                        total: "35",
+                        action_hint: Some("Kliknij → karty"),
+                        is_latest: true,
+                        meta: Some(ElementMeta::new("gal-roll-card", "button")),
+                    };
+                    if ui_roll_entry_card(clay, ctx, "gal-roll", 0, &sample_roll) {
+                        widgets
+                            .actions
+                            .push(GalleryAction::PushToast("Wybrano rzut: 1, 14, 20", Tone::Sky));
                     }
                 });
             },

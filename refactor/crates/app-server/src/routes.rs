@@ -24,6 +24,9 @@ pub struct AppState {
     pub hub: Hub,
     pub web_dir: PathBuf,
     pub secure_cookies: bool,
+    /// Shared secret required in `X-Roll-Token` by `POST /api/rolls` (Roll20 userscript).
+    /// `None` disables the endpoint.
+    pub roll_token: Option<String>,
 }
 
 #[derive(Debug)]
@@ -84,6 +87,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/me", get(api_me))
         .route("/api/login", post(api_login))
         .route("/api/logout", post(api_logout))
+        // Roll20 userscript ingest
+        .route("/api/rolls", post(api_ingest_rolls))
         // WebSockets
         .route("/ws/player", get(ws_player))
         .route("/ws/gm", get(ws_gm))
@@ -524,6 +529,59 @@ async fn api_gm_db_backup(
     Ok(resp)
 }
 
+// --- Roll20 rolls ingest (Tampermonkey userscript) ---
+
+const ROLL_TOKEN_HEADER: &str = "x-roll-token";
+const MAX_ROLLS_PER_REQUEST: usize = 50;
+const MAX_ROLL_TEXT_LEN: usize = 120;
+const MAX_DICE_PER_ROLL: usize = 100;
+
+#[derive(Deserialize)]
+struct IngestRollsRequest {
+    rolls: Vec<game_core::RollEntry>,
+}
+
+fn clip_text(raw: &str) -> String {
+    raw.trim().chars().take(MAX_ROLL_TEXT_LEN).collect()
+}
+
+async fn api_ingest_rolls(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<IngestRollsRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let Some(expected) = state.roll_token.as_deref() else {
+        return Err(ApiError::forbidden("Import rzutów wyłączony (brak ROLL20_TOKEN)."));
+    };
+    let provided = headers
+        .get(ROLL_TOKEN_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    if provided != expected {
+        return Err(ApiError::unauthorized("Nieprawidłowy token rzutów."));
+    }
+
+    let now = now_epoch();
+    let skip = body.rolls.len().saturating_sub(MAX_ROLLS_PER_REQUEST);
+    let rolls: Vec<game_core::RollEntry> = body
+        .rolls
+        .into_iter()
+        .skip(skip)
+        .filter(|r| !r.id.trim().is_empty() && r.total.is_finite())
+        .map(|mut r| {
+            r.id = clip_text(&r.id);
+            r.who = clip_text(&r.who);
+            r.formula = clip_text(&r.formula);
+            r.dice.truncate(MAX_DICE_PER_ROLL);
+            r.received_at = now;
+            r
+        })
+        .collect();
+
+    let added = state.hub.push_rolls(rolls);
+    Ok(Json(serde_json::json!({ "ok": true, "added": added })))
+}
+
 // --- WebSocket Handlers ---
 
 async fn ws_player(
@@ -575,6 +633,17 @@ async fn handle_player_socket(socket: WebSocket, state: AppState, account: Accou
                 },
             );
         }
+    }
+
+    let recent_rolls = state.hub.recent_rolls();
+    if !recent_rolls.is_empty() {
+        state.hub.send_to_player_conn(
+            account.id,
+            conn_id,
+            &ServerWsMessage::RollFeed {
+                rolls: recent_rolls,
+            },
+        );
     }
 
     let send_task = tokio::spawn(async move {

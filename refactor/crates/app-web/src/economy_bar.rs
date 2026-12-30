@@ -5,9 +5,10 @@ use clay_layout::{
 use game_core::{CoinType, GameCommand, GameEngine};
 use ui_kit::{
     context::{ElementMeta, UiContext},
-    inputs::{StepperAction, StepperConfig, StepperSize, ui_stepper},
-    layout::{CardConfig, SectionHeaderConfig, ui_card, ui_row_center, ui_section_header, ui_text, ui_text_nowrap},
-    theme::{FONT_MONO, FONT_SANS, FONT_SANS_BOLD, Tone},
+    icons::{IconId, ui_icon},
+    inputs::{CounterTileConfig, StepperAction, ui_counter_tile},
+    layout::{ui_grow, ui_hairline, ui_row_center, ui_row_fit, ui_text_nowrap},
+    theme::{FONT_MONO, FONT_SANS, FONT_SANS_BOLD, MetalTone, Theme},
 };
 
 pub const FIELD_ECO_GOLD: &str = "eco-gold";
@@ -48,7 +49,7 @@ struct CoinSlotMeta {
     coin: CoinType,
     label: &'static str,
     symbol: &'static str,
-    tone: Tone,
+    metal: MetalTone,
     card_id: &'static str,
     stepper_id: &'static str,
     dec_id: &'static str,
@@ -61,7 +62,7 @@ const COIN_SLOTS: [CoinSlotMeta; 3] = [
         coin: CoinType::Gold,
         label: "ZŁOTO",
         symbol: "Au",
-        tone: Tone::Amber,
+        metal: MetalTone::Gold,
         card_id: "eco-card-gold",
         stepper_id: FIELD_ECO_GOLD,
         dec_id: "eco-gold-dec",
@@ -72,7 +73,7 @@ const COIN_SLOTS: [CoinSlotMeta; 3] = [
         coin: CoinType::Silver,
         label: "SREBRO",
         symbol: "Ag",
-        tone: Tone::Sky,
+        metal: MetalTone::Silver,
         card_id: "eco-card-silver",
         stepper_id: FIELD_ECO_SILVER,
         dec_id: "eco-silver-dec",
@@ -83,7 +84,7 @@ const COIN_SLOTS: [CoinSlotMeta; 3] = [
         coin: CoinType::Copper,
         label: "BRĄZ",
         symbol: "Cu",
-        tone: Tone::Orange,
+        metal: MetalTone::Copper,
         card_id: "eco-card-copper",
         stepper_id: FIELD_ECO_COPPER,
         dec_id: "eco-copper-dec",
@@ -91,6 +92,76 @@ const COIN_SLOTS: [CoinSlotMeta; 3] = [
         inc_id: "eco-copper-inc",
     },
 ];
+
+fn align_left_center() -> Alignment {
+    Alignment::new(LayoutAlignmentX::Left, LayoutAlignmentY::Center)
+}
+
+fn align_center() -> Alignment {
+    Alignment::new(LayoutAlignmentX::Center, LayoutAlignmentY::Center)
+}
+
+fn render_conversion_badge<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    t: &Theme,
+) {
+    let gold = t.metal_shade(MetalTone::Gold);
+    let silver = t.metal_shade(MetalTone::Silver);
+    let copper = t.metal_shade(MetalTone::Copper);
+
+    let mut badge = Declaration::new();
+    badge
+        .layout()
+        .padding(Padding::new(
+            t.space_sm,
+            t.space_sm,
+            t.space_2xs,
+            t.space_2xs,
+        ))
+        .child_alignment(align_center())
+        .direction(LayoutDirection::LeftToRight)
+        .end()
+        .corner_radius()
+        .all(t.radius_sm)
+        .end()
+        .border()
+        .color(t.coin_card_border)
+        .all_directions(t.border_thin)
+        .end()
+        .background_color(t.bg_sunken);
+
+    clay.with(&badge, |clay| {
+        ui_text_nowrap(clay, "1 ", FONT_MONO, t.font_2xs, t.text_primary);
+        ui_text_nowrap(clay, "Au", FONT_MONO, t.font_2xs, gold.accent);
+        ui_text_nowrap(clay, " = ", FONT_MONO, t.font_2xs, t.text_muted);
+        ui_text_nowrap(clay, "10 ", FONT_MONO, t.font_2xs, t.text_primary);
+        ui_text_nowrap(clay, "Ag", FONT_MONO, t.font_2xs, silver.accent);
+        ui_text_nowrap(clay, " = ", FONT_MONO, t.font_2xs, t.text_muted);
+        ui_text_nowrap(clay, "100 ", FONT_MONO, t.font_2xs, t.text_primary);
+        ui_text_nowrap(clay, "Cu", FONT_MONO, t.font_2xs, copper.accent);
+    });
+}
+
+fn render_weight_footer<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    t: &Theme,
+) {
+    ui_row_fit(clay, 0, |clay| {
+        ui_text_nowrap(
+            clay,
+            "Waga monet w Plecaku: ",
+            FONT_SANS,
+            t.font_2xs,
+            t.text_muted,
+        );
+        ui_text_nowrap(clay, "0.005", FONT_SANS_BOLD, t.font_2xs, t.text_secondary);
+        ui_text_nowrap(clay, "/Au · ", FONT_SANS, t.font_2xs, t.text_muted);
+        ui_text_nowrap(clay, "0.004", FONT_SANS_BOLD, t.font_2xs, t.text_secondary);
+        ui_text_nowrap(clay, "/Ag · ", FONT_SANS, t.font_2xs, t.text_muted);
+        ui_text_nowrap(clay, "0.01", FONT_SANS_BOLD, t.font_2xs, t.text_secondary);
+        ui_text_nowrap(clay, "/Cu", FONT_SANS, t.font_2xs, t.text_muted);
+    });
+}
 
 /// Shared `Finanse` bar displayed at the top of both `Przedmioty` and `Sklep`.
 pub fn render_economy_bar<'clay: 'render, 'render>(
@@ -101,105 +172,127 @@ pub fn render_economy_bar<'clay: 'render, 'render>(
     commands_out: &mut Vec<GameCommand>,
 ) {
     let t = ctx.theme;
+    let gold = t.metal_shade(MetalTone::Gold);
     let values = [
         strings.gold.as_str(),
         strings.silver.as_str(),
         strings.copper.as_str(),
     ];
 
-    ui_card(
-        clay,
-        ctx,
-        &CardConfig {
-            meta: Some(ElementMeta::new("economy-bar", "region")),
-            ..CardConfig::new("economy-bar-el")
-        },
-        |clay, ctx| {
-            ui_section_header(
-                clay,
-                ctx,
-                &SectionHeaderConfig {
-                    id: "eco-hdr",
-                    title: "FINANSE",
-                    subtitle: None,
-                    badge: Some(("1 Au = 10 Ag = 100 Cu", Tone::Neutral)),
-                    tone: Some(Tone::Amber),
-                },
-            );
+    let outer_id = clay.id("economy-bar-el");
+    ctx.register_meta(outer_id, Some(ElementMeta::new("economy-bar", "region")));
 
+    let mut outer = Declaration::new();
+    outer
+        .id(outer_id)
+        .layout()
+        .width(grow!())
+        .direction(LayoutDirection::TopToBottom)
+        .end()
+        .corner_radius()
+        .all(t.radius_lg)
+        .end()
+        .border()
+        .color(t.coin_card_border)
+        .all_directions(t.border_thin)
+        .end()
+        .background_color(t.coin_panel_bg);
+
+    clay.with(&outer, |clay| {
+        let mut header = Declaration::new();
+        header
+            .id(clay.id("eco-hdr"))
+            .layout()
+            .width(grow!())
+            .padding(Padding::new(
+                t.space_lg,
+                t.space_lg,
+                t.space_md,
+                t.space_md,
+            ))
+            .child_gap(t.space_sm)
+            .child_alignment(align_left_center())
+            .direction(LayoutDirection::LeftToRight)
+            .end();
+
+        clay.with(&header, |clay| {
+            ui_grow(clay, |clay| {
+                ui_row_fit(clay, t.space_sm, |clay| {
+                    ui_icon(
+                        clay,
+                        ctx,
+                        "eco-hdr-ico",
+                        1,
+                        IconId::Coins,
+                        f32::from(t.font_lg),
+                        gold.accent,
+                    );
+                    ui_text_nowrap(clay, "FINANSE", FONT_SANS_BOLD, t.font_md, gold.label);
+                });
+            });
+            render_conversion_badge(clay, t);
+        });
+
+        ui_hairline(clay, ctx);
+
+        let mut body = Declaration::new();
+        body.layout()
+            .width(grow!())
+            .padding(Padding::new(
+                t.space_lg,
+                t.space_lg,
+                t.space_md,
+                t.space_md,
+            ))
+            .child_gap(t.space_md)
+            .direction(LayoutDirection::TopToBottom)
+            .end();
+
+        clay.with(&body, |clay| {
             ui_row_center(clay, t.space_md, |clay| {
                 for (idx, meta) in COIN_SLOTS.iter().enumerate() {
-                    let pal = t.palette(meta.tone);
-                    let mut tile = Declaration::new();
-                    tile.id(clay.id(meta.card_id))
-                        .layout()
-                        .width(grow!())
-                        .padding(Padding::new(t.space_md, t.space_md, t.space_sm, t.space_sm))
-                        .child_gap(t.space_xs)
-                        .child_alignment(Alignment::new(
-                            LayoutAlignmentX::Center,
-                            LayoutAlignmentY::Center,
-                        ))
-                        .direction(LayoutDirection::TopToBottom)
-                        .end()
-                        .border()
-                        .color(pal.border)
-                        .all_directions(t.border_thin)
-                        .end()
-                        .background_color(pal.bg_subtle);
-
                     let current = engine.wallet.get(meta.coin);
-                    let val_text = values[idx];
-
-                    clay.with(&tile, |clay| {
-                        ui_row_center(clay, t.space_xs, |clay| {
-                            ui_text_nowrap(clay, meta.label, FONT_SANS_BOLD, t.font_xs, pal.text);
-                            ui_text_nowrap(clay, meta.symbol, FONT_MONO, t.font_2xs, t.text_muted);
-                        });
-
-                        let act = ui_stepper(
-                            clay,
-                            ctx,
-                            &StepperConfig {
-                                id: meta.stepper_id,
-                                value_text: val_text,
-                                editable: true,
-                                can_decrement: current > 0,
-                                can_increment: current < u32::MAX,
-                                disabled: false,
-                                size: StepperSize::Md,
-                                tone: meta.tone,
-                                dec_meta: Some(ElementMeta::new(meta.dec_id, "button")),
-                                val_meta: Some(ElementMeta::new(meta.val_id, "spinbutton")),
-                                inc_meta: Some(ElementMeta::new(meta.inc_id, "button")),
-                            },
-                        );
-                        match act {
-                            StepperAction::Decrement => {
-                                commands_out.push(GameCommand::ModifyCoin {
-                                    coin: meta.coin,
-                                    delta: -1,
-                                });
-                            }
-                            StepperAction::Increment => {
-                                commands_out.push(GameCommand::ModifyCoin {
-                                    coin: meta.coin,
-                                    delta: 1,
-                                });
-                            }
-                            StepperAction::None | StepperAction::FocusInput => {}
+                    let act = ui_counter_tile(
+                        clay,
+                        ctx,
+                        &CounterTileConfig {
+                            card_id: meta.card_id,
+                            field_id: meta.stepper_id,
+                            symbol: meta.symbol,
+                            label: meta.label,
+                            value_text: values[idx],
+                            metal: meta.metal,
+                            can_decrement: current > 0,
+                            can_increment: current < u32::MAX,
+                            editable: true,
+                            disabled: false,
+                            dec_id: meta.dec_id,
+                            val_id: meta.val_id,
+                            inc_id: meta.inc_id,
+                            dec_meta: Some(ElementMeta::new(meta.dec_id, "button")),
+                            val_meta: Some(ElementMeta::new(meta.val_id, "spinbutton")),
+                            inc_meta: Some(ElementMeta::new(meta.inc_id, "button")),
+                        },
+                    );
+                    match act {
+                        StepperAction::Decrement => {
+                            commands_out.push(GameCommand::ModifyCoin {
+                                coin: meta.coin,
+                                delta: -1,
+                            });
                         }
-                    });
+                        StepperAction::Increment => {
+                            commands_out.push(GameCommand::ModifyCoin {
+                                coin: meta.coin,
+                                delta: 1,
+                            });
+                        }
+                        StepperAction::None | StepperAction::FocusInput => {}
+                    }
                 }
             });
 
-            ui_text(
-                clay,
-                "Waga monet w Plecaku: 0.005/Au · 0.004/Ag · 0.01/Cu",
-                FONT_SANS,
-                t.font_2xs,
-                t.text_muted,
-            );
-        },
-    );
+            render_weight_footer(clay, t);
+        });
+    });
 }
