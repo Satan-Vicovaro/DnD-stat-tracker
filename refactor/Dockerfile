@@ -24,6 +24,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 
 WORKDIR /app
 COPY --from=builder /src/target/release/app-server /app/app-server
+COPY --from=builder /src/target/release/migrate_legacy /app/migrate_legacy
 COPY --from=builder /src/web /app/web
 
 RUN mkdir -p /app/data

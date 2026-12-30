@@ -788,6 +788,15 @@ impl Database {
         Self::load_wagon_from_conn(&conn)
     }
 
+    /// Atomically replace the shared Wagon state (used by migration / admin import scripts).
+    pub fn replace_wagon(&self, wagon: &WagonState) -> Result<(), DbError> {
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction()?;
+        Self::save_wagon_in_tx(&tx, wagon)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     fn save_character_in_tx(
         tx: &rusqlite::Transaction<'_>,
         account_id: i64,

@@ -730,3 +730,76 @@ async fn security_login_rate_limit_ws_origin_and_payload_cap() {
     server_handle.abort();
     let _ = std::fs::remove_file(db_path);
 }
+
+#[test]
+fn migrate_legacy_imports_characters_custom_items_and_wagon() {
+    use app_server::migrate::{
+        LegacyCharacterExport, LegacyItem, convert_legacy_wagon, import_character_into_db,
+    };
+
+    let db_path = temp_db_path("migrate_legacy");
+    let db = Database::open(&db_path).unwrap();
+
+    let imports_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../imports");
+    let khorak_raw = std::fs::read_to_string(imports_dir.join("khorak.json")).unwrap();
+    let mansza_raw = std::fs::read_to_string(imports_dir.join("mansza.json")).unwrap();
+    let wagon_raw = std::fs::read_to_string(imports_dir.join("wagon.json")).unwrap();
+
+    let khorak: LegacyCharacterExport = serde_json::from_str(&khorak_raw).unwrap();
+    let mansza: LegacyCharacterExport = serde_json::from_str(&mansza_raw).unwrap();
+    let wagon_items: Vec<LegacyItem> = serde_json::from_str(&wagon_raw).unwrap();
+
+    let (k_id, created, k_rep) =
+        import_character_into_db(&db, "khorak", "temp_pass_123", &khorak).unwrap();
+    assert!(created);
+    assert!(k_rep.warnings.is_empty(), "warnings: {:?}", k_rep.warnings);
+    assert_eq!(k_rep.items_migrated, 20);
+    assert_eq!(k_rep.status_effects_migrated, 7);
+
+    let (_, k_engine, _) = db.load_character(k_id).unwrap();
+    assert_eq!(k_engine.character.name, "Khorak");
+    assert_eq!(k_engine.character.level, 8);
+    assert_eq!(k_engine.wallet.silver, 353);
+    assert_eq!(k_engine.combat_snapshot().base_current_hp, 28);
+    assert_eq!(k_engine.combat_snapshot().current_mana, 10);
+    let greatsword = k_engine
+        .inventory
+        .iter()
+        .find(|i| i.name == "DOJEBANY Miecz dwuręczny")
+        .unwrap();
+    assert_eq!(greatsword.actions.len(), 6);
+    let staff = k_engine
+        .inventory
+        .iter()
+        .find(|i| i.name == "kostur operacyjny")
+        .unwrap();
+    assert_eq!(staff.actions.len(), 4);
+
+    let (m_id, created, m_rep) =
+        import_character_into_db(&db, "mansza", "temp_pass_123", &mansza).unwrap();
+    assert!(created);
+    assert!(m_rep.warnings.is_empty(), "warnings: {:?}", m_rep.warnings);
+    assert_eq!(m_rep.items_migrated, 16);
+    let (_, m_engine, _) = db.load_character(m_id).unwrap();
+    assert_eq!(m_engine.armor_snapshot().armor_current_hp, 26);
+    assert_eq!(m_engine.armor_snapshot().armor_max_hp, 30);
+    let morningstar = m_engine
+        .inventory
+        .iter()
+        .find(|i| i.name == "Morning star dwuręczny złoty")
+        .unwrap();
+    assert_eq!(morningstar.actions.len(), 4);
+
+    let wagon = convert_legacy_wagon(&wagon_items);
+    db.replace_wagon(&wagon).unwrap();
+    let loaded_wagon = db.load_wagon().unwrap();
+    assert_eq!(loaded_wagon.items.len(), 13);
+    assert!(
+        loaded_wagon
+            .items
+            .iter()
+            .any(|i| i.name == "Narzędzia lekkie zbroje" && i.repair_kit_silver == Some(200))
+    );
+
+    let _ = std::fs::remove_file(db_path);
+}

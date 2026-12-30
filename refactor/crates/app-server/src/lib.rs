@@ -3,6 +3,7 @@
 
 pub mod db;
 pub mod hub;
+pub mod migrate;
 pub mod routes;
 
 pub use db::Database;
