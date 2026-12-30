@@ -4,7 +4,7 @@ use ui_kit::{
     context::{ElementMeta, UiContext},
     dice::{
         DieShape, DieTokenView, DieTone, RollEntryView, RollFeedDockConfig, RollFeedDockOutcome,
-        ui_roll_feed_dock,
+        ui_roll_feed_panel,
     },
     layout::ScrollState,
 };
@@ -36,6 +36,7 @@ const ROLL_ITEM_META_IDS: [&str; 20] = [
 pub struct RollFeedUiState {
     pub rolls: Vec<RollEntry>,
     pub collapsed: bool,
+    user_toggled: bool,
     pub scroll: ScrollState,
     pub scroll_to_bottom: bool,
     pub pending_outcome: RollFeedDockOutcome,
@@ -43,8 +44,12 @@ pub struct RollFeedUiState {
 
 impl RollFeedUiState {
     pub fn set_rolls(&mut self, rolls: Vec<RollEntry>) {
+        let was_empty = self.rolls.is_empty();
         let changed = self.rolls != rolls;
         self.rolls = rolls;
+        if was_empty && !self.rolls.is_empty() && !self.user_toggled {
+            self.collapsed = false;
+        }
         if changed && !self.collapsed {
             self.scroll_to_bottom = true;
         }
@@ -52,6 +57,7 @@ impl RollFeedUiState {
 
     pub fn toggle_collapsed(&mut self) {
         self.collapsed = !self.collapsed;
+        self.user_toggled = true;
         if !self.collapsed {
             self.scroll_to_bottom = true;
         }
@@ -149,13 +155,10 @@ pub fn render_roll_feed_dock<'clay: 'render, 'render>(
     clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
     ctx: &mut UiContext<'render>,
     collapsed: bool,
+    max_height: Option<f32>,
     scroll: &mut ScrollState,
     strings: &'render RollFeedStrings,
 ) -> RollFeedDockOutcome {
-    if strings.entries.is_empty() {
-        return RollFeedDockOutcome::default();
-    }
-
     let dice_views: Vec<Vec<DieTokenView<'render>>> = strings
         .entries
         .iter()
@@ -193,13 +196,16 @@ pub fn render_roll_feed_dock<'clay: 'render, 'render>(
     let cfg = RollFeedDockConfig {
         id: "app-roll-feed-dock",
         scroll_id: "app-roll-feed-scroll",
+        card_id_prefix: "app-roll-feed-card",
         title: "Rzuty (Roll20)",
         count_badge: strings.count_badge.as_str(),
+        empty_text: "Czekam na rzuty z Roll20…",
         entries: entry_views.as_slice(),
         collapsed,
+        max_height,
         header_meta: Some(ElementMeta::new("roll-feed-header", "button")),
         list_meta: Some(ElementMeta::new("roll-feed-list", "region")),
     };
 
-    ui_roll_feed_dock(clay, ctx, scroll, &cfg)
+    ui_roll_feed_panel(clay, ctx, scroll, &cfg)
 }

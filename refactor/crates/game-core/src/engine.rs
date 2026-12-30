@@ -163,6 +163,11 @@ pub enum GameCommand {
     RepairFullArmorWithKit {
         kit_id: u64,
     },
+    /// Repair `hp_amount` armor HP (clamped to current damage) using silver from `kit_id`.
+    RepairArmorWithKit {
+        kit_id: u64,
+        hp_amount: i32,
+    },
     // --- Custom inventory categories & Stash limit ---
     CreateCustomCategory {
         name: String,
@@ -994,6 +999,47 @@ impl GameEngine {
                     });
                 }
                 self.armor_damage_taken = 0;
+                events.push(DomainEvent::ArmorRepaired {
+                    silver_cost: cost,
+                    kit_id: Some(kit_id),
+                });
+                Ok(events)
+            }
+            GameCommand::RepairArmorWithKit { kit_id, hp_amount } => {
+                let snap = self.armor_snapshot();
+                if snap.armor_damage_taken <= 0 || snap.armor_max_hp <= 0 {
+                    return Err(GameError::ArmorNotDamaged);
+                }
+                let repaired_hp = hp_amount.clamp(0, snap.armor_damage_taken);
+                if repaired_hp <= 0 {
+                    return Err(GameError::InvalidQuantity);
+                }
+                let cost_per_hp = (1 + snap.total_reduction).max(1) as u32;
+                let cost = (repaired_hp as u32).saturating_mul(cost_per_hp);
+                let Some(pos) = self.inventory.iter().position(|i| i.id == kit_id) else {
+                    return Err(GameError::ItemNotFound { id: kit_id });
+                };
+                let Some(available) = self.inventory[pos].repair_kit_silver else {
+                    return Err(GameError::NotARepairKit { id: kit_id });
+                };
+                if available < cost {
+                    return Err(GameError::InsufficientRepairKitSilver {
+                        available,
+                        required: cost,
+                    });
+                }
+                let remaining = available - cost;
+                let mut events = Vec::new();
+                if remaining == 0 {
+                    self.inventory.remove(pos);
+                    events.push(DomainEvent::ItemRemoved { id: kit_id });
+                } else {
+                    self.inventory[pos].repair_kit_silver = Some(remaining);
+                    events.push(DomainEvent::ItemUpdated {
+                        item: self.inventory[pos].clone(),
+                    });
+                }
+                self.armor_damage_taken = (self.armor_damage_taken - repaired_hp).max(0);
                 events.push(DomainEvent::ArmorRepaired {
                     silver_cost: cost,
                     kit_id: Some(kit_id),

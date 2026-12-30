@@ -5,9 +5,9 @@ use clay_layout::{
 use ui_kit::{
     context::{ElementMeta, OverlayKind, UiContext},
     controls::{
-        ButtonConfig, ButtonSize, ButtonStyle, CheckboxConfig, ChoiceOption, SliderConfig,
-        SliderState, ToggleConfig, ToggleState, ui_button, ui_checkbox, ui_radio_group,
-        ui_segmented_control, ui_slider, ui_toggle,
+        BudgetSliderConfig, ButtonConfig, ButtonSize, ButtonStyle, CheckboxConfig, ChoiceOption,
+        SliderConfig, SliderState, ToggleConfig, ToggleState, ui_budget_slider, ui_button,
+        ui_checkbox, ui_radio_group, ui_segmented_control, ui_slider, ui_toggle,
     },
     dice::{DieShape, DieTokenView, DieTone, RollEntryView, ui_roll_entry_card},
     display::{
@@ -337,6 +337,24 @@ fn render_controls_card<'clay: 'render, 'render>(
                         tone: Tone::Emerald,
                         disabled: false,
                         meta: Some(ElementMeta::new("gal-slider", "slider")),
+                    },
+                    &mut widgets.slider,
+                );
+                ui_budget_slider(
+                    clay,
+                    ctx,
+                    &BudgetSliderConfig {
+                        track_id: "gal-budget-track",
+                        fill_id: "gal-budget-fill",
+                        width: fixed!(SLIDER_W),
+                        spend_label: "Koszt: 50 Ag",
+                        spend_short: "50 Ag",
+                        keep_label: "Zostanie: 50 Ag",
+                        keep_short: "50 Ag",
+                        spend_tone: Tone::Amber,
+                        keep_tone: Tone::Sky,
+                        disabled: false,
+                        meta: Some(ElementMeta::new("gal-budget-track", "slider")),
                     },
                     &mut widgets.slider,
                 );

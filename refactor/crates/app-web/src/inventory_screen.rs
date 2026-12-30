@@ -14,11 +14,11 @@ use game_core::{
 use ui_kit::{
     context::{ElementMeta, UiContext},
     controls::{
-        ButtonConfig, ButtonSize, ButtonStyle, CheckboxConfig, ChoiceOption, SliderConfig,
-        SliderState, ui_button, ui_checkbox, ui_slider,
+        BudgetSliderConfig, ButtonConfig, ButtonSize, ButtonStyle, CheckboxConfig, ChoiceOption,
+        SliderConfig, SliderState, ui_budget_slider, ui_button, ui_checkbox, ui_slider,
     },
     display::{ChipStyle, ProgressBarConfig, ui_chip, ui_progress_bar},
-    icons::IconId,
+    icons::{IconId, ui_icon},
     inputs::{
         AutoTextAreaConfig, SelectConfig, SelectState, StepperAction, StepperConfig, StepperSize,
         TextInputConfig, ui_auto_text_area, ui_select, ui_stepper, ui_text_input,
@@ -122,6 +122,11 @@ static_id_table!(INV_WAGON_MV_IDS, "inv-wmv-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
 static_id_table!(INV_SPLIT_IDS, "inv-split-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63);
 static_id_table!(INV_MERGE_IDS, "inv-merge-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63);
 static_id_table!(INV_USE_IDS, "inv-use-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63);
+static_id_table!(INV_HEAL_IN_IDS, "inv-heal-in-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63);
+
+pub fn parse_heal_input_field(field_id: &str) -> Option<usize> {
+    INV_HEAL_IN_IDS.iter().position(|&id| id == field_id)
+}
 static_id_table!(INV_EDIT_IDS, "inv-edit-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63);
 static_id_table!(INV_DEL_IDS, "inv-del-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63);
 static_id_table!(INV_ARMOR_TBL_IDS, "inv-atbl-", 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63);
@@ -276,6 +281,63 @@ fn modifier_value_label(m: &Modifier) -> String {
             format!("{sign}{}", format_compact_f64(m.value))
         }
         ModifierOp::Mult => format!("×{}", format_compact_f64(m.value)),
+    }
+}
+
+/// How an inventory item's `Użyj` control behaves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UseItemKind {
+    None,
+    RepairKit,
+    /// Dynamic heal with an inline numeric HP input next to `Użyj` (e.g. `Opatrunek`).
+    HealWithInput,
+    /// Restores half of max HP automatically (e.g. `Leki`).
+    HealHalfMaxHp,
+    /// Ordinary consumable / supply (decrements use/quantity and shows confirmation toast).
+    GenericConsumable,
+}
+
+/// Interactive state for the Repair Kit modal (`Zestaw naprawczy` with slider).
+#[derive(Debug, Clone, Default)]
+pub struct RepairModalState {
+    pub open: bool,
+    pub kit_id: u64,
+    pub kit_name: String,
+    pub kit_silver: u32,
+    pub armor_current_hp: i32,
+    pub armor_max_hp: i32,
+    pub armor_damage_taken: i32,
+    pub cost_per_hp: u32,
+    pub max_repairable_hp: i32,
+    pub repair_hp: i32,
+    pub slider: SliderState,
+}
+
+impl RepairModalState {
+    pub fn open_for(&mut self, item: &InventoryItem, armor: &game_core::ArmorSnapshot) {
+        let kit_silver = item.repair_kit_silver.unwrap_or(0);
+        let cost_per_hp = (1 + armor.total_reduction).max(1) as u32;
+        let max_by_silver = (kit_silver / cost_per_hp) as i32;
+        let max_repairable_hp = armor.armor_damage_taken.min(max_by_silver).max(0);
+        self.open = true;
+        self.kit_id = item.id;
+        self.kit_name = item.name.clone();
+        self.kit_silver = kit_silver;
+        self.armor_current_hp = armor.armor_current_hp;
+        self.armor_max_hp = armor.armor_max_hp;
+        self.armor_damage_taken = armor.armor_damage_taken;
+        self.cost_per_hp = cost_per_hp;
+        self.max_repairable_hp = max_repairable_hp;
+        self.repair_hp = max_repairable_hp;
+        self.slider = SliderState::new(1.0);
+    }
+
+    pub fn close(&mut self) {
+        self.open = false;
+    }
+
+    pub fn silver_cost(&self) -> u32 {
+        (self.repair_hp.max(0) as u32).saturating_mul(self.cost_per_hp)
     }
 }
 
@@ -880,8 +942,10 @@ pub struct InventoryDragState {
 pub struct InventoryScreenState {
     pub expanded_item_ids: BTreeSet<u64>,
     pub expanded_wagon_ids: BTreeSet<u64>,
+    pub heal_drafts: std::collections::BTreeMap<u64, String>,
     pub drag: Option<InventoryDragState>,
     pub split_modal: SplitModalState,
+    pub repair_modal: RepairModalState,
     pub cat_modal: CategoryModalState,
     pub item_modal: ItemEditorModalState,
     pub actions: Vec<InventoryUiAction>,
@@ -889,7 +953,10 @@ pub struct InventoryScreenState {
 
 impl InventoryScreenState {
     pub fn any_modal_open(&self) -> bool {
-        self.split_modal.open || self.cat_modal.open || self.item_modal.open
+        self.split_modal.open
+            || self.repair_modal.open
+            || self.cat_modal.open
+            || self.item_modal.open
     }
 
     pub fn handle_text_input(&mut self, field_id: &str, text: &str) -> bool {
@@ -998,6 +1065,15 @@ pub enum InventoryUiAction {
     CloseSplitModal,
     SetSplitAmount(u32),
     ConfirmSplit,
+    UseConsumable {
+        id: u64,
+        is_wagon: bool,
+        kind: UseItemKind,
+    },
+    OpenRepairModal(u64),
+    CloseRepairModal,
+    SetRepairHp(i32),
+    ConfirmRepairModal,
     OpenCreateCategoryModal,
     OpenRenameCategoryModal(u64),
     OpenLimitModal(ItemLocation),
@@ -1045,8 +1121,8 @@ struct FormattedInvCard {
     is_worn: bool,
     can_split: bool,
     merge_target_peer: Option<u64>,
-    is_consumable: bool,
-    is_repair_kit: bool,
+    use_kind: UseItemKind,
+    heal_draft: String,
 }
 
 struct FormattedSection {
@@ -1073,25 +1149,50 @@ struct FormattedDraftMod {
 #[derive(Default)]
 pub struct InventoryScreenStrings {
     pub economy: EconomyBarStrings,
-    armor_slots_badge: String,
-    armor_hp_summary: String,
-    armor_damaged: bool,
-    armor_repair_btn_label: String,
-    pockets_badge: Option<(String, Tone)>,
+    pub heal_input_map: Vec<Option<u64>>,
     worn_items: Vec<FormattedInvCard>,
     sections: Vec<FormattedSection>,
     split_keep_label: String,
     split_new_label: String,
     split_amount_text: String,
+    repair_subtitle: String,
+    repair_hero_hp: String,
+    repair_spend_label: String,
+    repair_spend_short: String,
+    repair_keep_label: String,
+    repair_keep_short: String,
+    repair_amount_text: String,
+    repair_too_low_msg: String,
     item_draft_mods: Vec<FormattedDraftMod>,
     item_draft_actions: Vec<String>,
     drag_ghost_label: String,
+}
+
+fn classify_use_kind(item: &InventoryItem) -> UseItemKind {
+    if item.is_repair_kit() {
+        return UseItemKind::RepairKit;
+    }
+    let Some(spec) = item.consumable else {
+        return UseItemKind::None;
+    };
+    match spec.effect {
+        game_core::ConsumableEffect::DynamicHeal => {
+            if item.template_id.as_deref() == Some("cons-leki") {
+                UseItemKind::HealHalfMaxHp
+            } else {
+                UseItemKind::HealWithInput
+            }
+        }
+        game_core::ConsumableEffect::FixedHeal { .. }
+        | game_core::ConsumableEffect::GenericUse => UseItemKind::GenericConsumable,
+    }
 }
 
 fn build_card(
     item: &InventoryItem,
     merge_target_peer: Option<u64>,
     slot_idx: usize,
+    ui: &InventoryScreenState,
 ) -> FormattedInvCard {
     let qty_badge = if let Some(silver) = item.repair_kit_silver {
         format!("{silver} Ag")
@@ -1155,38 +1256,19 @@ fn build_card(
         is_worn: item.location == ItemLocation::Worn,
         can_split: item.can_split(),
         merge_target_peer,
-        is_consumable: item.consumable.is_some(),
-        is_repair_kit: item.is_repair_kit(),
+        use_kind: classify_use_kind(item),
+        heal_draft: ui.heal_drafts.get(&item.id).cloned().unwrap_or_default(),
     }
 }
 
 impl InventoryScreenStrings {
     pub fn rebuild(&mut self, engine: &GameEngine, wagon: &WagonState, ui: &InventoryScreenState) {
         self.economy.rebuild(engine);
-        let armor = engine.armor_snapshot();
         let spaces = engine.inventory_spaces();
-
-        self.armor_slots_badge = format!("Zbroja: {} / {}", armor.worn_slots, armor.max_slots);
-        self.armor_hp_summary = format!(
-            "Pula HP: {} / {} · Redukcja: {} · Naprawa: {} Ag",
-            armor.armor_current_hp,
-            armor.armor_max_hp,
-            armor.total_reduction,
-            armor.full_repair_cost_silver
-        );
-        self.armor_damaged = armor.armor_damage_taken > 0;
-        self.armor_repair_btn_label =
-            format!("Napraw zbroję ({} Ag)", armor.full_repair_cost_silver);
-
-        self.pockets_badge = if spaces.pockets_in_quick {
-            Some(("Kieszenie: +5 Podręczne".to_string(), Tone::Teal))
-        } else if spaces.pockets_in_backpack {
-            Some(("Kieszenie: +5 Plecak (w zbroi)".to_string(), Tone::Amber))
-        } else {
-            None
-        };
+        self.heal_input_map.clear();
 
         let mut next_slot = 0usize;
+        let heal_map = &mut self.heal_input_map;
         let mut collect_loc = |loc: ItemLocation| -> Vec<FormattedInvCard> {
             let mut out = Vec::new();
             for item in engine.inventory.iter().filter(|i| i.location == loc) {
@@ -1194,7 +1276,8 @@ impl InventoryScreenStrings {
                     break;
                 }
                 let peer = engine.mergeable_peer_ids(item.id).first().copied();
-                out.push(build_card(item, peer, next_slot));
+                heal_map.push(Some(item.id));
+                out.push(build_card(item, peer, next_slot, ui));
                 next_slot += 1;
             }
             out
@@ -1328,7 +1411,8 @@ impl InventoryScreenStrings {
                 break;
             }
             let peer = wagon.first_merge_target(item.id);
-            wagon_cards.push(build_card(item, peer, next_slot));
+            self.heal_input_map.push(None);
+            wagon_cards.push(build_card(item, peer, next_slot, ui));
             next_slot += 1;
         }
         self.sections.push(make_section(
@@ -1361,6 +1445,23 @@ impl InventoryScreenStrings {
             self.split_keep_label = format!("Zostaje: {keep} szt.");
             self.split_new_label = format!("Nowy stos: {} szt.", sm.split_amount);
         }
+
+        // Repair Kit modal labels (concise, zero repeated numbers)
+        let rm = &ui.repair_modal;
+        let cost = rm.silver_cost();
+        let remaining_silver = rm.kit_silver.saturating_sub(cost);
+        let after_hp = (rm.armor_current_hp + rm.repair_hp).min(rm.armor_max_hp);
+        self.repair_subtitle = format!("Stawka: {} Ag / HP", rm.cost_per_hp);
+        self.repair_hero_hp = format!("{} → {after_hp} / {} HP", rm.armor_current_hp, rm.armor_max_hp);
+        self.repair_spend_label = format!("Koszt: {cost} Ag");
+        self.repair_spend_short = format!("{cost} Ag");
+        self.repair_keep_label = format!("Zostanie: {remaining_silver} Ag");
+        self.repair_keep_short = format!("{remaining_silver} Ag");
+        self.repair_amount_text = format!("+{} HP", rm.repair_hp);
+        self.repair_too_low_msg = format!(
+            "Za mało srebra w zestawie (wymagane min. {} Ag).",
+            rm.cost_per_hp
+        );
 
         self.item_draft_mods = ui
             .item_modal
@@ -1700,53 +1801,17 @@ fn render_worn_section<'clay: 'render, 'render>(
         .background_color(t.bg_panel);
 
     clay.with(&card, |clay| {
-        ui_row_center(clay, t.space_sm, |clay| {
-            ui_grow(clay, |clay| {
-                ui_section_header(
-                    clay,
-                    ctx,
-                    &SectionHeaderConfig {
-                        id: "inv-worn-hdr",
-                        title: "NA SOBIE",
-                        subtitle: None,
-                        badge: Some((strings.armor_slots_badge.as_str(), Tone::Sky)),
-                        tone: Some(Tone::Sky),
-                    },
-                );
-            });
-            if strings.armor_damaged
-                && ui_button(
-                    clay,
-                    ctx,
-                    &ButtonConfig {
-                        style: ButtonStyle::Solid(Tone::Emerald),
-                        size: ButtonSize::Sm,
-                        meta: Some(ElementMeta::new("inv-repair-coins-btn", "button")),
-                        ..ButtonConfig::new(
-                            "inv-repair-coins-btn",
-                            strings.armor_repair_btn_label.as_str(),
-                        )
-                    },
-                )
-            {
-                actions_out.push(InventoryUiAction::Command(
-                    GameCommand::RepairFullArmorWithCoins,
-                ));
-            }
-        });
-
-        ui_row_center(clay, t.space_sm, |clay| {
-            ui_text_nowrap(
-                clay,
-                strings.armor_hp_summary.as_str(),
-                FONT_MONO,
-                t.font_xs,
-                t.text_secondary,
-            );
-            if let Some((badge, tone)) = &strings.pockets_badge {
-                ui_chip(clay, ctx, badge.as_str(), *tone, ChipStyle::Subtle);
-            }
-        });
+        ui_section_header(
+            clay,
+            ctx,
+            &SectionHeaderConfig {
+                id: "inv-worn-hdr",
+                title: "NA SOBIE",
+                subtitle: None,
+                badge: None,
+                tone: Some(Tone::Sky),
+            },
+        );
 
         if strings.worn_items.is_empty() {
             ui_text(clay, "Pusto", FONT_SANS, t.font_xs, t.text_muted);
@@ -2074,7 +2139,6 @@ fn render_item_options_column<'clay: 'render, 'render>(
     clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
     ctx: &mut UiContext<'render>,
     card: &'render FormattedInvCard,
-    armor_damaged: bool,
     actions_out: &mut Vec<InventoryUiAction>,
 ) {
     let t = ctx.theme;
@@ -2146,54 +2210,68 @@ fn render_item_options_column<'clay: 'render, 'render>(
                     }));
                 }
             }
+        }
 
-            if !card.is_worn {
+        match card.use_kind {
+            UseItemKind::RepairKit if !is_wagon => {
                 has_gameplay_actions = true;
                 if render_item_option_btn(
                     clay,
                     ctx,
-                    INV_WAGON_MV_IDS[card.slot_idx],
-                    "Do Wozu",
-                    ButtonStyle::Subtle(Tone::Amber),
+                    INV_USE_IDS[card.slot_idx],
+                    "Użyj",
+                    ButtonStyle::Solid(Tone::Emerald),
                 ) {
-                    actions_out.push(InventoryUiAction::DepositToWagon(card.id));
+                    actions_out.push(InventoryUiAction::OpenRepairModal(card.id));
                 }
             }
-        }
-
-        if !is_wagon && card.is_repair_kit && armor_damaged {
-            has_gameplay_actions = true;
-            if render_item_option_btn(
-                clay,
-                ctx,
-                INV_USE_IDS[card.slot_idx],
-                "Napraw zbroję",
-                ButtonStyle::Solid(Tone::Amber),
-            ) {
-                actions_out.push(InventoryUiAction::Command(
-                    GameCommand::RepairFullArmorWithKit { kit_id: card.id },
-                ));
+            UseItemKind::HealWithInput if !is_wagon => {
+                has_gameplay_actions = true;
+                ui_row_center(clay, t.space_2xs, |clay| {
+                    ui_grow(clay, |clay| {
+                        if render_item_option_btn(
+                            clay,
+                            ctx,
+                            INV_USE_IDS[card.slot_idx],
+                            "Użyj",
+                            ButtonStyle::Solid(Tone::Emerald),
+                        ) {
+                            actions_out.push(InventoryUiAction::UseConsumable {
+                                id: card.id,
+                                is_wagon: false,
+                                kind: UseItemKind::HealWithInput,
+                            });
+                        }
+                    });
+                    let mut in_cfg = TextInputConfig::new(
+                        INV_HEAL_IN_IDS[card.slot_idx],
+                        card.heal_draft.as_str(),
+                        "HP",
+                    );
+                    in_cfg.width = fixed!(54.0);
+                    in_cfg.height = Some(t.toolbar_control_h.min(30.0));
+                    in_cfg.kind = ui_kit::context::OverlayKind::Number;
+                    in_cfg.meta = Some(ElementMeta::new(INV_HEAL_IN_IDS[card.slot_idx], "textbox"));
+                    ui_text_input(clay, ctx, &in_cfg);
+                });
             }
-        } else if card.is_consumable {
-            has_gameplay_actions = true;
-            if render_item_option_btn(
-                clay,
-                ctx,
-                INV_USE_IDS[card.slot_idx],
-                "Użyj",
-                ButtonStyle::Solid(Tone::Emerald),
-            ) {
-                if is_wagon {
-                    actions_out.push(InventoryUiAction::WagonCommand(WagonCommand::UseItem {
+            UseItemKind::HealHalfMaxHp | UseItemKind::GenericConsumable | UseItemKind::HealWithInput => {
+                has_gameplay_actions = true;
+                if render_item_option_btn(
+                    clay,
+                    ctx,
+                    INV_USE_IDS[card.slot_idx],
+                    "Użyj",
+                    ButtonStyle::Solid(Tone::Emerald),
+                ) {
+                    actions_out.push(InventoryUiAction::UseConsumable {
                         id: card.id,
-                    }));
-                } else {
-                    actions_out.push(InventoryUiAction::Command(GameCommand::UseItem {
-                        id: card.id,
-                        heal_override: None,
-                    }));
+                        is_wagon,
+                        kind: card.use_kind,
+                    });
                 }
             }
+            UseItemKind::None | UseItemKind::RepairKit => {}
         }
 
         if card.can_split {
@@ -2333,7 +2411,7 @@ fn render_item_card<'clay: 'render, 'render>(
     ctx: &mut UiContext<'render>,
     card: &'render FormattedInvCard,
     ui: &'render InventoryScreenState,
-    strings: &'render InventoryScreenStrings,
+    _strings: &'render InventoryScreenStrings,
     tracker: &mut DragHoverTracker<'render>,
     actions_out: &mut Vec<InventoryUiAction>,
 ) {
@@ -2438,7 +2516,7 @@ fn render_item_card<'clay: 'render, 'render>(
             let t = ctx.theme;
             // Split layout: all options on the left, weapon cards + description & modifiers on the right
             ui_row(clay, t.space_md, |clay| {
-                render_item_options_column(clay, ctx, card, strings.armor_damaged, actions_out);
+                render_item_options_column(clay, ctx, card, actions_out);
                 render_item_details_column(clay, ctx, card);
             });
         },
@@ -2463,12 +2541,197 @@ pub fn render_inventory_modals<'clay: 'render, 'render>(
     ui: &'render InventoryScreenState,
     strings: &'render InventoryScreenStrings,
     split_slider: &mut SliderState,
+    repair_slider: &mut SliderState,
     item_controls: &mut ItemModalControls,
     actions_out: &mut Vec<InventoryUiAction>,
 ) {
     render_split_modal(clay, ctx, ui, strings, split_slider, actions_out);
+    render_repair_modal(clay, ctx, ui, strings, repair_slider, actions_out);
     render_category_modal(clay, ctx, ui, actions_out);
     render_item_editor_modal(clay, ctx, ui, strings, item_controls, actions_out);
+}
+
+fn render_repair_modal<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    ui: &'render InventoryScreenState,
+    strings: &'render InventoryScreenStrings,
+    repair_slider: &mut SliderState,
+    actions_out: &mut Vec<InventoryUiAction>,
+) {
+    let rm = &ui.repair_modal;
+    if !rm.open {
+        return;
+    }
+    let t = ctx.theme;
+    let max_hp = rm.max_repairable_hp;
+
+    let mut body_actions = Vec::new();
+    let mut footer_actions = Vec::new();
+    let dismissed = ui_modal(
+        clay,
+        ctx,
+        &ModalConfig {
+            id: "inv-repair-modal",
+            title: "Napraw pancerz",
+            subtitle: Some(strings.repair_subtitle.as_str()),
+            size: ModalSize::Md,
+            tone: Tone::Emerald,
+            backdrop_meta: Some(ElementMeta::new("inv-repair-backdrop", "presentation")),
+            dialog_meta: Some(ElementMeta::new("inv-repair-dialog", "dialog")),
+            close_meta: Some(ElementMeta::new("inv-repair-close", "button")),
+        },
+        |clay, ctx| {
+            if max_hp <= 0 {
+                ui_text(
+                    clay,
+                    strings.repair_too_low_msg.as_str(),
+                    FONT_SANS,
+                    t.font_sm,
+                    t.palette(Tone::Amber).text,
+                );
+            } else {
+                // Hero armor healing banner (large, distinct visual + integrated stepper)
+                let em = t.palette(Tone::Emerald);
+                let mut hero = Declaration::new();
+                hero.layout()
+                    .width(grow!())
+                    .padding(Padding::new(t.space_lg, t.space_lg, t.space_md, t.space_md))
+                    .child_gap(t.space_md)
+                    .child_alignment(Alignment::new(
+                        LayoutAlignmentX::Left,
+                        LayoutAlignmentY::Center,
+                    ))
+                    .direction(LayoutDirection::LeftToRight)
+                    .end()
+                    .corner_radius()
+                    .all(t.radius_md)
+                    .end()
+                    .border()
+                    .color(em.border)
+                    .all_directions(t.border_thin)
+                    .end()
+                    .background_color(em.bg_subtle);
+                clay.with(&hero, |clay| {
+                    ui_icon(clay, ctx, "inv-repair-ico", 1, IconId::Shield, t.emblem_md, em.text_bright);
+                    ui_grow(clay, |clay| {
+                        ui_col(clay, t.space_3xs, |clay| {
+                            ui_text_nowrap(
+                                clay,
+                                "PANCERZ PO NAPRAWIE",
+                                FONT_SANS_BOLD,
+                                t.font_2xs,
+                                em.text,
+                            );
+                            ui_text_nowrap(
+                                clay,
+                                strings.repair_hero_hp.as_str(),
+                                FONT_SANS_BOLD,
+                                t.font_xl,
+                                t.text_primary,
+                            );
+                        });
+                    });
+
+                    let st_act = ui_stepper(
+                        clay,
+                        ctx,
+                        &StepperConfig {
+                            id: "inv-repair-stepper",
+                            value_text: strings.repair_amount_text.as_str(),
+                            editable: false,
+                            can_decrement: rm.repair_hp > 1,
+                            can_increment: rm.repair_hp < max_hp,
+                            disabled: false,
+                            size: StepperSize::Md,
+                            tone: Tone::Emerald,
+                            dec_meta: Some(ElementMeta::new("inv-repair-dec", "button")),
+                            val_meta: Some(ElementMeta::new("inv-repair-val", "status")),
+                            inc_meta: Some(ElementMeta::new("inv-repair-inc", "button")),
+                        },
+                    );
+                    match st_act {
+                        StepperAction::Decrement => {
+                            body_actions.push(InventoryUiAction::SetRepairHp(
+                                (rm.repair_hp - 1).max(1),
+                            ));
+                        }
+                        StepperAction::Increment => {
+                            body_actions.push(InventoryUiAction::SetRepairHp(
+                                (rm.repair_hp + 1).min(max_hp),
+                            ));
+                        }
+                        StepperAction::None | StepperAction::FocusInput => {}
+                    }
+                });
+
+                if max_hp > 1 {
+                    if !repair_slider.dragging {
+                        repair_slider.value =
+                            ((rm.repair_hp - 1) as f32 / (max_hp - 1) as f32).clamp(0.0, 1.0);
+                    }
+                    let before_val = repair_slider.value;
+                    ui_budget_slider(
+                        clay,
+                        ctx,
+                        &BudgetSliderConfig {
+                            track_id: "inv-repair-slider",
+                            fill_id: "inv-repair-slider-fill",
+                            width: grow!(),
+                            spend_label: strings.repair_spend_label.as_str(),
+                            spend_short: strings.repair_spend_short.as_str(),
+                            keep_label: strings.repair_keep_label.as_str(),
+                            keep_short: strings.repair_keep_short.as_str(),
+                            spend_tone: Tone::Amber,
+                            keep_tone: Tone::Sky,
+                            disabled: false,
+                            meta: Some(ElementMeta::new("inv-repair-slider", "slider")),
+                        },
+                        repair_slider,
+                    );
+                    if (repair_slider.value - before_val).abs() > 1e-4 {
+                        let mapped =
+                            1 + (repair_slider.value * (max_hp - 1) as f32).round() as i32;
+                        body_actions.push(InventoryUiAction::SetRepairHp(mapped.clamp(1, max_hp)));
+                    }
+                }
+            }
+        },
+        |clay, ctx| {
+            if ui_button(
+                clay,
+                ctx,
+                &ButtonConfig {
+                    style: ButtonStyle::Subtle(Tone::Neutral),
+                    size: ButtonSize::Md,
+                    meta: Some(ElementMeta::new("inv-repair-cancel", "button")),
+                    ..ButtonConfig::new("inv-repair-cancel", "Anuluj")
+                },
+            ) {
+                footer_actions.push(InventoryUiAction::CloseRepairModal);
+            }
+            if max_hp > 0
+                && ui_button(
+                    clay,
+                    ctx,
+                    &ButtonConfig {
+                        style: ButtonStyle::Solid(Tone::Emerald),
+                        size: ButtonSize::Md,
+                        meta: Some(ElementMeta::new("inv-repair-confirm", "button")),
+                        ..ButtonConfig::new("inv-repair-confirm", "Napraw")
+                    },
+                )
+            {
+                footer_actions.push(InventoryUiAction::ConfirmRepairModal);
+            }
+        },
+    );
+    actions_out.extend(body_actions);
+    actions_out.extend(footer_actions);
+
+    if dismissed {
+        actions_out.push(InventoryUiAction::CloseRepairModal);
+    }
 }
 
 fn render_split_modal<'clay: 'render, 'render>(

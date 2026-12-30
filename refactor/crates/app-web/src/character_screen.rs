@@ -497,6 +497,8 @@ pub struct CharacterScreenStrings {
     max_mana: FormattedTooltip,
     mana_per_turn: FormattedTooltip,
     mana_ratio: String,
+    mana_fill_ratio: f32,
+    can_heal_with_mana: bool,
     statuses: Vec<FormattedStatusItem>,
     draft_mod_labels: Vec<(String, Tone)>,
 }
@@ -857,6 +859,13 @@ impl CharacterScreenStrings {
         self.mana_per_turn = build_tooltip("Szczegóły Mana na turę", &snap.mana_per_turn, None);
         let combat = engine.combat_snapshot();
         self.mana_ratio = format!("{} / {}", combat.current_mana, combat.max_mana);
+        self.mana_fill_ratio = if combat.max_mana > 0 {
+            (combat.current_mana as f32 / combat.max_mana as f32).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        self.can_heal_with_mana =
+            combat.current_mana > 0 && combat.base_current_hp < combat.base_max_hp;
 
         self.statuses = engine
             .status_effects
@@ -905,7 +914,7 @@ pub fn render_character_screen<'clay: 'render, 'render>(
         // COL 2: Armor + Magia
         ui_col(clay, t.space_lg, |clay| {
             render_col2_armor_card(clay, ctx, strings);
-            render_col2_magia_card(clay, ctx, strings);
+            render_col2_magia_card(clay, ctx, strings, actions_out);
         });
 
         // COL 3: Statusy
@@ -1569,6 +1578,7 @@ fn render_col2_magia_card<'clay: 'render, 'render>(
     clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
     ctx: &mut UiContext<'render>,
     strings: &'render CharacterScreenStrings,
+    actions_out: &mut Vec<CharacterUiAction>,
 ) {
     let t = ctx.theme;
 
@@ -1590,17 +1600,18 @@ fn render_col2_magia_card<'clay: 'render, 'render>(
                         t.palette(Tone::Purple).text,
                     );
                 });
-                ui_button(
+                if ui_button(
                     clay,
                     ctx,
                     &ButtonConfig {
                         style: ButtonStyle::Subtle(Tone::Purple),
                         size: ButtonSize::Sm,
-                        disabled: true,
                         meta: Some(ElementMeta::new("char-end-day-btn", "button")),
                         ..ButtonConfig::new("char-end-day-btn", "Zakończ dzień")
                     },
-                );
+                ) {
+                    actions_out.push(CharacterUiAction::Command(GameCommand::EndDay));
+                }
             });
 
             ui_divider(clay, ctx, "char-magia-div");
@@ -1631,7 +1642,7 @@ fn render_col2_magia_card<'clay: 'render, 'render>(
                 },
             );
 
-            // Aktualna Mana bar preview
+            // Aktualna Mana bar (live ratio from GameEngine combat snapshot)
             ui_progress_bar(
                 clay,
                 ctx,
@@ -1639,25 +1650,27 @@ fn render_col2_magia_card<'clay: 'render, 'render>(
                     id: "char-mana-bar",
                     label: Some("Aktualna Mana"),
                     value_text: Some(strings.mana_ratio.as_str()),
-                    ratio: 1.0,
+                    ratio: strings.mana_fill_ratio,
                     tone: Tone::Primary,
                     height: t.progress_h_md,
                     meta: Some(ElementMeta::new("char-mana-bar", "progressbar")),
                 },
             );
 
-            ui_button(
+            if ui_button(
                 clay,
                 ctx,
                 &ButtonConfig {
                     style: ButtonStyle::Solid(Tone::Emerald),
                     size: ButtonSize::Md,
-                    disabled: true,
+                    disabled: !strings.can_heal_with_mana,
                     fill_width: true,
                     meta: Some(ElementMeta::new("char-heal-mana-btn", "button")),
                     ..ButtonConfig::new("char-heal-mana-btn", "Ulecz za pozostałą manę")
                 },
-            );
+            ) {
+                actions_out.push(CharacterUiAction::Command(GameCommand::HealRemainingMana));
+            }
         },
     );
 }

@@ -2407,10 +2407,13 @@ fn roll_feed_dock_renders_latest_at_bottom_and_handles_clicks() {
         let cfg = RollFeedDockConfig {
             id: "test-roll-dock",
             scroll_id: "test-roll-scroll",
+            card_id_prefix: "test-roll-card",
             title: "Rzuty (Roll20)",
             count_badge: "2",
+            empty_text: "Brak rzutów",
             entries: &entries,
             collapsed: false,
+            max_height: None,
             header_meta: Some(ElementMeta::new("roll-dock-hdr", "button")),
             list_meta: Some(ElementMeta::new("roll-dock-list", "region")),
         };
@@ -2446,10 +2449,13 @@ fn roll_feed_dock_renders_latest_at_bottom_and_handles_clicks() {
             let cfg = RollFeedDockConfig {
                 id: "test-roll-dock",
                 scroll_id: "test-roll-scroll",
+                card_id_prefix: "test-roll-card",
                 title: "Rzuty (Roll20)",
                 count_badge: "2",
+                empty_text: "Brak rzutów",
                 entries: &entries,
                 collapsed: false,
+                max_height: None,
                 header_meta: Some(ElementMeta::new("roll-dock-hdr", "button")),
                 list_meta: Some(ElementMeta::new("roll-dock-list", "region")),
             };
@@ -2464,10 +2470,13 @@ fn roll_feed_dock_renders_latest_at_bottom_and_handles_clicks() {
         let cfg = RollFeedDockConfig {
             id: "test-roll-dock",
             scroll_id: "test-roll-scroll",
+            card_id_prefix: "test-roll-card",
             title: "Rzuty (Roll20)",
             count_badge: "2",
+            empty_text: "Brak rzutów",
             entries: &entries,
             collapsed: false,
+            max_height: None,
             header_meta: Some(ElementMeta::new("roll-dock-hdr", "button")),
             list_meta: Some(ElementMeta::new("roll-dock-list", "region")),
         };
@@ -2489,10 +2498,13 @@ fn roll_feed_dock_renders_latest_at_bottom_and_handles_clicks() {
             let cfg = RollFeedDockConfig {
                 id: "test-roll-dock",
                 scroll_id: "test-roll-scroll",
+                card_id_prefix: "test-roll-card",
                 title: "Rzuty (Roll20)",
                 count_badge: "2",
+                empty_text: "Brak rzutów",
                 entries: &entries,
                 collapsed: false,
+                max_height: None,
                 header_meta: Some(ElementMeta::new("roll-dock-hdr", "button")),
                 list_meta: Some(ElementMeta::new("roll-dock-list", "region")),
             };
@@ -2500,4 +2512,126 @@ fn roll_feed_dock_renders_latest_at_bottom_and_handles_clicks() {
         }
     );
     assert!(outcome.toggled);
+}
+
+#[test]
+fn budget_slider_renders_split_labels_and_drags() {
+    use crate::controls::{BudgetSliderConfig, SliderState, ui_budget_slider};
+
+    let mut h = HeadlessHarness::new(800.0, 500.0);
+    let mut slider = SliderState::new(0.5);
+    let base = InputState {
+        width: 800.0,
+        height: 500.0,
+        ..InputState::default()
+    };
+
+    harness_frame!(h, base, |c, x| {
+        ui_budget_slider(
+            &mut c,
+            &mut x,
+            &BudgetSliderConfig {
+                track_id: "bs-track",
+                fill_id: "bs-fill",
+                width: fixed!(420.0),
+                spend_label: "Koszt: 100 Ag",
+                spend_short: "100 Ag",
+                keep_label: "Zostanie: 100 Ag",
+                keep_short: "100 Ag",
+                spend_tone: Tone::Amber,
+                keep_tone: Tone::Sky,
+                disabled: false,
+                meta: Some(ElementMeta::new("bs-track", "slider")),
+            },
+            &mut slider,
+        );
+    });
+    assert!(h.sink.has_test_id("bs-track"));
+    assert!(h.sink.has_text("Koszt: 100 Ag"));
+    assert!(h.sink.has_text("Zostanie: 100 Ag"));
+
+    let tr = h.sink.bbox_of("bs-track");
+    harness_frame!(
+        h,
+        InputState {
+            mouse_x: tr.x + tr.width * 0.25,
+            mouse_y: tr.y + tr.height * 0.5,
+            down: true,
+            ..base
+        },
+        |c, x| {
+            ui_budget_slider(
+                &mut c,
+                &mut x,
+                &BudgetSliderConfig {
+                    track_id: "bs-track",
+                    fill_id: "bs-fill",
+                    width: fixed!(420.0),
+                    spend_label: "Koszt: 50 Ag",
+                    spend_short: "50 Ag",
+                    keep_label: "Zostanie: 150 Ag",
+                    keep_short: "150 Ag",
+                    spend_tone: Tone::Amber,
+                    keep_tone: Tone::Sky,
+                    disabled: false,
+                    meta: Some(ElementMeta::new("bs-track", "slider")),
+                },
+                &mut slider,
+            );
+        }
+    );
+    assert!(slider.dragging);
+    assert!(slider.value < 0.35, "slider should move near 0.25, got {}", slider.value);
+}
+
+#[test]
+fn budget_slider_grow_width_does_not_drift_over_frames() {
+    use crate::controls::{BudgetSliderConfig, SliderState, ui_budget_slider};
+
+    let mut h = HeadlessHarness::new(800.0, 500.0);
+    let base = InputState {
+        width: 800.0,
+        height: 500.0,
+        ..InputState::default()
+    };
+
+    for &pct in &[1.0_f32, 0.5, 0.0] {
+        let mut slider = SliderState::new(pct);
+        for frame in 0..10 {
+            harness_frame!(h, base, |c, x| {
+                let mut parent = Declaration::new();
+                parent
+                    .layout()
+                    .width(fixed!(500.0))
+                    .direction(LayoutDirection::TopToBottom)
+                    .end();
+                c.with(&parent, |c| {
+                    ui_budget_slider(
+                        c,
+                        &mut x,
+                        &BudgetSliderConfig {
+                            track_id: "bs-grow-track",
+                            fill_id: "bs-grow-fill",
+                            width: grow!(),
+                            spend_label: "Koszt: 200 Ag",
+                            spend_short: "200 Ag",
+                            keep_label: "Zostanie: 0 Ag",
+                            keep_short: "0 Ag",
+                            spend_tone: Tone::Amber,
+                            keep_tone: Tone::Sky,
+                            disabled: false,
+                            meta: Some(ElementMeta::new("bs-grow-track", "slider")),
+                        },
+                        &mut slider,
+                    );
+                });
+            });
+            let tr = h.sink.bbox_of("bs-grow-track");
+            assert!(
+                (tr.width - 500.0).abs() <= 0.5,
+                "pct={pct} frame={frame}: grow!() budget slider drifted to width={} (expected 500.0)",
+                tr.width
+            );
+        }
+    }
 }

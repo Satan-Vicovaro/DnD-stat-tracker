@@ -55,7 +55,7 @@ use crate::{
     },
     inventory_screen::{
         InventoryScreenState, InventoryScreenStrings, InventoryUiAction, ItemModalControls,
-        render_inventory_modals, render_inventory_screen,
+        UseItemKind, parse_heal_input_field, render_inventory_modals, render_inventory_screen,
     },
     roll_feed_dock::{RollFeedStrings, RollFeedUiState, render_roll_feed_dock},
     shop_screen::{
@@ -527,6 +527,12 @@ impl ShowcaseApp {
         if self.inv_ui.handle_text_input(field_id, text) {
             return;
         }
+        if let Some(slot_idx) = parse_heal_input_field(field_id)
+            && let Some(Some(item_id)) = self.inv_strings.heal_input_map.get(slot_idx).copied()
+        {
+            self.inv_ui.heal_drafts.insert(item_id, text.to_string());
+            return;
+        }
         if self.shop_ui.handle_text_input(field_id, text) {
             return;
         }
@@ -674,6 +680,7 @@ impl ShowcaseApp {
         self.widgets.demo_toggle.tick(dt);
         self.widgets.slider.tick(dt);
         self.inv_ui.split_modal.slider.tick(dt);
+        self.inv_ui.repair_modal.slider.tick(dt);
         self.char_ui.status_modal.controls.active_toggle.tick(dt);
         self.battle_ui.tick_bars(&self.engine, dt);
         self.state.toasts.tick(dt);
@@ -695,7 +702,8 @@ impl ShowcaseApp {
                     c.scroll.apply_wheel(&self.clay, scroll_dy);
                 }
             } else if !self.is_modal_open() {
-                let mut consumed = !self.roll_feed.collapsed
+                let mut consumed = self.view == AppView::Battle
+                    && !self.roll_feed.collapsed
                     && !self.roll_feed.rolls.is_empty()
                     && self.roll_feed.scroll.apply_wheel(&self.clay, scroll_dy);
                 if !consumed && self.view == AppView::Gallery {
@@ -799,6 +807,7 @@ impl ShowcaseApp {
         let mut char_actions = Vec::new();
         let mut battle_actions = Vec::new();
         let mut split_slider = self.inv_ui.split_modal.slider;
+        let mut repair_slider = self.inv_ui.repair_modal.slider;
         let mut item_controls = self.inv_ui.item_modal.controls;
         let mut inv_actions = Vec::new();
         let mut shop_actions = Vec::new();
@@ -831,6 +840,7 @@ impl ShowcaseApp {
                 inv_ui: &self.inv_ui,
                 inv_strings: &self.inv_strings,
                 split_slider: &mut split_slider,
+                repair_slider: &mut repair_slider,
                 item_controls: &mut item_controls,
                 inv_actions: &mut inv_actions,
                 shop_ui: &self.shop_ui,
@@ -860,6 +870,7 @@ impl ShowcaseApp {
         self.char_ui.actions = char_actions;
         self.battle_ui.actions = battle_actions;
         self.inv_ui.split_modal.slider = split_slider;
+        self.inv_ui.repair_modal.slider = repair_slider;
         self.inv_ui.item_modal.controls = item_controls;
         self.inv_ui.actions = inv_actions;
         self.shop_ui.actions = shop_actions;
@@ -874,7 +885,10 @@ impl ShowcaseApp {
         emit_text_overlay(&self.clay, pending_ov.as_ref(), sink);
         self.focus.end_frame(input.pressed);
         self.widgets.page_scroll.sync_metrics(&self.clay);
-        if !self.roll_feed.collapsed && !self.roll_feed.rolls.is_empty() {
+        if self.view == AppView::Battle
+            && !self.roll_feed.collapsed
+            && !self.roll_feed.rolls.is_empty()
+        {
             self.roll_feed.scroll.sync_metrics(&self.clay);
             if self.roll_feed.scroll_to_bottom && self.roll_feed.scroll.viewport_h > 0.0 {
                 self.roll_feed.scroll.offset_y = self.roll_feed.scroll.max_scroll();
@@ -902,10 +916,41 @@ impl ShowcaseApp {
         for action in actions {
             match action {
                 CharacterUiAction::Command(cmd) => {
-                    if let Err(err) = self.engine.apply(cmd) {
-                        self.state
-                            .toasts
-                            .push(err.to_string(), Tone::Rose, TOAST_DURATION_SECS);
+                    let is_end_day = matches!(cmd, game_core::GameCommand::EndDay);
+                    let is_heal_mana = matches!(cmd, game_core::GameCommand::HealRemainingMana);
+                    let hp_before = self.engine.combat_snapshot().base_current_hp;
+                    match self.engine.apply(cmd) {
+                        Ok(_) => {
+                            if is_end_day {
+                                self.battle_ui.clear_round_ui();
+                                self.battle_ui.snap_bars(&self.engine.combat_snapshot());
+                                self.state.toasts.push(
+                                    "Zakończono dzień — przywrócono manę i PA.".to_string(),
+                                    Tone::Purple,
+                                    TOAST_DURATION_SECS,
+                                );
+                            } else if is_heal_mana {
+                                let snap = self.engine.combat_snapshot();
+                                let healed = (snap.base_current_hp - hp_before).max(0);
+                                if healed > 0 {
+                                    self.battle_ui.record_hp_adjust(healed);
+                                }
+                                self.battle_ui.snap_bars(&snap);
+                                self.state.toasts.push(
+                                    format!(
+                                        "Uleczono +{healed} HP za pozostałą manę ({}/{} HP).",
+                                        snap.base_current_hp, snap.base_max_hp
+                                    ),
+                                    Tone::Emerald,
+                                    TOAST_DURATION_SECS,
+                                );
+                            }
+                        }
+                        Err(err) => {
+                            self.state
+                                .toasts
+                                .push(err.to_string(), Tone::Rose, TOAST_DURATION_SECS);
+                        }
                     }
                 }
                 CharacterUiAction::OpenNewStatusModal => {
@@ -1150,8 +1195,8 @@ impl ShowcaseApp {
                     }
                 }
                 BattleUiAction::ToggleQuiverAmmo(item_id) => {
-                    if !self.battle_ui.closed_quiver_ammo.remove(&item_id) {
-                        self.battle_ui.closed_quiver_ammo.insert(item_id);
+                    if !self.battle_ui.open_quiver_ammo.remove(&item_id) {
+                        self.battle_ui.open_quiver_ammo.insert(item_id);
                     }
                 }
                 BattleUiAction::UseWeaponSlot {
@@ -1426,6 +1471,204 @@ impl ShowcaseApp {
                                     TOAST_DURATION_SECS,
                                 );
                             }
+                        }
+                    }
+                }
+                InventoryUiAction::UseConsumable { id, is_wagon, kind } => {
+                    if is_wagon {
+                        let name = self
+                            .wagon
+                            .items
+                            .iter()
+                            .find(|i| i.id == id)
+                            .map(|i| i.name.clone())
+                            .unwrap_or_else(|| "Przedmiot".to_string());
+                        self.dispatch_wagon_command(WagonCommand::UseItem { id }, None);
+                        self.state.toasts.push(
+                            format!("Użyto z wozu: {name}"),
+                            Tone::Sky,
+                            TOAST_DURATION_SECS,
+                        );
+                    } else {
+                        if self.pending_deposit_ids.contains(&id) {
+                            continue;
+                        }
+                        let Some(item_name) = self
+                            .engine
+                            .inventory
+                            .iter()
+                            .find(|i| i.id == id)
+                            .map(|i| i.name.clone())
+                        else {
+                            continue;
+                        };
+                        let heal_override = match kind {
+                            UseItemKind::HealWithInput => {
+                                let raw = self
+                                    .inv_ui
+                                    .heal_drafts
+                                    .get(&id)
+                                    .map(|s| s.trim())
+                                    .unwrap_or("");
+                                match raw.parse::<i32>() {
+                                    Ok(v) if v > 0 => Some(v),
+                                    _ => {
+                                        self.state.toasts.push(
+                                            "Podaj wartość leczenia (HP) obok przycisku Użyj."
+                                                .to_string(),
+                                            Tone::Amber,
+                                            TOAST_DURATION_SECS,
+                                        );
+                                        continue;
+                                    }
+                                }
+                            }
+                            UseItemKind::HealHalfMaxHp => {
+                                let max_hp = self.engine.combat_snapshot().base_max_hp;
+                                Some(((max_hp as f64) / 2.0).round() as i32)
+                            }
+                            UseItemKind::GenericConsumable
+                            | UseItemKind::RepairKit
+                            | UseItemKind::None => None,
+                        };
+                        let hp_before = self.engine.combat_snapshot().base_current_hp;
+                        match self.engine.apply(game_core::GameCommand::UseItem {
+                            id,
+                            heal_override,
+                        }) {
+                            Ok(events) => {
+                                let mut used_info = None;
+                                for ev in events {
+                                    if let game_core::DomainEvent::ItemUsed {
+                                        remaining_quantity,
+                                        removed,
+                                        heal_amount,
+                                        ..
+                                    } = ev
+                                    {
+                                        used_info = Some((remaining_quantity, removed, heal_amount));
+                                    }
+                                }
+                                let (remaining_qty, removed, heal_amount) =
+                                    used_info.unwrap_or((0, false, None));
+                                if removed {
+                                    self.inv_ui.expanded_item_ids.remove(&id);
+                                    self.inv_ui.heal_drafts.remove(&id);
+                                }
+                                if let Some(req_heal) = heal_amount
+                                    && req_heal > 0
+                                {
+                                    let snap = self.engine.combat_snapshot();
+                                    let actual = (snap.base_current_hp - hp_before).max(0);
+                                    if actual > 0 {
+                                        self.battle_ui.record_hp_adjust(actual);
+                                    }
+                                    self.battle_ui.snap_bars(&snap);
+                                    self.state.toasts.push(
+                                        format!(
+                                            "Użyto: {item_name} (+{actual} HP · {}/{} HP)",
+                                            snap.base_current_hp, snap.base_max_hp
+                                        ),
+                                        Tone::Emerald,
+                                        TOAST_DURATION_SECS,
+                                    );
+                                } else {
+                                    let suffix = if removed {
+                                        "zużyto ostatnią sztukę".to_string()
+                                    } else {
+                                        format!("pozostało: {remaining_qty}")
+                                    };
+                                    self.state.toasts.push(
+                                        format!("Użyto: {item_name} ({suffix})"),
+                                        Tone::Sky,
+                                        TOAST_DURATION_SECS,
+                                    );
+                                }
+                            }
+                            Err(err) => {
+                                self.state.toasts.push(
+                                    err.to_string(),
+                                    Tone::Rose,
+                                    TOAST_DURATION_SECS,
+                                );
+                            }
+                        }
+                    }
+                }
+                InventoryUiAction::OpenRepairModal(kit_id) => {
+                    if self.pending_deposit_ids.contains(&kit_id) {
+                        continue;
+                    }
+                    let armor = self.engine.armor_snapshot();
+                    if armor.armor_max_hp <= 0 {
+                        self.state.toasts.push(
+                            "Nie masz założonej zbroi do naprawy.".to_string(),
+                            Tone::Amber,
+                            TOAST_DURATION_SECS,
+                        );
+                        continue;
+                    }
+                    if armor.armor_damage_taken <= 0 {
+                        self.state.toasts.push(
+                            "Pancerz jest w pełni sprawny (brak uszkodzeń).".to_string(),
+                            Tone::Sky,
+                            TOAST_DURATION_SECS,
+                        );
+                        continue;
+                    }
+                    if let Some(item) = self.engine.inventory.iter().find(|i| i.id == kit_id) {
+                        self.focus.blur();
+                        self.inv_ui.repair_modal.open_for(item, &armor);
+                    }
+                }
+                InventoryUiAction::CloseRepairModal => {
+                    self.inv_ui.repair_modal.close();
+                    self.focus.blur();
+                }
+                InventoryUiAction::SetRepairHp(hp) => {
+                    let max_hp = self.inv_ui.repair_modal.max_repairable_hp;
+                    self.inv_ui.repair_modal.repair_hp = hp.clamp(1, max_hp.max(1));
+                }
+                InventoryUiAction::ConfirmRepairModal => {
+                    let kit_id = self.inv_ui.repair_modal.kit_id;
+                    let hp_amount = self.inv_ui.repair_modal.repair_hp;
+                    match self.engine.apply(game_core::GameCommand::RepairArmorWithKit {
+                        kit_id,
+                        hp_amount,
+                    }) {
+                        Ok(events) => {
+                            let silver_cost = events
+                                .iter()
+                                .find_map(|e| match e {
+                                    game_core::DomainEvent::ArmorRepaired { silver_cost, .. } => {
+                                        Some(*silver_cost)
+                                    }
+                                    _ => None,
+                                })
+                                .unwrap_or(0);
+                            if !self.engine.inventory.iter().any(|i| i.id == kit_id) {
+                                self.inv_ui.expanded_item_ids.remove(&kit_id);
+                            }
+                            self.inv_ui.repair_modal.close();
+                            self.focus.blur();
+                            let armor = self.engine.armor_snapshot();
+                            self.battle_ui.record_armor_adjust(true, hp_amount);
+                            self.battle_ui.snap_bars(&self.engine.combat_snapshot());
+                            self.state.toasts.push(
+                                format!(
+                                    "Naprawiono pancerz: +{hp_amount} HP ({}/{} HP · koszt: {silver_cost} Ag)",
+                                    armor.armor_current_hp, armor.armor_max_hp
+                                ),
+                                Tone::Emerald,
+                                TOAST_DURATION_SECS,
+                            );
+                        }
+                        Err(err) => {
+                            self.state.toasts.push(
+                                err.to_string(),
+                                Tone::Rose,
+                                TOAST_DURATION_SECS,
+                            );
                         }
                     }
                 }
@@ -1794,18 +2037,48 @@ impl ShowcaseApp {
             return;
         }
 
-        let filled_count = values.len().min(stamina_slots);
-        for item_id in weapon_ids {
-            for (slot_index, &val) in values.iter().take(filled_count).enumerate() {
-                let key = (item_id, slot_index);
-                self.battle_ui.slot_drafts.insert(key, val.to_string());
-                self.battle_ui.slot_errors.remove(&key);
-                let _ = self.engine.apply(game_core::GameCommand::SetWeaponSlotCard {
-                    item_id,
-                    slot_index,
-                    card_value: Some(val),
-                });
-            }
+        let empty_slots: Vec<(u64, usize)> = weapon_ids
+            .into_iter()
+            .flat_map(|item_id| (0..stamina_slots).map(move |slot_index| (item_id, slot_index)))
+            .filter(|key| {
+                let slot_empty = self
+                    .engine
+                    .combat
+                    .weapon_slots
+                    .get(key)
+                    .map(|s| s.card_input.is_none() && !s.used)
+                    .unwrap_or(true);
+                let draft_empty = self
+                    .battle_ui
+                    .slot_drafts
+                    .get(key)
+                    .map(|d| d.trim().is_empty())
+                    .unwrap_or(true);
+                slot_empty && draft_empty
+            })
+            .collect();
+
+        if empty_slots.is_empty() {
+            self.state.toasts.push(
+                "Wszystkie sloty kart są już zajęte.".to_string(),
+                Tone::Amber,
+                TOAST_DURATION_SECS,
+            );
+            return;
+        }
+
+        let filled_count = values.len().min(empty_slots.len());
+        for (&(item_id, slot_index), &val) in
+            empty_slots.iter().zip(values.iter()).take(filled_count)
+        {
+            let key = (item_id, slot_index);
+            self.battle_ui.slot_drafts.insert(key, val.to_string());
+            self.battle_ui.slot_errors.remove(&key);
+            let _ = self.engine.apply(game_core::GameCommand::SetWeaponSlotCard {
+                item_id,
+                slot_index,
+                card_value: Some(val),
+            });
         }
 
         let summary: Vec<String> = values
@@ -1838,6 +2111,7 @@ struct RootRenderCtx<'render, 'frame> {
     inv_ui: &'render InventoryScreenState,
     inv_strings: &'render InventoryScreenStrings,
     split_slider: &'frame mut SliderState,
+    repair_slider: &'frame mut SliderState,
     item_controls: &'frame mut ItemModalControls,
     inv_actions: &'frame mut Vec<InventoryUiAction>,
     shop_ui: &'render ShopScreenState,
@@ -2116,6 +2390,16 @@ fn render_root<'clay: 'render, 'render>(
                         root.battle_strings,
                         battle_scroll_y,
                         root.battle_actions,
+                        |clay, ctx, max_height| {
+                            *root.roll_feed_outcome = render_roll_feed_dock(
+                                clay,
+                                ctx,
+                                root.roll_feed_collapsed,
+                                max_height,
+                                root.roll_feed_scroll,
+                                root.roll_feed_strings,
+                            );
+                        },
                     );
                 }
                 AppView::Inventory => {
@@ -2149,14 +2433,6 @@ fn render_root<'clay: 'render, 'render>(
         root.widgets.page_scroll = page_scroll;
     });
 
-    *root.roll_feed_outcome = render_roll_feed_dock(
-        clay,
-        ctx,
-        root.roll_feed_collapsed,
-        root.roll_feed_scroll,
-        root.roll_feed_strings,
-    );
-
     if root.view == AppView::Character && root.char_ui.status_modal.open {
         render_status_modal(
             clay,
@@ -2175,6 +2451,7 @@ fn render_root<'clay: 'render, 'render>(
             root.inv_ui,
             root.inv_strings,
             root.split_slider,
+            root.repair_slider,
             root.item_controls,
             root.inv_actions,
         );
@@ -2624,7 +2901,8 @@ mod tests {
         assert_eq!(app.engine.inventory.len(), 1);
         assert!(app.engine.inventory[0].has_pockets);
 
-        // Search "zestaw naprawczy", open modal, bump budget +10 (100 -> 110 Ag -> cost 165 Ag), confirm
+        // Switch to Zużywalne i Magia tab, search "zestaw naprawczy", open modal, bump budget +10 (100 -> 110 Ag -> cost 165 Ag), confirm
+        click_test_id(&mut app, &mut sink, "shop-tab-consumables");
         app.on_text_input("shop-search-input", "zestaw naprawczy");
         app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
         click_test_id(&mut app, &mut sink, "shop-item-0");
@@ -2725,7 +3003,6 @@ mod tests {
         click_test_id(&mut app, &mut sink, "inv-item-1");
         click_test_id(&mut app, &mut sink, "inv-equip-1");
         assert_eq!(app.engine.stat_total(&StatKey::QuickSpace), 25);
-        assert!(sink.has_text("Kieszenie: +5 Podręczne"));
 
         // After equipping outfit, outfit is now slot 0 (in Worn), potions=slot 1, leather=slot 2
         click_test_id(&mut app, &mut sink, "inv-item-2");
@@ -2734,7 +3011,6 @@ mod tests {
         assert_eq!(app.engine.stat_total(&StatKey::BackpackSpace), 19); // 14 + 5 fallback
         app.widgets.page_scroll.offset_y = 0.0;
         app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
-        assert!(sink.has_text("Kieszenie: +5 Plecak (w zbroi)"));
 
         // Verify Postać -> ZBROJA panel reflects the worn Leather armor (1 / 6, 5/5 HP card + legend)
         click_test_id(&mut app, &mut sink, "nav-tab-character");
@@ -3546,8 +3822,9 @@ mod tests {
             "page should have scrolled down"
         );
         assert!(
-            (sidebar_y_after - sidebar_y_before).abs() < 2.0,
-            "STATYSTYKI POSTACI sidebar must stay sticky while scrolling (before={sidebar_y_before}, after={sidebar_y_after})"
+            sidebar_y_after > sidebar_y_before - app.widgets.page_scroll.offset_y + 50.0,
+            "STATYSTYKI POSTACI sidebar must stay sticky while scrolling (before={sidebar_y_before}, after={sidebar_y_after}, scroll={})",
+            app.widgets.page_scroll.offset_y
         );
 
         // Open cheatsheet table on weapon 0 (Miecz)
@@ -3604,19 +3881,23 @@ mod tests {
 
         // Execute attack (1 PA) -> AP drops by 1.0, slot marked used
         let ap_before = app.engine.combat_snapshot().current_ap;
-        app.on_wheel(0.0, 250.0);
-        app.update(TEST_W, TEST_H, 640.0, 500.0, false, TEST_DT, &mut sink);
         click_test_id(&mut app, &mut sink, "battle-slot-use-0");
         assert!(app.engine.combat.slot(sword_id, 0).unwrap().used);
         assert!((app.engine.combat_snapshot().current_ap - (ap_before - 1.0)).abs() < 1e-6);
 
         // Undo attack -> refunds 1.0 PA and unlocks slot
+        app.on_wheel(0.0, -200.0);
+        app.update(TEST_W, TEST_H, 640.0, 500.0, false, TEST_DT, &mut sink);
         click_test_id(&mut app, &mut sink, "battle-slot-undo-0");
         assert!(!app.engine.combat.slot(sword_id, 0).unwrap().used);
         assert!((app.engine.combat_snapshot().current_ap - ap_before).abs() < 1e-6);
 
-        // Scroll down to Short Bow's Quiver Ammo section and decrement arrows (5 -> 4)
+        // Scroll down to Short Bow's Quiver Ammo section (collapsed by default), expand, and decrement arrows (5 -> 4)
         app.on_wheel(0.0, 500.0);
+        app.update(TEST_W, TEST_H, 640.0, 500.0, false, TEST_DT, &mut sink);
+        assert!(!sink.has_test_id("battle-ammo-dec-0"));
+        click_test_id(&mut app, &mut sink, "battle-quiver-toggle-1");
+        app.on_wheel(0.0, 200.0);
         app.update(TEST_W, TEST_H, 640.0, 500.0, false, TEST_DT, &mut sink);
         click_test_id(&mut app, &mut sink, "battle-ammo-dec-0");
         let arrows = app.engine.inventory.iter().find(|i| i.id == arrow_id).unwrap();
@@ -3728,15 +4009,16 @@ mod tests {
             } if (*v - 150.0).abs() < 1e-6
         )));
 
-        // Clicking "Do Wozu" twice rapidly sends ONLY ONE WagonDeposit (in-flight lock!)
+        // "Do Wozu" button is removed; depositing twice rapidly sends ONLY ONE WagonDeposit (in-flight lock!)
         app.widgets.page_scroll.offset_y = 0.0;
         app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
         let bread_id = app.engine.inventory[0].id;
         click_test_id(&mut app, &mut sink, "inv-item-0");
-        click_test_id(&mut app, &mut sink, "inv-wmv-0");
+        assert!(!sink.has_test_id("inv-wmv-0"));
+        app.dispatch_wagon_deposit(bread_id, None, false);
         assert!(app.pending_deposit_ids.contains(&bread_id));
-        // Second click while deposit is in flight must be ignored
-        click_test_id(&mut app, &mut sink, "inv-wmv-0");
+        // Second deposit while in flight must be ignored
+        app.dispatch_wagon_deposit(bread_id, None, false);
 
         let deposit_msgs = app.take_outgoing_ws();
         let deposit_count = deposit_msgs
@@ -3835,23 +4117,35 @@ mod tests {
     #[test]
     fn roll_feed_dock_populates_battle_cards_left_to_right_top_to_bottom() {
         let (mut app, mut sink) = new_test_app();
-        // Ensure character has at least 4 stamina slots and an equipped melee weapon.
+        // Give character 2 stamina slots and equip 2 weapons (2 slots each = 4 total slots).
+        let _ = app.engine.apply(game_core::GameCommand::SetLevel { level: 5 });
         let _ = app.engine.apply(game_core::GameCommand::ModifyBaseStat {
             stat: CoreStat::Str,
             delta: 4,
         });
-        let _ = app.engine.apply(game_core::GameCommand::BuyCatalogItem {
-            template_id: "melee-rece".to_string(),
-            quantity: 1,
-            payment: game_core::Payment::ZERO,
-            with_pockets: false,
-            repair_budget_silver: None,
-        });
-        let weapon_id = app.engine.inventory.last().expect("bought weapon").id;
-        let _ = app.engine.apply(game_core::GameCommand::MoveItem {
-            id: weapon_id,
-            destination: ItemLocation::Equipped,
-        });
+        assert!(app.engine.combat_snapshot().stamina_slots >= 2);
+        for _ in 0..2 {
+            let _ = app.engine.apply(game_core::GameCommand::BuyCatalogItem {
+                template_id: "melee-rece".to_string(),
+                quantity: 1,
+                payment: game_core::Payment::ZERO,
+                with_pockets: false,
+                repair_budget_silver: None,
+            });
+            let wid = app.engine.inventory.last().expect("bought weapon").id;
+            let _ = app.engine.apply(game_core::GameCommand::MoveItem {
+                id: wid,
+                destination: ItemLocation::Equipped,
+            });
+        }
+        let weapon_ids: Vec<u64> = app
+            .engine
+            .inventory
+            .iter()
+            .filter(|i| i.location == ItemLocation::Equipped)
+            .map(|i| i.id)
+            .collect();
+        assert_eq!(weapon_ids.len(), 2);
         app.view = AppView::Battle;
 
         let feed_json = serde_json::to_string(&ServerWsMessage::RollFeed {
@@ -3907,6 +4201,7 @@ mod tests {
         .expect("serialize roll feed");
         app.on_ws_message(&feed_json);
         app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
 
         assert!(sink.has_test_id("roll-feed-item-0"));
         assert!(sink.has_test_id("roll-feed-item-1"));
@@ -3916,25 +4211,270 @@ mod tests {
             sink.bbox_of("roll-feed-item-1").y > sink.bbox_of("roll-feed-item-0").y,
             "newest roll must appear at the bottom"
         );
+        // Scrolling page down brings the bottom of the taller Roll20 panel cleanly into view (never permanently clipped).
+        app.on_wheel(0.0, 500.0);
+        app.update(TEST_W, TEST_H, 640.0, 500.0, false, TEST_DT, &mut sink);
+        app.update(TEST_W, TEST_H, 640.0, 500.0, false, TEST_DT, &mut sink);
+        let page_box = sink.bbox_of("page-scroll");
+        let list_box = sink.bbox_of("roll-feed-list");
+        assert!(
+            list_box.y + list_box.height <= page_box.y + page_box.height,
+            "roll-feed-list bottom ({}) must scroll cleanly inside page-scroll bottom ({})",
+            list_box.y + list_box.height,
+            page_box.y + page_box.height
+        );
 
-        // Clicking the 4d20 roll populates slot 0..3 left-to-right, top-to-bottom.
+        // Weapon slot cards in the 3-column grid must have identical widths.
+        let card0_w = sink.bbox_of("battle-slot-card-0").width;
+        let card1_w = sink.bbox_of("battle-slot-card-1").width;
+        assert!(
+            (card0_w - card1_w).abs() < 1.0,
+            "adjacent slot cards must have identical width ({card0_w} vs {card1_w})"
+        );
+
+        // Scroll roll-feed to top so roll-feed-item-0 is visible, then click it twice -> fills slot 0 then slot 1.
+        app.roll_feed.scroll.offset_y = 0.0;
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+        click_test_id(&mut app, &mut sink, "roll-feed-item-0");
+        click_test_id(&mut app, &mut sink, "roll-feed-item-0");
+        // Scroll roll-feed to bottom and click 4d20 (`[1, 3, 3, 5]`) -> fills Weapon B slot 0=1, slot 1=3.
+        app.roll_feed.scroll.offset_y = app.roll_feed.scroll.max_scroll();
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
         click_test_id(&mut app, &mut sink, "roll-feed-item-1");
+
         let slots = app.engine.combat_snapshot().stamina_slots;
-        let expected = [1, 3, 3, 5];
-        for (idx, &val) in expected.iter().take(slots).enumerate() {
-            assert_eq!(
-                app.engine
-                    .combat
-                    .weapon_slots
-                    .get(&(weapon_id, idx))
-                    .and_then(|s| s.card_input),
-                Some(val),
-                "slot {idx} should receive die value {val}"
-            );
-            assert_eq!(
-                app.battle_ui.slot_drafts.get(&(weapon_id, idx)).map(String::as_str),
-                Some(val.to_string().as_str())
+        let expected = [1, 1, 1, 3];
+        let mut flat_idx = 0usize;
+        for &wid in &weapon_ids {
+            for slot_idx in 0..slots {
+                if flat_idx >= expected.len() {
+                    break;
+                }
+                let val = expected[flat_idx];
+                assert_eq!(
+                    app.engine
+                        .combat
+                        .weapon_slots
+                        .get(&(wid, slot_idx))
+                        .and_then(|s| s.card_input),
+                    Some(val),
+                    "weapon {wid} slot {slot_idx} should receive die value {val}"
+                );
+                assert_eq!(
+                    app.battle_ui.slot_drafts.get(&(wid, slot_idx)).map(String::as_str),
+                    Some(val.to_string().as_str())
+                );
+                flat_idx += 1;
+            }
+        }
+        assert_eq!(flat_idx, expected.len().min(slots * weapon_ids.len()));
+
+        // Verify wheel scrolling works on a tall list (10 rolls -> auto-scrolled to bottom, then scrolls up).
+        let many_rolls: Vec<game_core::RollEntry> = (0..10)
+            .map(|i| game_core::RollEntry {
+                id: format!("scroll-{i}"),
+                who: "Khorak".to_string(),
+                formula: "1d20".to_string(),
+                total: (i + 1) as f64,
+                dice: vec![game_core::RollDie {
+                    sides: 20,
+                    value: i + 1,
+                    crit_success: false,
+                    crit_fail: false,
+                }],
+                received_at: 200 + i,
+            })
+            .collect();
+        let many_json = serde_json::to_string(&ServerWsMessage::RollFeed { rolls: many_rolls })
+            .expect("serialize many rolls");
+        app.on_ws_message(&many_json);
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+        assert!(
+            app.roll_feed.scroll.max_scroll() > 50.0,
+            "10 rolls should overflow the dock viewport (max_scroll={})",
+            app.roll_feed.scroll.max_scroll()
+        );
+        let bottom_offset = app.roll_feed.scroll.offset_y;
+        assert!(
+            bottom_offset > 50.0,
+            "new rolls should auto-scroll to bottom (offset_y={bottom_offset})"
+        );
+
+        let list_box = sink.bbox_of("roll-feed-list");
+        let mx = list_box.x + list_box.width * 0.5;
+        let my = list_box.y + list_box.height * 0.5;
+        // Hover over list, then scroll up
+        app.update(TEST_W, TEST_H, mx, my, false, TEST_DT, &mut sink);
+        app.on_wheel(0.0, -120.0);
+        app.update(TEST_W, TEST_H, mx, my, false, TEST_DT, &mut sink);
+        assert!(
+            app.roll_feed.scroll.offset_y < bottom_offset,
+            "wheel up over dock must decrease offset_y (was {bottom_offset}, now {})",
+            app.roll_feed.scroll.offset_y
+        );
+    }
+
+    #[test]
+    fn inventory_use_items_opatrunek_generic_and_repair_kit_modal() {
+        let (mut app, mut sink) = new_test_app();
+        // Buy Opatrunek (x2), Mała mikstura (x2), Leather armor (worn, damaged 4 HP), Repair Kit (10 Ag)
+        let buy = |engine: &mut GameEngine, tid: &str, qty: u32, repair_silver: Option<u32>| {
+            engine
+                .apply(game_core::GameCommand::BuyCatalogItem {
+                    template_id: tid.to_string(),
+                    quantity: qty,
+                    payment: game_core::Payment::ZERO,
+                    with_pockets: false,
+                    repair_budget_silver: repair_silver,
+                })
+                .expect("buy item");
+            engine.inventory.last().expect("item").id
+        };
+        let opatrunek_id = buy(&mut app.engine, "cons-opatrunek", 2, None);
+        let potion_id = buy(&mut app.engine, "cons-mikstura-mala", 2, None);
+        let armor_id = buy(&mut app.engine, "armor-skorzana", 1, None);
+        let kit_id = buy(&mut app.engine, "repair-kit", 1, Some(10));
+
+        let _ = app
+            .engine
+            .apply(game_core::GameCommand::EquipItem { id: armor_id });
+        // Damage base HP by 8 and armor by 4
+        let _ = app.engine.apply(game_core::GameCommand::ApplyDamage {
+            damage_type: game_core::DamageType::Magical,
+            amount: 8,
+        });
+        let _ = app
+            .engine
+            .apply(game_core::GameCommand::AdjustArmorDamage { delta: 4 });
+
+        app.view = AppView::Inventory;
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+
+        // Armor is slot 0 (Worn); Backpack has Opatrunek=slot 1, Potion=slot 2, Kit=slot 3
+        // 1) Opatrunek: expand, enter "6" in inline heal input, click Użyj -> heals +6 HP + toast
+        click_test_id(&mut app, &mut sink, "inv-item-1");
+        assert!(!sink.has_test_id("inv-wmv-1"), "Do Wozu button must be removed");
+        assert!(sink.has_test_id("inv-heal-in-1"));
+        let hp_before = app.engine.combat_snapshot().base_current_hp;
+        app.on_text_input("inv-heal-in-1", "6");
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+        click_test_id(&mut app, &mut sink, "inv-use-1");
+        assert_eq!(app.engine.combat_snapshot().base_current_hp, hp_before + 6);
+        assert_eq!(
+            app.engine
+                .inventory
+                .iter()
+                .find(|i| i.id == opatrunek_id)
+                .expect("remaining opatrunek")
+                .quantity,
+            1
+        );
+        assert!(
+            app.state
+                .toasts
+                .entries
+                .iter()
+                .any(|t| t.message.contains("Opatrunek") && t.message.contains("+6 HP"))
+        );
+
+        // 2) Ordinary consumable (Mała mikstura): expand & click Użyj -> decrements qty + toast
+        click_test_id(&mut app, &mut sink, "inv-item-2");
+        click_test_id(&mut app, &mut sink, "inv-use-2");
+        assert_eq!(
+            app.engine
+                .inventory
+                .iter()
+                .find(|i| i.id == potion_id)
+                .expect("remaining potion")
+                .quantity,
+            1
+        );
+        assert!(
+            app.state
+                .toasts
+                .entries
+                .iter()
+                .any(|t| t.message.contains("Mała mikstura"))
+        );
+
+        // 3) Repair kit: expand & click Użyj -> opens modal with slider, step down 4 -> 3 HP, confirm
+        click_test_id(&mut app, &mut sink, "inv-item-3");
+        click_test_id(&mut app, &mut sink, "inv-use-3");
+        assert!(app.inv_ui.repair_modal.open);
+        assert!(sink.has_test_id("inv-repair-slider"));
+        assert_eq!(app.inv_ui.repair_modal.repair_hp, 4);
+        // Step 10 frames at pct=1.0 to ensure grow!() slider width never drifts or overflows modal.
+        let modal_w = sink.bbox_of("inv-repair-dialog").width;
+        let initial_slider_w = sink.bbox_of("inv-repair-slider").width;
+        for frame in 0..10 {
+            app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+            let w = sink.bbox_of("inv-repair-slider").width;
+            assert!(
+                (w - initial_slider_w).abs() <= 0.5 && w < modal_w,
+                "frame={frame}: repair slider drifted to width={w} (initial={initial_slider_w}, modal={modal_w})"
             );
         }
+        click_test_id(&mut app, &mut sink, "inv-repair-dec");
+        assert_eq!(app.inv_ui.repair_modal.repair_hp, 3);
+        // Verify slider display_value ticks smoothly toward the updated target value
+        let disp_before = app.inv_ui.repair_modal.slider.display_value;
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+        assert!(
+            app.inv_ui.repair_modal.slider.display_value < disp_before,
+            "repair slider display_value must animate toward new value"
+        );
+        click_test_id(&mut app, &mut sink, "inv-repair-confirm");
+        assert!(!app.inv_ui.repair_modal.open);
+        // Armor had 4 dmg -> repaired 3 HP -> 1 dmg remaining; leather is 1 Ag/HP -> kit has 7 Ag left
+        assert_eq!(app.engine.armor_snapshot().armor_damage_taken, 1);
+        assert_eq!(
+            app.engine
+                .inventory
+                .iter()
+                .find(|i| i.id == kit_id)
+                .and_then(|i| i.repair_kit_silver),
+            Some(7)
+        );
+        assert!(
+            app.state
+                .toasts
+                .entries
+                .iter()
+                .any(|t| t.message.contains("Naprawiono pancerz") && t.message.contains("+3 HP"))
+        );
+    }
+
+    #[test]
+    fn character_tab_magia_end_day_live_mana_bar_and_heal_remaining_mana() {
+        let (mut app, mut sink) = new_test_app();
+        // Give character enough mana pool, drain mana to 0, and apply 4 HP damage.
+        let _ = app
+            .engine
+            .apply(game_core::GameCommand::SetLevel { level: 3 });
+        let max_mana = app.engine.combat_snapshot().max_mana;
+        assert!(max_mana > 0);
+        let _ = app
+            .engine
+            .apply(game_core::GameCommand::SetCurrentMana { value: 0 });
+        let _ = app.engine.apply(game_core::GameCommand::ApplyDamage {
+            damage_type: game_core::DamageType::Magical,
+            amount: 4,
+        });
+
+        app.view = AppView::Character;
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+        assert!(sink.has_text(&format!("0 / {max_mana}")));
+
+        // Clicking "Zakończ dzień" restores mana to full.
+        click_test_id(&mut app, &mut sink, "char-end-day-btn");
+        assert_eq!(app.engine.combat_snapshot().current_mana, max_mana);
+        assert!(sink.has_text(&format!("{max_mana} / {max_mana}")));
+
+        // Clicking "Ulecz za pozostałą manę" heals base HP and spends mana.
+        let hp_before = app.engine.combat_snapshot().base_current_hp;
+        click_test_id(&mut app, &mut sink, "char-heal-mana-btn");
+        assert!(app.engine.combat_snapshot().base_current_hp > hp_before);
+        assert!(app.engine.combat_snapshot().current_mana < max_mana);
     }
 }

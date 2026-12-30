@@ -9,9 +9,9 @@ use crate::{
     icons::{IconId, ui_icon},
     primitives::{
         ANIM_SNAP_EPSILON, align_center, align_left_center, step_critically_damped_spring,
-        style_surface, text,
+        style_surface, text, text_nowrap,
     },
-    theme::{FONT_SANS, FONT_SANS_BOLD, Theme, Tone},
+    theme::{FONT_MONO, FONT_SANS, FONT_SANS_BOLD, Theme, Tone},
 };
 
 const TOGGLE_ANIM_SPEED: f32 = 14.0;
@@ -961,5 +961,178 @@ pub fn ui_slider<'clay: 'render, 'render>(
             .end();
         style_surface(&mut knob_decl, knob_color, None, fill_radius);
         clay.with(&knob_decl, |_| {});
+    });
+}
+
+const BUDGET_FULL_LABEL_MIN_W: f32 = 128.0;
+const BUDGET_SHORT_LABEL_MIN_W: f32 = 52.0;
+
+/// Configuration for [`ui_budget_slider`]: a tall dual-segment range slider with poured/spent
+/// and remaining labels baked directly inside the two halves of the slider bar.
+#[derive(Debug, Clone, Copy)]
+pub struct BudgetSliderConfig<'render> {
+    pub track_id: &'static str,
+    pub fill_id: &'static str,
+    pub width: Sizing,
+    pub spend_label: &'render str,
+    pub spend_short: &'render str,
+    pub keep_label: &'render str,
+    pub keep_short: &'render str,
+    pub spend_tone: Tone,
+    pub keep_tone: Tone,
+    pub disabled: bool,
+    pub meta: Option<ElementMeta>,
+}
+
+/// Fancy dual-segment slider with poured/spent vs. remaining labels baked directly inside the bar.
+pub fn ui_budget_slider<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    cfg: &BudgetSliderConfig<'render>,
+    state: &mut SliderState,
+) {
+    let t = ctx.theme;
+    let interactive = ctx.is_interactive(cfg.disabled, false);
+    if !interactive || !ctx.input.down {
+        state.dragging = false;
+    }
+
+    let track_id = clay.id(cfg.track_id);
+    let fill_id = clay.id(cfg.fill_id);
+    let knob_id = clay.id_index(cfg.track_id, 1);
+    let keep_id = clay.id_index(cfg.track_id, 2);
+    ctx.register_meta(track_id, cfg.meta);
+
+    let pad_x = t.space_2xs;
+    let pad_y = t.space_2xs;
+    let inset = f32::from(pad_x);
+    let track_h = t.toolbar_control_h;
+    let fallback_w = match cfg.width {
+        Sizing::Fixed(w) => w,
+        _ => 0.0,
+    };
+    let track_w = clay
+        .bounding_box(track_id)
+        .map_or(fallback_w, |b| b.width)
+        .max(0.0);
+    let inner_w = (track_w - inset * 2.0).max(0.0);
+    let knob_w = t.slider_knob_w.min(inner_w.max(t.slider_knob_w));
+    let fill_h = (track_h - f32::from(pad_y) * 2.0).max(f32::from(pad_y));
+
+    let hovered = interactive && clay.pointer_over(track_id);
+    if hovered && ctx.input.pressed {
+        state.dragging = true;
+    }
+    if interactive && state.dragging && ctx.input.down {
+        update_slider_value_from_pointer(clay, track_id, ctx.input.mouse_x, inset, knob_w, state);
+    }
+
+    let spend_pal = t.palette(cfg.spend_tone);
+    let keep_pal = t.palette(cfg.keep_tone);
+    let track_border = if !interactive {
+        t.border_subtle
+    } else if state.dragging || hovered {
+        spend_pal.border
+    } else {
+        t.border_strong
+    };
+    let spend_fill = if !interactive {
+        t.text_disabled
+    } else if state.dragging || hovered {
+        spend_pal.fill_hover
+    } else {
+        spend_pal.fill
+    };
+    let knob_color = if !interactive {
+        t.text_disabled
+    } else if state.dragging {
+        spend_pal.text_bright
+    } else {
+        t.white
+    };
+
+    let pct = state.display_value.clamp(0.0, 1.0);
+    // Floor both segment widths and use zero child_gap inside the track so
+    // `2*inset + fill_w + knob_w + keep_w <= track_w` strictly holds at every pct
+    // (including 0.0 and 1.0) and can never trigger a grow!() width feedback loop.
+    let travel = (inner_w - knob_w).max(0.0);
+    let fill_w = (travel * pct).floor();
+    let keep_w = (travel - fill_w).floor().max(0.0);
+
+    let mut track_decl = Declaration::new();
+    track_decl
+        .id(track_id)
+        .layout()
+        .width(cfg.width)
+        .height(fixed!(track_h))
+        .padding(Padding::new(pad_x, pad_x, pad_y, pad_y))
+        .child_alignment(align_left_center())
+        .direction(LayoutDirection::LeftToRight)
+        .end();
+    style_surface(
+        &mut track_decl,
+        t.bg_sunken,
+        Some((track_border, t.border_thin)),
+        t.radius_md,
+    );
+
+    clay.with(&track_decl, |clay| {
+        if fill_w > 0.25 {
+            let mut fill_decl = Declaration::new();
+            fill_decl
+                .id(fill_id)
+                .layout()
+                .width(fixed!(fill_w))
+                .height(fixed!(fill_h))
+                .child_alignment(align_center())
+                .end();
+            style_surface(&mut fill_decl, spend_fill, None, t.radius_sm);
+            clay.with(&fill_decl, |clay| {
+                let label = if fill_w >= BUDGET_FULL_LABEL_MIN_W {
+                    Some(cfg.spend_label)
+                } else if fill_w >= BUDGET_SHORT_LABEL_MIN_W {
+                    Some(cfg.spend_short)
+                } else {
+                    None
+                };
+                if let Some(txt) = label {
+                    text_nowrap(clay, txt, FONT_SANS_BOLD, t.font_xs, t.white);
+                }
+            });
+        }
+
+        let mut knob_decl = Declaration::new();
+        knob_decl
+            .id(knob_id)
+            .layout()
+            .width(fixed!(knob_w))
+            .height(grow!())
+            .end();
+        style_surface(&mut knob_decl, knob_color, None, t.radius_xs);
+        clay.with(&knob_decl, |_| {});
+
+        if keep_w > 0.25 {
+            let mut keep_decl = Declaration::new();
+            keep_decl
+                .id(keep_id)
+                .layout()
+                .width(fixed!(keep_w))
+                .height(fixed!(fill_h))
+                .child_alignment(align_center())
+                .end();
+            style_surface(&mut keep_decl, keep_pal.bg_subtle, None, t.radius_sm);
+            clay.with(&keep_decl, |clay| {
+                let label = if keep_w >= BUDGET_FULL_LABEL_MIN_W {
+                    Some(cfg.keep_label)
+                } else if keep_w >= BUDGET_SHORT_LABEL_MIN_W {
+                    Some(cfg.keep_short)
+                } else {
+                    None
+                };
+                if let Some(txt) = label {
+                    text_nowrap(clay, txt, FONT_MONO, t.font_xs, keep_pal.text_bright);
+                }
+            });
+        }
     });
 }

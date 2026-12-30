@@ -99,10 +99,14 @@ pub struct RollEntryView<'cfg, 'render> {
 pub struct RollFeedDockConfig<'cfg, 'render> {
     pub id: &'static str,
     pub scroll_id: &'static str,
+    pub card_id_prefix: &'static str,
     pub title: &'render str,
     pub count_badge: &'render str,
+    pub empty_text: &'render str,
     pub entries: &'cfg [RollEntryView<'cfg, 'render>],
     pub collapsed: bool,
+    /// Optional total height budget for inline [`ui_roll_feed_panel`] so its bottom border never clips.
+    pub max_height: Option<f32>,
     pub header_meta: Option<ElementMeta>,
     pub list_meta: Option<ElementMeta>,
 }
@@ -289,6 +293,148 @@ pub fn ui_roll_entry_card<'clay: 'render, 'render>(
     clicked
 }
 
+fn render_roll_feed_contents<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    scroll: &mut ScrollState,
+    cfg: &RollFeedDockConfig<'_, 'render>,
+    list_h: f32,
+) -> RollFeedDockOutcome {
+    let t = ctx.theme;
+    let mut outcome = RollFeedDockOutcome::default();
+
+    // Header bar (click to collapse / expand)
+    let header_id = clay.id_index(cfg.id, 1);
+    ctx.register_meta(header_id, cfg.header_meta);
+    let can_toggle = ctx.can_interact(true);
+    let hdr_hovered = can_toggle && clay.pointer_over(header_id);
+    if hdr_hovered && ctx.input.pressed {
+        outcome.toggled = true;
+    }
+
+    let mut hdr = Declaration::new();
+    hdr.id(header_id)
+        .layout()
+        .width(grow!())
+        .padding(Padding::new(t.space_md, t.space_md, t.space_sm, t.space_sm))
+        .child_gap(t.space_sm)
+        .child_alignment(align_left_center())
+        .direction(LayoutDirection::LeftToRight)
+        .end();
+    style_surface(
+        &mut hdr,
+        if hdr_hovered {
+            t.bg_elevated
+        } else {
+            t.hit_target
+        },
+        None,
+        t.radius_sm,
+    );
+
+    clay.with(&hdr, |clay| {
+        ui_icon(
+            clay,
+            ctx,
+            cfg.id,
+            2,
+            IconId::Dice,
+            t.icon_sm,
+            t.palette(Tone::Sky).text,
+        );
+        ui_grow(clay, |clay| {
+            text_nowrap(clay, cfg.title, FONT_SANS_BOLD, t.font_sm, t.text_primary);
+        });
+        ui_chip(clay, ctx, cfg.count_badge, Tone::Sky, ChipStyle::Subtle);
+        ui_icon(
+            clay,
+            ctx,
+            cfg.id,
+            3,
+            if cfg.collapsed {
+                IconId::ChevronRight
+            } else {
+                IconId::ChevronDown
+            },
+            t.icon_sm,
+            t.text_muted,
+        );
+    });
+
+    if !cfg.collapsed {
+        let mut body_wrap = Declaration::new();
+        body_wrap
+            .layout()
+            .width(grow!())
+            .padding(Padding::new(t.space_sm, t.space_sm, t.space_2xs, t.space_sm))
+            .end();
+        clay.with(&body_wrap, |clay| {
+            if cfg.entries.is_empty() {
+                let mut empty_box = Declaration::new();
+                empty_box
+                    .layout()
+                    .width(grow!())
+                    .padding(Padding::all(t.space_md))
+                    .child_alignment(align_center())
+                    .end();
+                style_surface(&mut empty_box, t.bg_sunken, None, t.radius_xs);
+                clay.with(&empty_box, |clay| {
+                    text_nowrap(clay, cfg.empty_text, FONT_SANS, t.font_xs, t.text_muted);
+                });
+            } else {
+                let mut scroll_cfg = ScrollAreaConfig::new(cfg.scroll_id, fixed!(list_h));
+                scroll_cfg.gap = t.space_xs;
+                scroll_cfg.meta = cfg.list_meta;
+                ui_scroll_area(clay, ctx, &scroll_cfg, scroll, |clay, ctx| {
+                    for (idx, entry) in cfg.entries.iter().enumerate() {
+                        if ui_roll_entry_card(clay, ctx, cfg.card_id_prefix, idx, entry) {
+                            outcome.clicked_index = Some(idx);
+                        }
+                    }
+                });
+            }
+        });
+    }
+
+    outcome
+}
+
+/// Inline collapsible Roll20-style dice feed panel (fills parent width, e.g. inside a sticky sidebar).
+/// Renders entries oldest-to-newest so the most recent (most significant) roll sits at the bottom.
+pub fn ui_roll_feed_panel<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    scroll: &mut ScrollState,
+    cfg: &RollFeedDockConfig<'_, 'render>,
+) -> RollFeedDockOutcome {
+    let t = ctx.theme;
+    let list_h = cfg
+        .max_height
+        .map(|avail_h| (avail_h - t.roll_panel_chrome_h).floor().max(DOCK_MIN_LIST_H))
+        .unwrap_or(t.roll_dock_max_h)
+        .min(t.roll_dock_max_h);
+
+    let mut panel = Declaration::new();
+    panel
+        .id(clay.id(cfg.id))
+        .layout()
+        .width(grow!())
+        .direction(LayoutDirection::TopToBottom)
+        .end();
+    style_surface(
+        &mut panel,
+        t.bg_panel,
+        Some((t.border_subtle, t.border_thin)),
+        t.radius_md,
+    );
+
+    let mut outcome = RollFeedDockOutcome::default();
+    clay.with(&panel, |clay| {
+        outcome = render_roll_feed_contents(clay, ctx, scroll, cfg, list_h);
+    });
+    outcome
+}
+
 /// Floating bottom-right collapsible Roll20-style dice feed dock.
 /// Renders entries oldest-to-newest so the most recent (most significant) roll sits at the bottom.
 pub fn ui_roll_feed_dock<'clay: 'render, 'render>(
@@ -297,9 +443,6 @@ pub fn ui_roll_feed_dock<'clay: 'render, 'render>(
     scroll: &mut ScrollState,
     cfg: &RollFeedDockConfig<'_, 'render>,
 ) -> RollFeedDockOutcome {
-    if cfg.entries.is_empty() {
-        return RollFeedDockOutcome::default();
-    }
     let t = ctx.theme;
     let dock_w = t
         .roll_dock_w
@@ -334,84 +477,7 @@ pub fn ui_roll_feed_dock<'clay: 'render, 'render>(
     );
 
     clay.with(&dock, |clay| {
-        // Header bar (click to collapse / expand)
-        let header_id = clay.id_index(cfg.id, 1);
-        ctx.register_meta(header_id, cfg.header_meta);
-        let can_toggle = ctx.can_interact(true);
-        let hdr_hovered = can_toggle && clay.pointer_over(header_id);
-        if hdr_hovered && ctx.input.pressed {
-            outcome.toggled = true;
-        }
-
-        let mut hdr = Declaration::new();
-        hdr.id(header_id)
-            .layout()
-            .width(grow!())
-            .padding(Padding::new(t.space_md, t.space_md, t.space_sm, t.space_sm))
-            .child_gap(t.space_sm)
-            .child_alignment(align_left_center())
-            .direction(LayoutDirection::LeftToRight)
-            .end();
-        style_surface(
-            &mut hdr,
-            if hdr_hovered {
-                t.bg_elevated
-            } else {
-                t.hit_target
-            },
-            None,
-            t.radius_sm,
-        );
-
-        clay.with(&hdr, |clay| {
-            ui_icon(
-                clay,
-                ctx,
-                cfg.id,
-                2,
-                IconId::Dice,
-                t.icon_sm,
-                t.palette(Tone::Sky).text,
-            );
-            ui_grow(clay, |clay| {
-                text_nowrap(clay, cfg.title, FONT_SANS_BOLD, t.font_sm, t.text_primary);
-            });
-            ui_chip(clay, ctx, cfg.count_badge, Tone::Sky, ChipStyle::Subtle);
-            ui_icon(
-                clay,
-                ctx,
-                cfg.id,
-                3,
-                if cfg.collapsed {
-                    IconId::ChevronRight
-                } else {
-                    IconId::ChevronDown
-                },
-                t.icon_sm,
-                t.text_muted,
-            );
-        });
-
-        if !cfg.collapsed {
-            let mut body_wrap = Declaration::new();
-            body_wrap
-                .layout()
-                .width(grow!())
-                .padding(Padding::new(t.space_sm, t.space_sm, t.space_2xs, t.space_sm))
-                .end();
-            clay.with(&body_wrap, |clay| {
-                let mut scroll_cfg = ScrollAreaConfig::new(cfg.scroll_id, fixed!(list_h));
-                scroll_cfg.gap = t.space_xs;
-                scroll_cfg.meta = cfg.list_meta;
-                ui_scroll_area(clay, ctx, &scroll_cfg, scroll, |clay, ctx| {
-                    for (idx, entry) in cfg.entries.iter().enumerate() {
-                        if ui_roll_entry_card(clay, ctx, cfg.scroll_id, idx, entry) {
-                            outcome.clicked_index = Some(idx);
-                        }
-                    }
-                });
-            });
-        }
+        outcome = render_roll_feed_contents(clay, ctx, scroll, cfg, list_h);
     });
 
     outcome

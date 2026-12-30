@@ -41,12 +41,9 @@ impl ShopTab {
                 ItemCategory::Ammo,
             ],
             ShopTab::Protection => &[ItemCategory::Shield, ItemCategory::Armor],
-            ShopTab::Gear => &[
-                ItemCategory::Clothing,
-                ItemCategory::Container,
-                ItemCategory::RepairKit,
-            ],
+            ShopTab::Gear => &[ItemCategory::Clothing, ItemCategory::Container],
             ShopTab::ConsumablesAndMagic => &[
+                ItemCategory::RepairKit,
                 ItemCategory::Consumable,
                 ItemCategory::Supply,
                 ItemCategory::MagicStone,
@@ -124,10 +121,9 @@ impl ItemCategory {
         match self {
             ItemCategory::Melee | ItemCategory::Ranged | ItemCategory::Ammo => ShopTab::Weapons,
             ItemCategory::Shield | ItemCategory::Armor => ShopTab::Protection,
-            ItemCategory::Clothing | ItemCategory::Container | ItemCategory::RepairKit => {
-                ShopTab::Gear
-            }
-            ItemCategory::Consumable
+            ItemCategory::Clothing | ItemCategory::Container => ShopTab::Gear,
+            ItemCategory::RepairKit
+            | ItemCategory::Consumable
             | ItemCategory::Supply
             | ItemCategory::MagicStone
             | ItemCategory::Misc => ShopTab::ConsumablesAndMagic,

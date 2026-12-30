@@ -45,8 +45,8 @@ pub const FIELD_BATTLE_ARMOR_STEP: &str = "battle-armor-step";
 const SIDEBAR_W: f32 = 324.0;
 const WIDE_SPLIT_THRESHOLD: f32 = 960.0;
 const TOP_ROW_SPLIT_THRESHOLD: f32 = 1140.0;
-const THREE_COL_SLOT_THRESHOLD: f32 = 1140.0;
-const TWO_COL_SLOT_THRESHOLD: f32 = 760.0;
+const THREE_COL_SLOT_THRESHOLD: f32 = 960.0;
+const TWO_COL_SLOT_THRESHOLD: f32 = 680.0;
 const AP_BAR_MAX_W: f32 = 880.0;
 const AP_INPUT_W: f32 = 72.0;
 const STEP_INPUT_W: f32 = 56.0;
@@ -117,7 +117,7 @@ pub struct BattleScreenState {
     pub slot_drafts: BTreeMap<(u64, usize), String>,
     pub slot_errors: BTreeMap<(u64, usize), String>,
     pub open_cheatsheets: BTreeSet<u64>,
-    pub closed_quiver_ammo: BTreeSet<u64>,
+    pub open_quiver_ammo: BTreeSet<u64>,
     pub vital_log: Vec<VitalLogEntry>,
     pub total_dmg_taken: i32,
     pub total_healed: i32,
@@ -141,7 +141,7 @@ impl Default for BattleScreenState {
             slot_drafts: BTreeMap::new(),
             slot_errors: BTreeMap::new(),
             open_cheatsheets: BTreeSet::new(),
-            closed_quiver_ammo: BTreeSet::new(),
+            open_quiver_ammo: BTreeSet::new(),
             vital_log: Vec::new(),
             total_dmg_taken: 0,
             total_healed: 0,
@@ -853,7 +853,7 @@ fn format_battle_weapon(
         .collect();
 
     let is_ranged = item.category == ItemCategory::Ranged;
-    let quiver_open = !ui.closed_quiver_ammo.contains(&item.id);
+    let quiver_open = ui.open_quiver_ammo.contains(&item.id);
     let q_arrow = if quiver_open { "▲" } else { "▼" };
     let quiver_toggle_label = format!("{q_arrow} Amunicja w kołczanie ({quiver_count})");
 
@@ -1098,14 +1098,17 @@ pub fn render_battle_ap_bar<'clay: 'render, 'render>(
 /// Renders the scrollable Battle (`Walka`) dashboard body:
 /// Left Sidebar (`Statystyki Postaci` + `Szczegóły Zbroi`) + Right Main Column
 /// (`Zdrowie & Obrażenia` | `Magia i Efekty`, followed by full-width `Broń i Ataki`).
-pub fn render_battle_screen<'clay: 'render, 'render>(
+pub fn render_battle_screen<'clay: 'render, 'render, F>(
     clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
     ctx: &mut UiContext<'render>,
     ui: &'render BattleScreenState,
     strings: &'render BattleScreenStrings,
     scroll_offset_y: f32,
     actions_out: &mut Vec<BattleUiAction>,
-) {
+    render_below_sidebar: F,
+) where
+    F: FnOnce(&mut ClayLayoutScope<'clay, 'render, (), ()>, &mut UiContext<'render>, Option<f32>),
+{
     let t = ctx.theme;
     let wide = ctx.input.width >= WIDE_SPLIT_THRESHOLD;
 
@@ -1124,14 +1127,20 @@ pub fn render_battle_screen<'clay: 'render, 'render>(
     ui_page_container(clay, ctx, &page_cfg, |clay, ctx| {
         let t = ctx.theme;
 
-        // 1. Left Sidebar: Statystyki Postaci (sticky on wide layouts, clamped to right column height)
-        let sidebar_card_id = clay.id("battle-sidebar-card");
+        // 1. Left Sidebar: Statystyki Postaci + Roll20 Feed (sticky on wide layouts, clamped to right column height)
+        let sidebar_stack_id = clay.id("battle-sidebar-stack");
         let main_col_id = clay.id("battle-main-col");
+        let page_scroll_h = clay
+            .bounding_box(clay.id("page-scroll"))
+            .map_or(ctx.input.height, |b| b.height);
         let sticky_y = if wide {
-            let sidebar_h = clay.bounding_box(sidebar_card_id).map_or(0.0, |b| b.height);
+            let sidebar_h = clay.bounding_box(sidebar_stack_id).map_or(0.0, |b| b.height);
             let main_h = clay.bounding_box(main_col_id).map_or(0.0, |b| b.height);
             let max_sticky = (main_h - sidebar_h).max(0.0);
-            scroll_offset_y.clamp(0.0, max_sticky).floor()
+            // If the combined sidebar (Stats + Roll20) is taller than the scroll viewport, let the
+            // user scroll the bottom of Roll20 (including its bottom border) cleanly into view first.
+            let overflow_h = (sidebar_h - page_scroll_h + f32::from(t.space_sm)).max(0.0);
+            (scroll_offset_y - overflow_h).clamp(0.0, max_sticky).floor()
         } else {
             0.0
         };
@@ -1148,7 +1157,18 @@ pub fn render_battle_screen<'clay: 'render, 'render>(
                 spacer.layout().width(grow!()).height(fixed!(sticky_y)).end();
                 clay.with(&spacer, |_| {});
             }
-            render_battle_sidebar(clay, ctx, strings);
+            let mut stack_decl = Declaration::new();
+            stack_decl
+                .id(sidebar_stack_id)
+                .layout()
+                .width(grow!())
+                .child_gap(t.space_md)
+                .direction(LayoutDirection::TopToBottom)
+                .end();
+            clay.with(&stack_decl, |clay| {
+                render_battle_sidebar(clay, ctx, strings);
+                render_below_sidebar(clay, ctx, None);
+            });
         });
 
         // 2. Right Main Column: Survival + Magic row, then full-width Weapons & Action Card Slots
@@ -1778,7 +1798,7 @@ fn render_vital_log_panel<'clay: 'render, 'render>(
         if ui.vital_log.is_empty() {
             ui_text(
                 clay,
-                "Brak wpisów — obrażenia i leczenie pojawią się tutaj.",
+                "Brak wpisów.",
                 FONT_SANS,
                 t.font_2xs,
                 t.text_muted,
@@ -2566,9 +2586,7 @@ fn render_weapon_block<'clay: 'render, 'render>(
             ui_grow(clay, |clay| {
                 ui_row_center(clay, t.space_sm, |clay| {
                     ui_text(clay, &weapon.name_label, FONT_SANS_BOLD, t.font_lg, t.text_primary);
-                    ui_chip(clay, ctx, "Podręczne", Tone::Amber, ChipStyle::Subtle);
                     ui_chip(clay, ctx, weapon.category_label, Tone::Neutral, ChipStyle::Subtle);
-                    ui_text_nowrap(clay, &weapon.space_label, FONT_MONO, t.font_xs, t.text_muted);
                 });
             });
         });
@@ -2615,10 +2633,10 @@ fn render_weapon_block<'clay: 'render, 'render>(
                         &ButtonConfig::new("battle-quiver-toggle", &weapon.quiver_toggle_label)
                             .with_style(ButtonStyle::Subtle(Tone::Rose))
                             .with_size(ButtonSize::Sm)
-                            .with_meta(if w_idx == 0 {
-                                Some(ElementMeta::new("battle-quiver-toggle-0", "button"))
-                            } else {
-                                None
+                            .with_meta(match w_idx {
+                                0 => Some(ElementMeta::new("battle-quiver-toggle-0", "button")),
+                                1 => Some(ElementMeta::new("battle-quiver-toggle-1", "button")),
+                                _ => None,
                             }),
                     )
                 {
@@ -2640,14 +2658,6 @@ fn render_weapon_block<'clay: 'render, 'render>(
         ui_hairline(clay, ctx);
 
         // Stamina Slots Grid
-        ui_text_nowrap(
-            clay,
-            &weapon.slots_header,
-            FONT_SANS_BOLD,
-            t.font_xs,
-            t.palette(Tone::Amber).text,
-        );
-
         let cols = if ctx.input.width >= THREE_COL_SLOT_THRESHOLD {
             3
         } else if ctx.input.width >= TWO_COL_SLOT_THRESHOLD {
@@ -2656,15 +2666,16 @@ fn render_weapon_block<'clay: 'render, 'render>(
             1
         };
 
+        let col_frac = 1.0 / cols as f32;
         for chunk in weapon.slots.chunks(cols) {
             ui_row(clay, t.space_md, |clay| {
                 for slot in chunk {
-                    render_weapon_slot_card(clay, ctx, w_idx, slot, actions_out);
+                    render_weapon_slot_card(clay, ctx, w_idx, col_frac, slot, actions_out);
                 }
-                // Fill trailing columns so cards keep uniform width
+                // Fill trailing columns so every card keeps identical 1/cols width
                 for _ in chunk.len()..cols {
                     let mut spacer = Declaration::new();
-                    spacer.layout().width(grow!()).end();
+                    spacer.layout().width(Sizing::Percent(col_frac)).end();
                     clay.with(&spacer, |_| {});
                 }
             });
@@ -2767,6 +2778,7 @@ fn render_quiver_ammo_panel<'clay: 'render, 'render>(
         1
     };
 
+    let col_frac = 1.0 / cols as f32;
     ui_col(clay, t.space_xs, |clay| {
         for (chunk_idx, chunk) in ammo_list.chunks(cols).enumerate() {
             ui_row(clay, t.space_sm, |clay| {
@@ -2776,7 +2788,7 @@ fn render_quiver_ammo_panel<'clay: 'render, 'render>(
                     let mut card = Declaration::new();
                     card.id(clay.id_index("battle-ammo-card", unique_idx))
                         .layout()
-                        .width(grow!())
+                        .width(Sizing::Percent(col_frac))
                         .height(grow!())
                         .padding(Padding::all(t.space_sm))
                         .child_gap(t.space_xs)
@@ -2898,7 +2910,7 @@ fn render_quiver_ammo_panel<'clay: 'render, 'render>(
                 }
                 for _ in chunk.len()..cols {
                     let mut spacer = Declaration::new();
-                    spacer.layout().width(grow!()).end();
+                    spacer.layout().width(Sizing::Percent(col_frac)).end();
                     clay.with(&spacer, |_| {});
                 }
             });
@@ -2910,6 +2922,7 @@ fn render_weapon_slot_card<'clay: 'render, 'render>(
     clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
     ctx: &mut UiContext<'render>,
     w_idx: usize,
+    col_frac: f32,
     slot: &'render FormattedWeaponSlot,
     actions_out: &mut Vec<BattleUiAction>,
 ) {
@@ -2950,7 +2963,7 @@ fn render_weapon_slot_card<'clay: 'render, 'render>(
     outer
         .id(card_id)
         .layout()
-        .width(grow!())
+        .width(Sizing::Percent(col_frac))
         .height(grow!())
         .padding(Padding::all(t.space_md))
         .child_gap(t.space_sm)

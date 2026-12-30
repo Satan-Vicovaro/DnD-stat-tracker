@@ -139,6 +139,7 @@ pub struct Theme {
     pub dock_panel_z: i16,
     pub roll_dock_w: f32,
     pub roll_dock_max_h: f32,
+    pub roll_panel_chrome_h: f32,
     pub die_token_size: f32,
     pub roll_total_min_w: f32,
 
@@ -282,7 +283,8 @@ impl Default for Theme {
             toast_gap: 10,
             dock_panel_z: 80,
             roll_dock_w: 316.0,
-            roll_dock_max_h: 340.0,
+            roll_dock_max_h: 420.0,
+            roll_panel_chrome_h: 56.0,
             die_token_size: 28.0,
             roll_total_min_w: 34.0,
 
