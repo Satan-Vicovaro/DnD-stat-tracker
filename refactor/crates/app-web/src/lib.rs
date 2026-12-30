@@ -681,6 +681,9 @@ impl ShowcaseApp {
         self.widgets.slider.tick(dt);
         self.inv_ui.split_modal.slider.tick(dt);
         self.inv_ui.repair_modal.slider.tick(dt);
+        self.inv_ui.expanded_item_ids.tick(dt);
+        self.inv_ui.expanded_wagon_ids.tick(dt);
+        self.shop_ui.expanded_ids.tick(dt);
         self.char_ui.status_modal.controls.active_toggle.tick(dt);
         self.char_ui.tick_bars(&self.engine, dt);
         self.battle_ui.tick_bars(&self.engine, dt);
@@ -1193,14 +1196,10 @@ impl ShowcaseApp {
                     }
                 }
                 BattleUiAction::ToggleCheatsheet(item_id) => {
-                    if !self.battle_ui.open_cheatsheets.remove(&item_id) {
-                        self.battle_ui.open_cheatsheets.insert(item_id);
-                    }
+                    self.battle_ui.open_cheatsheets.toggle(item_id);
                 }
                 BattleUiAction::ToggleQuiverAmmo(item_id) => {
-                    if !self.battle_ui.open_quiver_ammo.remove(&item_id) {
-                        self.battle_ui.open_quiver_ammo.insert(item_id);
-                    }
+                    self.battle_ui.open_quiver_ammo.toggle(item_id);
                 }
                 BattleUiAction::UseWeaponSlot {
                     item_id,
@@ -1260,14 +1259,12 @@ impl ShowcaseApp {
     }
 
     fn toggle_inventory_expand(&mut self, id: u64, is_wagon: bool) {
-        let set = if is_wagon {
+        let reveals = if is_wagon {
             &mut self.inv_ui.expanded_wagon_ids
         } else {
             &mut self.inv_ui.expanded_item_ids
         };
-        if !set.remove(&id) {
-            set.insert(id);
-        }
+        reveals.toggle(id);
     }
 
     fn handle_inventory_drop(
@@ -1867,9 +1864,7 @@ impl ShowcaseApp {
                     self.shop_ui.search_query.clear();
                 }
                 ShopUiAction::ToggleExpand(id) => {
-                    if !self.shop_ui.expanded_ids.remove(&id) {
-                        self.shop_ui.expanded_ids.insert(id);
-                    }
+                    self.shop_ui.expanded_ids.toggle(id);
                 }
                 ShopUiAction::OpenBuyModal(template_id) => {
                     if let Some(tpl) = self
@@ -2492,7 +2487,21 @@ mod tests {
         (app, sink)
     }
 
+    fn has_animating_reveals(app: &ShowcaseApp) -> bool {
+        app.inv_ui.expanded_item_ids.is_animating()
+            || app.inv_ui.expanded_wagon_ids.is_animating()
+            || app.shop_ui.expanded_ids.is_animating()
+            || app.battle_ui.open_cheatsheets.is_animating()
+            || app.battle_ui.open_quiver_ammo.is_animating()
+    }
+
     fn click_test_id(app: &mut ShowcaseApp, sink: &mut HeadlessSink, test_id: &str) {
+        for _ in 0..15 {
+            if !has_animating_reveals(app) {
+                break;
+            }
+            app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, sink);
+        }
         if !app.is_modal_open() && !test_id.starts_with("gal-sel-") {
             if !sink.has_test_id(test_id) {
                 app.on_wheel(0.0, 420.0);

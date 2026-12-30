@@ -12,6 +12,7 @@ use clay_layout::{
 use crate::{
     context::{ElementMeta, UiContext},
     controls::{ButtonConfig, ButtonSize, ButtonStyle, ui_button},
+    layout::{RevealState, ui_collapsible},
     primitives::{
         ANIM_SNAP_EPSILON, BadgePillSpec, align_center, align_left_center, align_right_center,
         grow_box, render_badge_pill, render_divider_bar, render_icon_dismiss_btn,
@@ -27,6 +28,8 @@ const TOAST_EXIT_SEC: f32 = 0.15;
 const TOAST_SLIDE_OFFSET_PX: f32 = 14.0;
 const TOAST_PROGRESS_H: f32 = 3.0;
 const TOAST_MIN_ALPHA: f32 = 0.02;
+const TOOLTIP_ENTER_SEC: f32 = 0.09;
+const TOOLTIP_SLIDE_PX: f32 = 4.0;
 
 /// Visual tab variant for [`ui_tabs`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -342,12 +345,12 @@ fn render_accordion_header<'clay: 'render, 'render>(
     toggled
 }
 
-/// Collapsible section with clickable header and expanded child body.
+/// Collapsible section with clickable header and fast spring-animated body reveal.
 pub fn ui_accordion<'clay: 'render, 'render, F>(
     clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
     ctx: &mut UiContext<'render>,
     cfg: &AccordionConfig<'render>,
-    open: &mut bool,
+    state: &mut RevealState,
     body: F,
 ) where
     F: FnOnce(&mut ClayLayoutScope<'clay, 'render, (), ()>, &mut UiContext<'render>),
@@ -355,6 +358,8 @@ pub fn ui_accordion<'clay: 'render, 'render, F>(
     let t = ctx.theme;
     let interactive = ctx.can_interact(cfg.bypass_readonly);
     let header_id = clay.id_index(cfg.id, 1);
+    let clip_id = clay.id_index(cfg.id, 2);
+    let inner_id = clay.id_index(cfg.id, 3);
     ctx.register_meta(header_id, cfg.header_meta);
     let pal = t.palette(cfg.tone);
 
@@ -368,26 +373,29 @@ pub fn ui_accordion<'clay: 'render, 'render, F>(
     style_surface(
         &mut card_decl,
         t.bg_panel,
-        Some((if *open { pal.border } else { t.border_subtle }, t.border_thin)),
+        Some((if state.open { pal.border } else { t.border_subtle }, t.border_thin)),
         t.radius_sm,
     );
 
     clay.with(&card_decl, |clay| {
-        if render_accordion_header(clay, ctx, cfg, header_id, *open, interactive) {
-            *open = !*open;
+        if render_accordion_header(clay, ctx, cfg, header_id, state.open, interactive) {
+            state.toggle();
         }
-        if *open {
-            render_divider_bar(clay, t);
-            let mut body_decl = Declaration::new();
-            body_decl
-                .layout()
-                .width(grow!())
-                .padding(Padding::all(t.space_md))
-                .child_gap(t.space_sm)
-                .direction(LayoutDirection::TopToBottom)
-                .end()
-                .background_color(t.bg_sunken);
-            clay.with(&body_decl, |clay| body(clay, ctx));
+        state.tick(ctx.input.dt);
+        if state.is_visible() {
+            ui_collapsible(clay, ctx, clip_id, inner_id, *state, |clay, ctx| {
+                render_divider_bar(clay, t);
+                let mut body_decl = Declaration::new();
+                body_decl
+                    .layout()
+                    .width(grow!())
+                    .padding(Padding::all(t.space_md))
+                    .child_gap(t.space_sm)
+                    .direction(LayoutDirection::TopToBottom)
+                    .end()
+                    .background_color(t.bg_sunken);
+                clay.with(&body_decl, |clay| body(clay, ctx));
+            });
         }
     });
 }
@@ -431,26 +439,32 @@ fn render_tooltip_popup<'clay: 'render, 'render>(
     let popup_id = clay.id_index(cfg.id, 1);
     ctx.register_meta(popup_id, cfg.popup_meta);
 
+    let elapsed = ctx.focus.track_tooltip_hover(cfg.id, ctx.input.dt);
+    let progress = (elapsed / TOOLTIP_ENTER_SEC).clamp(0.0, 1.0);
+    let eased = 1.0 - (1.0 - progress).powi(3);
+    let alpha = eased.clamp(TOAST_MIN_ALPHA, 1.0);
+    let slide = (1.0 - eased) * TOOLTIP_SLIDE_PX;
+
     let (el_pt, parent_pt, dy) = match cfg.placement {
         TooltipPlacement::Below => (
             FloatingAttachPointType::CenterTop,
             FloatingAttachPointType::CenterBottom,
-            f32::from(t.space_xs),
+            f32::from(t.space_xs) - slide,
         ),
         TooltipPlacement::Above => (
             FloatingAttachPointType::CenterBottom,
             FloatingAttachPointType::CenterTop,
-            -f32::from(t.space_xs),
+            -f32::from(t.space_xs) + slide,
         ),
         TooltipPlacement::BelowStart => (
             FloatingAttachPointType::LeftTop,
             FloatingAttachPointType::LeftBottom,
-            f32::from(t.space_xs),
+            f32::from(t.space_xs) - slide,
         ),
         TooltipPlacement::AboveStart => (
             FloatingAttachPointType::LeftBottom,
             FloatingAttachPointType::LeftTop,
-            -f32::from(t.space_xs),
+            -f32::from(t.space_xs) + slide,
         ),
     };
 
@@ -470,7 +484,12 @@ fn render_tooltip_popup<'clay: 'render, 'render>(
         .z_index(t.tooltip_z)
         .pointer_capture_mode(PointerCaptureMode::Passthrough)
         .end();
-    style_surface(&mut pop_decl, t.bg_sunken, Some((t.border_strong, t.border_thin)), t.radius_sm);
+    style_surface(
+        &mut pop_decl,
+        scale_alpha(t.bg_sunken, alpha),
+        Some((scale_alpha(t.border_strong, alpha), t.border_thin)),
+        t.radius_sm,
+    );
 
     clay.with(&pop_decl, |clay| {
         let mut title_decl = Declaration::new();
@@ -480,11 +499,17 @@ fn render_tooltip_popup<'clay: 'render, 'render>(
             .padding(Padding::new(0, 0, 0, t.space_2xs))
             .end()
             .border()
-            .color(t.border_subtle)
+            .color(scale_alpha(t.border_subtle, alpha))
             .bottom(t.border_thin)
             .end();
         clay.with(&title_decl, |clay| {
-            text(clay, cfg.tooltip_title, FONT_SANS_BOLD, t.font_xs, t.text_primary);
+            text(
+                clay,
+                cfg.tooltip_title,
+                FONT_SANS_BOLD,
+                t.font_xs,
+                scale_alpha(t.text_primary, alpha),
+            );
         });
 
         for row in cfg.rows {
@@ -498,9 +523,21 @@ fn render_tooltip_popup<'clay: 'render, 'render>(
                 .end();
             clay.with(&row_decl, |clay| {
                 grow_box(clay, |clay| {
-                    text(clay, row.label, FONT_SANS, t.font_xs, t.text_secondary);
+                    text(
+                        clay,
+                        row.label,
+                        FONT_SANS,
+                        t.font_xs,
+                        scale_alpha(t.text_secondary, alpha),
+                    );
                 });
-                text_nowrap(clay, row.value, FONT_MONO, t.font_xs, pal.text_bright);
+                text_nowrap(
+                    clay,
+                    row.value,
+                    FONT_MONO,
+                    t.font_xs,
+                    scale_alpha(pal.text_bright, alpha),
+                );
             });
         }
     });

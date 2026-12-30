@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use clay_layout::{
     ClayLayoutScope, Declaration, fixed, grow,
     elements::{FloatingAttachPointType, FloatingAttachToElement, PointerCaptureMode},
@@ -24,9 +22,9 @@ use ui_kit::{
         TextInputConfig, ui_auto_text_area, ui_select, ui_stepper, ui_text_input,
     },
     layout::{
-        PageContainerConfig, ScrollAreaConfig, ScrollState, SectionHeaderConfig, StripCardConfig,
-        ui_col, ui_divider, ui_field_group, ui_field_group_fit, ui_grow, ui_hairline,
-        ui_page_container, ui_row, ui_row_center, ui_scroll_area, ui_section_header,
+        PageContainerConfig, RevealMap, ScrollAreaConfig, ScrollState, SectionHeaderConfig,
+        StripCardConfig, ui_col, ui_divider, ui_field_group, ui_field_group_fit, ui_grow,
+        ui_hairline, ui_page_container, ui_row, ui_row_center, ui_scroll_area, ui_section_header,
         ui_strip_card_with_overlay, ui_text, ui_text_nowrap,
     },
     overlays::{ModalConfig, ModalSize, ui_modal},
@@ -942,8 +940,8 @@ pub struct InventoryDragState {
 /// UI-only state for the `Przedmioty` (Inventory & Equipment) screen.
 #[derive(Debug, Clone, Default)]
 pub struct InventoryScreenState {
-    pub expanded_item_ids: BTreeSet<u64>,
-    pub expanded_wagon_ids: BTreeSet<u64>,
+    pub expanded_item_ids: RevealMap<u64>,
+    pub expanded_wagon_ids: RevealMap<u64>,
     pub heal_drafts: std::collections::BTreeMap<u64, String>,
     pub drag: Option<InventoryDragState>,
     pub split_modal: SplitModalState,
@@ -2419,11 +2417,12 @@ fn render_item_card<'clay: 'render, 'render>(
 ) {
     let t = ctx.theme;
     let is_wagon = card.location == ItemLocation::Wagon;
-    let expanded = if is_wagon {
-        ui.expanded_wagon_ids.contains(&card.id)
+    let reveal = if is_wagon {
+        ui.expanded_wagon_ids.state(&card.id)
     } else {
-        ui.expanded_item_ids.contains(&card.id)
+        ui.expanded_item_ids.state(&card.id)
     };
+    let expanded = reveal.open;
     let hdr_str = INV_ITEM_HDR_IDS[card.slot_idx];
     let idx = card.slot_idx as u32 + 1;
     let card_box_id = clay.id_index("inv-card", idx);
@@ -2471,6 +2470,7 @@ fn render_item_card<'clay: 'render, 'render>(
 
     let strip_cfg = StripCardConfig {
         header_meta: Some(ElementMeta::new(hdr_str, "button")),
+        reveal: Some(reveal),
         header_pad_left: t.space_sm,
         border_color,
         border_width,

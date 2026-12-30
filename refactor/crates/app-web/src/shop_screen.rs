@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use clay_layout::{
     ClayLayoutScope, Declaration, fixed, grow,
     layout::LayoutDirection,
@@ -17,9 +15,9 @@ use ui_kit::{
     icons::IconId,
     inputs::{StepperAction, StepperConfig, StepperSize, TextInputConfig, ui_stepper, ui_text_input},
     layout::{
-        CardConfig, PageContainerConfig, SectionHeaderConfig, StripCardConfig, ui_card, ui_col,
-        ui_divider, ui_grow, ui_page_container, ui_row_center, ui_section_header, ui_strip_card,
-        ui_text, ui_text_nowrap,
+        CardConfig, PageContainerConfig, RevealMap, RevealState, SectionHeaderConfig,
+        StripCardConfig, ui_card, ui_col, ui_divider, ui_grow, ui_page_container, ui_row_center,
+        ui_section_header, ui_strip_card, ui_text, ui_text_nowrap,
     },
     overlays::{ModalConfig, ModalSize, TabItem, TabStyle, TabsConfig, ui_modal, ui_tabs},
     theme::{FONT_MONO, FONT_SANS, FONT_SANS_BOLD, ItemTone, Tone},
@@ -194,7 +192,7 @@ fn parse_u32_or_zero(raw: &str) -> Option<u32> {
 pub struct ShopScreenState {
     pub active_tab: ShopTab,
     pub search_query: String,
-    pub expanded_ids: BTreeSet<String>,
+    pub expanded_ids: RevealMap<String>,
     pub payment_modal: PaymentModalState,
     pub actions: Vec<ShopUiAction>,
 }
@@ -204,7 +202,7 @@ impl Default for ShopScreenState {
         Self {
             active_tab: ShopTab::All,
             search_query: String::new(),
-            expanded_ids: BTreeSet::new(),
+            expanded_ids: RevealMap::new(),
             payment_modal: PaymentModalState::default(),
             actions: Vec::new(),
         }
@@ -605,8 +603,8 @@ fn render_shop_subgroup<'clay: 'render, 'render>(
         });
 
         for item in &group.items {
-            let expanded = ui.expanded_ids.contains(&item.id);
-            render_shop_item_card(clay, ctx, item, expanded, actions_out);
+            let reveal = ui.expanded_ids.state(&item.id);
+            render_shop_item_card(clay, ctx, item, reveal, actions_out);
         }
     });
 }
@@ -615,9 +613,10 @@ fn render_shop_item_card<'clay: 'render, 'render>(
     clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
     ctx: &mut UiContext<'render>,
     item: &'render FormattedShopItem,
-    expanded: bool,
+    reveal: RevealState,
     actions_out: &mut Vec<ShopUiAction>,
 ) {
+    let expanded = reveal.open;
     let t = ctx.theme;
     let hdr_str = SHOP_ITEM_HDR_IDS[item.slot_idx];
     let buy_str = SHOP_BUY_BTN_IDS[item.slot_idx];
@@ -625,6 +624,7 @@ fn render_shop_item_card<'clay: 'render, 'render>(
 
     let strip_cfg = StripCardConfig {
         header_meta: Some(ElementMeta::new(hdr_str, "button")),
+        reveal: Some(reveal),
         ..StripCardConfig::new(
             clay.id_index("shop-card", idx),
             clay.id(hdr_str),

@@ -183,22 +183,38 @@ pub trait RenderSink {
     fn sync_text_overlay(&mut self, overlay: Option<TextOverlaySpec<'_>>);
 }
 
-/// Tracks which text input currently owns focus across frames.
+/// Tracks which text input currently owns focus across frames (plus active hover tooltip timer).
 #[derive(Debug, Clone, Default)]
 pub struct FocusState {
     pub active_id: Option<&'static str>,
     pub just_focused: bool,
     pub focused_kept_alive: bool,
+    tooltip_id: Option<&'static str>,
+    tooltip_elapsed: f32,
+    tooltip_seen_this_frame: bool,
 }
 
 impl FocusState {
-    /// Prepares focus flags at the start of a layout frame.
+    /// Prepares focus and tooltip-hover flags at the start of a layout frame.
     pub fn begin_frame(&mut self, pressed: bool, key_escape: bool) {
         self.just_focused = false;
+        self.tooltip_seen_this_frame = false;
         if key_escape {
             self.active_id = None;
         }
         self.focused_kept_alive = !pressed;
+    }
+
+    /// Advances and returns the hover duration (in seconds) for tooltip `id`.
+    pub fn track_tooltip_hover(&mut self, id: &'static str, dt: f32) -> f32 {
+        self.tooltip_seen_this_frame = true;
+        if self.tooltip_id == Some(id) {
+            self.tooltip_elapsed += dt.max(0.0);
+        } else {
+            self.tooltip_id = Some(id);
+            self.tooltip_elapsed = 0.0;
+        }
+        self.tooltip_elapsed
     }
 
     /// Requests focus for `id` (for example on click inside a text field).
@@ -219,10 +235,14 @@ impl FocusState {
         self.just_focused = false;
     }
 
-    /// Finalizes focus state after layout; blurs if a click landed outside any text field.
+    /// Finalizes focus and tooltip-hover state after layout.
     pub fn end_frame(&mut self, pressed: bool) {
         if pressed && !self.focused_kept_alive {
             self.active_id = None;
+        }
+        if !self.tooltip_seen_this_frame {
+            self.tooltip_id = None;
+            self.tooltip_elapsed = 0.0;
         }
     }
 

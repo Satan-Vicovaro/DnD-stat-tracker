@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use clay_layout::{
     ClayLayoutScope, Declaration, fixed, grow,
@@ -23,8 +23,9 @@ use ui_kit::{
     icons::{IconId, ui_icon},
     inputs::{TextInputConfig, ui_text_input},
     layout::{
-        CardConfig, PageContainerConfig, ui_card, ui_col, ui_grow, ui_hairline, ui_page_container,
-        ui_row, ui_row_center, ui_row_fit, ui_text, ui_text_nowrap, ui_vspacer,
+        CardConfig, PageContainerConfig, RevealMap, RevealState, ui_card, ui_col, ui_collapsible,
+        ui_grow, ui_hairline, ui_page_container, ui_row, ui_row_center, ui_row_fit, ui_text,
+        ui_text_nowrap, ui_vspacer,
     },
     table::{
         ColumnAlign, DataCell, DataColumn, DataRow, DataTableConfig, TableDensity, TableStyle,
@@ -116,8 +117,8 @@ pub struct BattleScreenState {
     pub planned_mana_buffs: BTreeMap<ManaBuffKind, i32>,
     pub slot_drafts: BTreeMap<(u64, usize), String>,
     pub slot_errors: BTreeMap<(u64, usize), String>,
-    pub open_cheatsheets: BTreeSet<u64>,
-    pub open_quiver_ammo: BTreeSet<u64>,
+    pub open_cheatsheets: RevealMap<u64>,
+    pub open_quiver_ammo: RevealMap<u64>,
     pub vital_log: Vec<VitalLogEntry>,
     pub total_dmg_taken: i32,
     pub total_healed: i32,
@@ -140,8 +141,8 @@ impl Default for BattleScreenState {
             planned_mana_buffs: BTreeMap::new(),
             slot_drafts: BTreeMap::new(),
             slot_errors: BTreeMap::new(),
-            open_cheatsheets: BTreeSet::new(),
-            open_quiver_ammo: BTreeSet::new(),
+            open_cheatsheets: RevealMap::new(),
+            open_quiver_ammo: RevealMap::new(),
             vital_log: Vec::new(),
             total_dmg_taken: 0,
             total_healed: 0,
@@ -183,6 +184,8 @@ impl BattleScreenState {
         self.armor_bar.tick(armor, dt);
         self.mana_pool_bar.tick(mp, dt);
         self.mana_turn_bar.tick(mt, dt);
+        self.open_cheatsheets.tick(dt);
+        self.open_quiver_ammo.tick(dt);
     }
 
     pub fn sync_from_engine(&mut self, engine: &GameEngine, ap_focused: bool) {
@@ -422,10 +425,10 @@ pub struct FormattedBattleWeapon {
     pub description: String,
     pub mod_chips: Vec<String>,
     pub is_ranged: bool,
-    pub cheatsheet_open: bool,
+    pub cheatsheet_reveal: RevealState,
     pub cheatsheet_toggle_label: String,
     pub cheatsheet_rows: Vec<FormattedCheatsheetRow>,
-    pub quiver_open: bool,
+    pub quiver_reveal: RevealState,
     pub quiver_toggle_label: String,
     pub slots_header: String,
     pub slots: Vec<FormattedWeaponSlot>,
@@ -804,8 +807,8 @@ fn format_battle_weapon(
 
     let mut sorted_actions: Vec<&ActionCard> = item.actions.iter().collect();
     sorted_actions.sort_by_key(|a| a.card_value);
-    let cheatsheet_open = ui.open_cheatsheets.contains(&item.id);
-    let cs_arrow = if cheatsheet_open { "▲" } else { "▼" };
+    let cheatsheet_reveal = ui.open_cheatsheets.state(&item.id);
+    let cs_arrow = if cheatsheet_reveal.open { "▲" } else { "▼" };
     let cheatsheet_toggle_label = format!(
         "{cs_arrow} Ściąga kart akcji ({})",
         sorted_actions.len()
@@ -853,8 +856,8 @@ fn format_battle_weapon(
         .collect();
 
     let is_ranged = item.category == ItemCategory::Ranged;
-    let quiver_open = ui.open_quiver_ammo.contains(&item.id);
-    let q_arrow = if quiver_open { "▲" } else { "▼" };
+    let quiver_reveal = ui.open_quiver_ammo.state(&item.id);
+    let q_arrow = if quiver_reveal.open { "▲" } else { "▼" };
     let quiver_toggle_label = format!("{q_arrow} Amunicja w kołczanie ({quiver_count})");
 
     let mut slots = Vec::with_capacity(stamina_slots);
@@ -941,10 +944,10 @@ fn format_battle_weapon(
         description: item.description.clone(),
         mod_chips,
         is_ranged,
-        cheatsheet_open,
+        cheatsheet_reveal,
         cheatsheet_toggle_label,
         cheatsheet_rows,
-        quiver_open,
+        quiver_reveal,
         quiver_toggle_label,
         slots_header: format!("Sloty Wytrwałości ({stamina_slots})"),
         slots,
@@ -2646,13 +2649,21 @@ fn render_weapon_block<'clay: 'render, 'render>(
         }
 
         // Collapsible Cheatsheet Table
-        if weapon.cheatsheet_open && !weapon.cheatsheet_rows.is_empty() {
-            render_weapon_cheatsheet(clay, ctx, w_idx, &weapon.cheatsheet_rows);
+        if weapon.cheatsheet_reveal.is_visible() && !weapon.cheatsheet_rows.is_empty() {
+            let clip_id = clay.id_index("battle-cs-clip", (w_idx + 1) as u32);
+            let inner_id = clay.id_index("battle-cs-inner", (w_idx + 1) as u32);
+            ui_collapsible(clay, ctx, clip_id, inner_id, weapon.cheatsheet_reveal, |clay, ctx| {
+                render_weapon_cheatsheet(clay, ctx, w_idx, &weapon.cheatsheet_rows);
+            });
         }
 
         // Collapsible Quiver Ammo Section (for ranged weapons)
-        if weapon.is_ranged && weapon.quiver_open && !quiver_ammo.is_empty() {
-            render_quiver_ammo_panel(clay, ctx, w_idx, quiver_ammo, actions_out);
+        if weapon.is_ranged && weapon.quiver_reveal.is_visible() && !quiver_ammo.is_empty() {
+            let clip_id = clay.id_index("battle-qv-clip", (w_idx + 1) as u32);
+            let inner_id = clay.id_index("battle-qv-inner", (w_idx + 1) as u32);
+            ui_collapsible(clay, ctx, clip_id, inner_id, weapon.quiver_reveal, |clay, ctx| {
+                render_quiver_ammo_panel(clay, ctx, w_idx, quiver_ammo, actions_out);
+            });
         }
 
         ui_hairline(clay, ctx);

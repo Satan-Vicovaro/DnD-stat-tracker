@@ -21,8 +21,8 @@ use ui_kit::{
         ui_text_input,
     },
     layout::{
-        CardConfig, ScrollAreaConfig, ScrollState, SectionHeaderConfig, ui_card, ui_col,
-        ui_divider, ui_grow, ui_row, ui_row_aligned, ui_row_center, ui_scroll_area,
+        CardConfig, RevealState, ScrollAreaConfig, ScrollState, SectionHeaderConfig, ui_card,
+        ui_col, ui_divider, ui_grow, ui_row, ui_row_aligned, ui_row_center, ui_scroll_area,
         ui_section_header, ui_text,
     },
     overlays::{
@@ -142,7 +142,7 @@ pub struct GalleryWidgets {
     pub demo_toggle: ToggleState,
     pub select: SelectState,
     pub slider: SliderState,
-    pub accordion_open: bool,
+    pub accordion_open: RevealState,
     pub radial: RadialMenuState,
     pub page_scroll: ScrollState,
     pub table_scroll: ScrollState,
@@ -156,7 +156,7 @@ impl Default for GalleryWidgets {
             demo_toggle: ToggleState::new(true),
             select: SelectState::default(),
             slider: SliderState::new(0.65),
-            accordion_open: true,
+            accordion_open: RevealState::new(true),
             radial: RadialMenuState::default(),
             page_scroll: ScrollState::default(),
             table_scroll: ScrollState::default(),

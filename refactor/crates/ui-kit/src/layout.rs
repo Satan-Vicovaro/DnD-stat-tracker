@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use clay_layout::{
     Clay, ClayLayoutScope, Color, Declaration, fixed, grow,
     id::Id,
@@ -9,10 +11,209 @@ use crate::{
     context::{ElementMeta, UiContext},
     primitives::{
         BadgePillSpec, align_left_center, grow_box, render_badge_pill, render_divider_bar,
-        style_surface, text, text_nowrap,
+        step_critically_damped_spring, style_surface, text, text_nowrap,
     },
     theme::{FONT_SANS, FONT_SANS_BOLD, Theme, Tone},
 };
+
+const REVEAL_SPRING_OMEGA: f32 = 45.0;
+const REVEAL_SNAP_EPSILON: f32 = 0.005;
+const REVEAL_VEL_SNAP_EPSILON: f32 = 0.05;
+
+/// Critically-damped spring state for fast (~110 ms), interruptible vertical reveal animations.
+#[derive(Debug, Clone, Copy)]
+pub struct RevealState {
+    pub open: bool,
+    pub progress: f32,
+    velocity: f32,
+}
+
+impl Default for RevealState {
+    fn default() -> Self {
+        Self::new(false)
+    }
+}
+
+impl RevealState {
+    pub const fn new(open: bool) -> Self {
+        Self {
+            open,
+            progress: if open { 1.0 } else { 0.0 },
+            velocity: 0.0,
+        }
+    }
+
+    /// Sets the target open/closed state without resetting progress or velocity (interruptible).
+    pub fn set_open(&mut self, open: bool) {
+        self.open = open;
+    }
+
+    /// Toggles the target open/closed state and returns the new target value.
+    pub fn toggle(&mut self) -> bool {
+        self.open = !self.open;
+        self.open
+    }
+
+    /// Advances the reveal spring toward `open` (`1.0`) or closed (`0.0`).
+    pub fn tick(&mut self, dt: f32) {
+        let target = if self.open { 1.0 } else { 0.0 };
+        step_critically_damped_spring(
+            &mut self.progress,
+            &mut self.velocity,
+            target,
+            REVEAL_SPRING_OMEGA,
+            dt,
+        );
+        self.progress = self.progress.clamp(0.0, 1.0);
+        if (self.progress - target).abs() < REVEAL_SNAP_EPSILON
+            && self.velocity.abs() < REVEAL_VEL_SNAP_EPSILON
+        {
+            self.progress = target;
+            self.velocity = 0.0;
+        }
+    }
+
+    /// Returns `true` while open or still animating shut.
+    pub fn is_visible(&self) -> bool {
+        self.open || self.progress > REVEAL_SNAP_EPSILON
+    }
+
+    /// Returns `true` only while actively transitioning between closed and open.
+    pub fn is_animating(&self) -> bool {
+        (self.open && self.progress < 1.0 - REVEAL_SNAP_EPSILON)
+            || (!self.open && self.progress > REVEAL_SNAP_EPSILON)
+    }
+}
+
+/// Keyed map of [`RevealState`]s for lists of collapsible cards/drawers.
+/// Auto-prunes closed entries once their collapse animation finishes.
+#[derive(Debug, Clone)]
+pub struct RevealMap<K: Ord> {
+    entries: BTreeMap<K, RevealState>,
+}
+
+impl<K: Ord> Default for RevealMap<K> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<K: Ord> RevealMap<K> {
+    pub fn new() -> Self {
+        Self {
+            entries: BTreeMap::new(),
+        }
+    }
+
+    /// Returns the semantic open state for `key` (equivalent to `BTreeSet::contains`).
+    pub fn contains(&self, key: &K) -> bool {
+        self.entries.get(key).is_some_and(|s| s.open)
+    }
+
+    /// Returns `true` if no entries are currently open.
+    pub fn is_empty(&self) -> bool {
+        !self.entries.values().any(|s| s.open)
+    }
+
+    /// Returns the current [`RevealState`] for `key` (closed if absent).
+    pub fn state(&self, key: &K) -> RevealState {
+        self.entries.get(key).copied().unwrap_or_default()
+    }
+
+    /// Toggles `key` open/closed (preserving in-flight progress if reversing) and returns new `open`.
+    pub fn toggle(&mut self, key: K) -> bool {
+        let entry = self.entries.entry(key).or_default();
+        entry.toggle()
+    }
+
+    /// Inserts `key` already settled open (`progress = 1.0`, no opening animation).
+    pub fn insert_open_snapped(&mut self, key: K) {
+        self.entries.insert(key, RevealState::new(true));
+    }
+
+    /// Immediately removes `key` (e.g. when the underlying item is deleted).
+    pub fn remove(&mut self, key: &K) -> bool {
+        self.entries.remove(key).is_some()
+    }
+
+    /// Advances all active reveal animations and prunes entries that have finished collapsing.
+    pub fn tick(&mut self, dt: f32) {
+        for state in self.entries.values_mut() {
+            state.tick(dt);
+        }
+        self.entries
+            .retain(|_, s| s.open || s.progress > REVEAL_SNAP_EPSILON);
+    }
+
+    /// Returns `true` if any entry is currently mid-transition.
+    pub fn is_animating(&self) -> bool {
+        self.entries.values().any(RevealState::is_animating)
+    }
+}
+
+/// Renders a vertically collapsing/expanding drawer driven by [`RevealState`].
+///
+/// While settled open (`progress == 1.0`), renders **unclipped** so it never triggers Clay's
+/// nested-scissor scroll bug inside `ui_scroll_area`. Only applies a vertical clip during the
+/// brief (~110 ms) reveal/collapse transition.
+pub fn ui_collapsible<'clay: 'render, 'render, B>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    clip_id: Id,
+    inner_id: Id,
+    state: RevealState,
+    body: B,
+) where
+    B: FnOnce(&mut ClayLayoutScope<'clay, 'render, (), ()>, &mut UiContext<'render>),
+{
+    if !state.is_visible() {
+        return;
+    }
+
+    if !state.is_animating() {
+        let mut inner = Declaration::new();
+        inner
+            .id(inner_id)
+            .layout()
+            .width(grow!())
+            .direction(LayoutDirection::TopToBottom)
+            .end();
+        clay.with(&inner, |clay| body(clay, ctx));
+        return;
+    }
+
+    let natural_h = clay
+        .bounding_box(inner_id)
+        .map_or(0.0, |b| b.height)
+        .max(0.0);
+    let cur_h = if natural_h > 1.0 {
+        (natural_h * state.progress).floor().max(1.0)
+    } else {
+        // First frame before natural height is measured: clip to 1px so there is no full-height flash.
+        1.0
+    };
+
+    let mut clip_decl = Declaration::new();
+    clip_decl
+        .id(clip_id)
+        .layout()
+        .width(grow!())
+        .height(fixed!(cur_h))
+        .direction(LayoutDirection::TopToBottom)
+        .end()
+        .clip(false, true, Vector2::default());
+
+    clay.with(&clip_decl, |clay| {
+        let mut inner = Declaration::new();
+        inner
+            .id(inner_id)
+            .layout()
+            .width(grow!())
+            .direction(LayoutDirection::TopToBottom)
+            .end();
+        clay.with(&inner, |clay| body(clay, ctx));
+    });
+}
 
 /// Emits a wrapped text node using the specified font, size, and color.
 pub fn ui_text<'clay: 'render, 'render>(
@@ -331,6 +532,9 @@ pub struct StripCardConfig {
     pub body_id: Id,
     pub header_meta: Option<ElementMeta>,
     pub expanded: bool,
+    /// Optional spring reveal state for fast animated drawer unraveling.
+    /// When `None`, falls back to instant `expanded` boolean toggle.
+    pub reveal: Option<RevealState>,
     pub row_height: Option<f32>,
     pub header_pad_left: u16,
     pub header_pad_right: u16,
@@ -347,6 +551,7 @@ impl StripCardConfig {
             body_id,
             header_meta: None,
             expanded,
+            reveal: None,
             row_height: None,
             header_pad_left: t.space_md,
             header_pad_right: t.space_md,
@@ -388,8 +593,10 @@ where
     H: FnOnce(&mut ClayLayoutScope<'clay, 'render, (), ()>, &mut UiContext<'render>),
     B: FnOnce(&mut ClayLayoutScope<'clay, 'render, (), ()>, &mut UiContext<'render>),
 {
+    let reveal = cfg.reveal.unwrap_or_else(|| RevealState::new(cfg.expanded));
+    let drawer_visible = reveal.is_visible();
     let t = ctx.theme;
-    let border_color = cfg.border_color.unwrap_or(if cfg.expanded {
+    let border_color = cfg.border_color.unwrap_or(if drawer_visible {
         t.border_strong
     } else {
         t.border_subtle
@@ -419,7 +626,7 @@ where
             t.bg_panel
         });
 
-        let bottom_r = if cfg.expanded { 0.0 } else { t.radius_sm };
+        let bottom_r = if drawer_visible { 0.0 } else { t.radius_sm };
         let mut hdr = Declaration::new();
         hdr.id(cfg.header_id)
             .layout()
@@ -445,26 +652,30 @@ where
             header_body(clay, ctx);
         });
 
-        if cfg.expanded {
-            let mut body = Declaration::new();
-            body.id(cfg.body_id)
-                .layout()
-                .width(grow!())
-                .padding(Padding::all(t.space_md))
-                .child_gap(t.space_sm)
-                .direction(LayoutDirection::TopToBottom)
-                .end()
-                .corner_radius()
-                .bottom_left(t.radius_sm)
-                .bottom_right(t.radius_sm)
-                .end()
-                .border()
-                .color(t.border_subtle)
-                .top(t.border_thin)
-                .end()
-                .background_color(t.bg_sunken);
+        if drawer_visible {
+            let clip_id = clay.id_index("strip-clip", cfg.body_id.id.id);
+            let inner_id = clay.id_index("strip-inner", cfg.body_id.id.id);
+            ui_collapsible(clay, ctx, clip_id, inner_id, reveal, |clay, ctx| {
+                let mut body = Declaration::new();
+                body.id(cfg.body_id)
+                    .layout()
+                    .width(grow!())
+                    .padding(Padding::all(t.space_md))
+                    .child_gap(t.space_sm)
+                    .direction(LayoutDirection::TopToBottom)
+                    .end()
+                    .corner_radius()
+                    .bottom_left(t.radius_sm)
+                    .bottom_right(t.radius_sm)
+                    .end()
+                    .border()
+                    .color(t.border_subtle)
+                    .top(t.border_thin)
+                    .end()
+                    .background_color(t.bg_sunken);
 
-            clay.with(&body, |clay| expanded_body(clay, ctx));
+                clay.with(&body, |clay| expanded_body(clay, ctx));
+            });
         }
     });
 

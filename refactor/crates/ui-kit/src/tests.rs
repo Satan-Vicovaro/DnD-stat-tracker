@@ -575,7 +575,7 @@ fn stepper_and_select_dropdown_interact() {
 fn tabs_accordion_table_scroll_and_display() {
     let mut h = HeadlessHarness::new(800.0, 600.0);
     let mut tab = 0usize;
-    let mut acc_open = false;
+    let mut acc_open = crate::layout::RevealState::new(false);
     let mut scroll = ScrollState::default();
     let mut alert_dismissed = false;
     let mut empty_clicked = false;
@@ -762,7 +762,7 @@ fn tabs_accordion_table_scroll_and_display() {
     harness_click_at!(h, ax, ay, |c, x| {
         scene!(c, x);
     });
-    assert!(acc_open);
+    assert!(acc_open.open);
     assert!(h.sink.has_text("10/20"));
 
     let (rx, ry) = h.sink.center_of("row-0");
@@ -2682,4 +2682,159 @@ fn toast_animates_slide_alpha_and_countdown_progress() {
     assert!(toasts.entries[0].anim_alpha() < 0.5);
     toasts.tick(0.1);
     assert!(toasts.entries.is_empty());
+}
+
+#[test]
+fn reveal_animates_fast_and_is_interruptible() {
+    use crate::layout::{RevealMap, StripCardConfig, ui_strip_card, ui_text_nowrap};
+    use crate::theme::FONT_SANS;
+
+    let mut h = HeadlessHarness::new(600.0, 500.0);
+    let mut reveals: RevealMap<u32> = RevealMap::new();
+    let base = InputState {
+        width: 600.0,
+        height: 500.0,
+        dt: 1.0 / 60.0,
+        ..InputState::default()
+    };
+
+    let render_card = |h: &mut HeadlessHarness, reveals: &RevealMap<u32>| {
+        harness_frame!(*h, base, |c, x| {
+            let mut root = Declaration::new();
+            root.layout()
+                .width(fixed!(420.0))
+                .direction(LayoutDirection::TopToBottom)
+                .end();
+            c.with(&root, |c| {
+                let st = reveals.state(&1);
+                let cfg = StripCardConfig {
+                    header_meta: Some(ElementMeta::new("rev-hdr", "button")),
+                    reveal: Some(st),
+                    ..StripCardConfig::new(
+                        c.id("rev-outer"),
+                        c.id("rev-hdr"),
+                        c.id("rev-body"),
+                        st.open,
+                        x.theme,
+                    )
+                };
+                ui_strip_card(
+                    c,
+                    &mut x,
+                    &cfg,
+                    |c, x| {
+                        ui_text_nowrap(c, "Item", FONT_SANS, x.theme.font_sm, x.theme.text_primary);
+                    },
+                    |c, x| {
+                        let mut box_decl = Declaration::new();
+                        box_decl.layout().width(grow!()).height(fixed!(100.0)).end();
+                        c.with(&box_decl, |c| {
+                            ui_text_nowrap(c, "DrawerBody", FONT_SANS, x.theme.font_sm, x.theme.text_primary);
+                        });
+                    },
+                );
+            });
+        });
+    };
+
+    // Initially closed
+    render_card(&mut h, &reveals);
+    assert!(!h.sink.has_text("DrawerBody"));
+
+    // Toggle open -> frame 0 clips to 1px while measuring natural height, then springs open fast
+    reveals.toggle(1);
+    render_card(&mut h, &reveals);
+    assert!(reveals.contains(&1));
+    assert!(reveals.is_animating());
+
+    // After ~3 frames (~50ms): midway through reveal
+    for _ in 0..3 {
+        reveals.tick(1.0 / 60.0);
+        render_card(&mut h, &reveals);
+    }
+    let mid_p = reveals.state(&1).progress;
+    assert!(mid_p > 0.3 && mid_p < 0.99, "expected mid-flight progress, got {mid_p}");
+
+    // Interrupt mid-flight: toggle closed -> reverses smoothly back to 0 and auto-prunes
+    reveals.toggle(1);
+    assert!(!reveals.contains(&1));
+    for _ in 0..16 {
+        reveals.tick(1.0 / 60.0);
+        render_card(&mut h, &reveals);
+    }
+    assert!(!reveals.is_animating());
+    assert!(!h.sink.has_text("DrawerBody"));
+}
+
+#[test]
+fn tooltip_fade_and_slide_on_hover() {
+    let mut h = HeadlessHarness::new(600.0, 400.0);
+    let rows = [TooltipRow {
+        label: "Baza",
+        value: "+10",
+        tone: Tone::Emerald,
+    }];
+
+    let render = |h: &mut HeadlessHarness, mx: f32, my: f32, dt: f32| {
+        harness_frame!(
+            *h,
+            InputState {
+                width: 600.0,
+                height: 400.0,
+                mouse_x: mx,
+                mouse_y: my,
+                dt,
+                ..InputState::default()
+            },
+            |c, x| {
+                let mut root = Declaration::new();
+                root.layout().width(fixed!(160.0)).height(fixed!(40.0)).end();
+                c.with(&root, |c| {
+                    ui_tooltip_box(
+                        c,
+                        &mut x,
+                        &TooltipBoxConfig {
+                            id: "stat-tip",
+                            tooltip_title: "Szczegóły HP",
+                            rows: &rows,
+                            placement: TooltipPlacement::Below,
+                            meta: Some(ElementMeta::new("stat-host", "status")),
+                            popup_meta: Some(ElementMeta::new("stat-pop", "tooltip")),
+                        },
+                        |c, x| {
+                            crate::layout::ui_text_nowrap(
+                                c,
+                                "ZDROWIE",
+                                crate::theme::FONT_SANS,
+                                x.theme.font_sm,
+                                x.theme.text_primary,
+                            );
+                        },
+                    );
+                });
+            }
+        );
+    };
+
+    // Frame 0: establish host bbox, pointer outside
+    render(&mut h, 500.0, 300.0, 0.016);
+    assert!(!h.sink.has_test_id("stat-pop"));
+    let (hx, hy) = h.sink.center_of("stat-host");
+
+    // Frame 1: first hover frame -> popup appears slightly shifted up (minimal 4px slide)
+    render(&mut h, hx, hy, 0.016);
+    assert!(h.sink.has_test_id("stat-pop"));
+    let y_start = h.sink.bbox_of("stat-pop").y;
+
+    // After 100ms of hovering: settled ~4px lower
+    render(&mut h, hx, hy, 0.1);
+    let y_settled = h.sink.bbox_of("stat-pop").y;
+    assert!(
+        (y_settled - y_start - 4.0).abs() < 0.5,
+        "tooltip should glide ~4px down into place (start={y_start}, settled={y_settled})"
+    );
+
+    // Move away -> instant hide and timer reset
+    render(&mut h, 500.0, 300.0, 0.016);
+    assert!(!h.sink.has_test_id("stat-pop"));
 }
