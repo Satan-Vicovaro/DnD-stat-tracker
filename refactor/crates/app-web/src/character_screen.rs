@@ -12,8 +12,8 @@ use ui_kit::{
         ui_toggle,
     },
     display::{
-        BarSegment, ChipStyle, ProgressBarConfig, ui_badge, ui_chip, ui_progress_bar,
-        ui_segmented_bar,
+        AnimatedBarState, AnimatedProgressBarConfig, BarSegment, ChipStyle,
+        ui_animated_progress_bar, ui_badge, ui_chip, ui_segmented_bar,
     },
     icons::{IconId, ui_icon},
     inputs::{
@@ -385,7 +385,17 @@ impl StatusModalState {
 pub struct CharacterScreenState {
     pub name_draft: String,
     pub status_modal: StatusModalState,
+    pub mana_bar: AnimatedBarState,
     pub actions: Vec<CharacterUiAction>,
+}
+
+fn current_mana_ratio(engine: &GameEngine) -> f32 {
+    let combat = engine.combat_snapshot();
+    if combat.max_mana > 0 {
+        (combat.current_mana as f32 / combat.max_mana as f32).clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
 }
 
 impl CharacterScreenState {
@@ -393,8 +403,17 @@ impl CharacterScreenState {
         Self {
             name_draft: engine.character.name.clone(),
             status_modal: StatusModalState::default(),
+            mana_bar: AnimatedBarState::new(current_mana_ratio(engine)),
             actions: Vec::new(),
         }
+    }
+
+    pub fn tick_bars(&mut self, engine: &GameEngine, dt: f32) {
+        self.mana_bar.tick(current_mana_ratio(engine), dt);
+    }
+
+    pub fn snap_bars(&mut self, engine: &GameEngine) {
+        self.mana_bar.snap(current_mana_ratio(engine));
     }
 
     /// Handles native text-overlay edits belonging to the character screen or status modal.
@@ -497,7 +516,6 @@ pub struct CharacterScreenStrings {
     max_mana: FormattedTooltip,
     mana_per_turn: FormattedTooltip,
     mana_ratio: String,
-    mana_fill_ratio: f32,
     can_heal_with_mana: bool,
     statuses: Vec<FormattedStatusItem>,
     draft_mod_labels: Vec<(String, Tone)>,
@@ -860,11 +878,6 @@ impl CharacterScreenStrings {
         let combat = engine.combat_snapshot();
         self.derived[0].total = format!("{} / {}", combat.base_current_hp, combat.base_max_hp);
         self.mana_ratio = format!("{} / {}", combat.current_mana, combat.max_mana);
-        self.mana_fill_ratio = if combat.max_mana > 0 {
-            (combat.current_mana as f32 / combat.max_mana as f32).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
         self.can_heal_with_mana =
             combat.current_mana > 0 && combat.base_current_hp < combat.base_max_hp;
 
@@ -915,7 +928,7 @@ pub fn render_character_screen<'clay: 'render, 'render>(
         // COL 2: Armor + Magia
         ui_col(clay, t.space_lg, |clay| {
             render_col2_armor_card(clay, ctx, strings);
-            render_col2_magia_card(clay, ctx, strings, actions_out);
+            render_col2_magia_card(clay, ctx, ui, strings, actions_out);
         });
 
         // COL 3: Statusy
@@ -1578,6 +1591,7 @@ fn render_stat_summary_row<'clay: 'render, 'render>(
 fn render_col2_magia_card<'clay: 'render, 'render>(
     clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
     ctx: &mut UiContext<'render>,
+    ui: &'render CharacterScreenState,
     strings: &'render CharacterScreenStrings,
     actions_out: &mut Vec<CharacterUiAction>,
 ) {
@@ -1643,16 +1657,17 @@ fn render_col2_magia_card<'clay: 'render, 'render>(
                 },
             );
 
-            // Aktualna Mana bar (live ratio from GameEngine combat snapshot)
-            ui_progress_bar(
+            // Aktualna Mana bar (animated spring gauge with trailing spend ghost)
+            ui_animated_progress_bar(
                 clay,
                 ctx,
-                &ProgressBarConfig {
+                &AnimatedProgressBarConfig {
                     id: "char-mana-bar",
                     label: Some("Aktualna Mana"),
                     value_text: Some(strings.mana_ratio.as_str()),
-                    ratio: strings.mana_fill_ratio,
+                    state: ui.mana_bar,
                     tone: Tone::Primary,
+                    trail_tone: Some(Tone::Sky),
                     height: t.progress_h_md,
                     meta: Some(ElementMeta::new("char-mana-bar", "progressbar")),
                 },

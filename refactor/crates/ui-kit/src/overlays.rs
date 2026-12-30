@@ -1,11 +1,11 @@
 use std::f32::consts::PI;
 
 use clay_layout::{
-    ClayLayoutScope, Declaration,
+    ClayLayoutScope, Color, Declaration,
     elements::{FloatingAttachPointType, FloatingAttachToElement, PointerCaptureMode},
     fixed, grow,
     id::Id,
-    layout::{LayoutDirection, Padding},
+    layout::{LayoutDirection, Padding, Sizing},
     math::Vector2,
 };
 
@@ -22,6 +22,11 @@ use crate::{
 
 const TOAST_MIN_DURATION_SEC: f32 = 0.2;
 const TOAST_MAX_ENTRIES: usize = 5;
+const TOAST_ENTER_SEC: f32 = 0.15;
+const TOAST_EXIT_SEC: f32 = 0.15;
+const TOAST_SLIDE_OFFSET_PX: f32 = 14.0;
+const TOAST_PROGRESS_H: f32 = 3.0;
+const TOAST_MIN_ALPHA: f32 = 0.02;
 
 /// Visual tab variant for [`ui_tabs`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -702,6 +707,28 @@ pub struct ToastEntry {
     pub message: String,
     pub tone: Tone,
     pub remaining_sec: f32,
+    pub duration_sec: f32,
+    pub elapsed_sec: f32,
+}
+
+impl ToastEntry {
+    /// Fraction of lifetime remaining (`1.0` when newly pushed → `0.0` at expiry).
+    pub fn progress(&self) -> f32 {
+        (self.remaining_sec / self.duration_sec.max(f32::EPSILON)).clamp(0.0, 1.0)
+    }
+
+    /// Cubic ease-out entrance progress (`0.0` → `1.0` over [`TOAST_ENTER_SEC`]).
+    pub fn enter_progress(&self) -> f32 {
+        let t = (self.elapsed_sec / TOAST_ENTER_SEC).clamp(0.0, 1.0);
+        1.0 - (1.0 - t).powi(3)
+    }
+
+    /// Combined entrance/exit opacity multiplier (clamped above `0.0` so Clay keeps hit-boxes).
+    pub fn anim_alpha(&self) -> f32 {
+        let enter = self.enter_progress();
+        let exit = (self.remaining_sec / TOAST_EXIT_SEC).clamp(0.0, 1.0);
+        enter.min(exit).clamp(TOAST_MIN_ALPHA, 1.0)
+    }
 }
 
 /// Queue managing active auto-expiring toast notifications.
@@ -714,11 +741,14 @@ pub struct ToastQueue {
 impl ToastQueue {
     pub fn push(&mut self, message: impl Into<String>, tone: Tone, duration_sec: f32) {
         self.next_id = self.next_id.wrapping_add(1);
+        let dur = duration_sec.max(TOAST_MIN_DURATION_SEC);
         self.entries.push(ToastEntry {
             id: self.next_id,
             message: message.into(),
             tone,
-            remaining_sec: duration_sec.max(TOAST_MIN_DURATION_SEC),
+            remaining_sec: dur,
+            duration_sec: dur,
+            elapsed_sec: 0.0,
         });
         if self.entries.len() > TOAST_MAX_ENTRIES {
             self.entries.remove(0);
@@ -726,8 +756,10 @@ impl ToastQueue {
     }
 
     pub fn tick(&mut self, dt: f32) {
+        let step = dt.max(0.0);
         for entry in &mut self.entries {
-            entry.remaining_sec -= dt;
+            entry.elapsed_sec += step;
+            entry.remaining_sec -= step;
         }
         self.entries.retain(|e| e.remaining_sec > 0.0);
     }
@@ -743,8 +775,35 @@ pub struct ToastView<'render> {
     pub id: u32,
     pub message: &'render str,
     pub tone: Tone,
+    pub progress: f32,
+    pub enter_progress: f32,
+    pub alpha: f32,
     pub meta: Option<ElementMeta>,
     pub dismiss_meta: Option<ElementMeta>,
+}
+
+impl<'render> ToastView<'render> {
+    /// Builds a [`ToastView`] directly from a [`ToastEntry`] with live animation curves.
+    pub fn from_entry(
+        entry: &'render ToastEntry,
+        meta: Option<ElementMeta>,
+        dismiss_meta: Option<ElementMeta>,
+    ) -> Self {
+        Self {
+            id: entry.id,
+            message: entry.message.as_str(),
+            tone: entry.tone,
+            progress: entry.progress(),
+            enter_progress: entry.enter_progress(),
+            alpha: entry.anim_alpha(),
+            meta,
+            dismiss_meta,
+        }
+    }
+}
+
+fn scale_alpha(color: Color, alpha: f32) -> Color {
+    Color::rgba(color.r, color.g, color.b, (color.a * alpha).max(TOAST_MIN_ALPHA))
 }
 
 fn render_toast_card<'clay: 'render, 'render>(
@@ -756,6 +815,7 @@ fn render_toast_card<'clay: 'render, 'render>(
 ) -> bool {
     let t = ctx.theme;
     let pal = t.palette(entry.tone);
+    let alpha = entry.alpha.clamp(TOAST_MIN_ALPHA, 1.0);
     let card_id = clay.id_index(id_prefix, idx as u32 + 1);
     ctx.register_meta(card_id, entry.meta);
 
@@ -764,12 +824,14 @@ fn render_toast_card<'clay: 'render, 'render>(
         .id(card_id)
         .layout()
         .width(grow!())
-        .padding(Padding::new(t.space_lg, t.space_md, t.space_md, t.space_md))
-        .child_gap(t.space_md)
-        .child_alignment(align_left_center())
-        .direction(LayoutDirection::LeftToRight)
+        .direction(LayoutDirection::TopToBottom)
         .end();
-    style_surface(&mut card_decl, pal.bg_subtle, Some((pal.border, t.border_thick)), t.radius_md);
+    style_surface(
+        &mut card_decl,
+        scale_alpha(pal.bg_subtle, alpha),
+        Some((scale_alpha(pal.border, alpha), t.border_thick)),
+        t.radius_md,
+    );
 
     let font_size = if entry.tone == Tone::Rose {
         t.font_md
@@ -779,13 +841,71 @@ fn render_toast_card<'clay: 'render, 'render>(
 
     let mut dismissed = false;
     clay.with(&card_decl, |clay| {
-        grow_box(clay, |clay| {
-            text(clay, entry.message, FONT_SANS_BOLD, font_size, pal.text_bright);
+        let mut row_decl = Declaration::new();
+        row_decl
+            .layout()
+            .width(grow!())
+            .padding(Padding::new(t.space_lg, t.space_md, t.space_md, t.space_sm))
+            .child_gap(t.space_md)
+            .child_alignment(align_left_center())
+            .direction(LayoutDirection::LeftToRight)
+            .end();
+        clay.with(&row_decl, |clay| {
+            grow_box(clay, |clay| {
+                text(
+                    clay,
+                    entry.message,
+                    FONT_SANS_BOLD,
+                    font_size,
+                    scale_alpha(pal.text_bright, alpha),
+                );
+            });
+            let x_id = clay.id_index(id_prefix, 100 + idx as u32);
+            if render_icon_dismiss_btn(clay, ctx, x_id, entry.dismiss_meta, t.radius_xs) {
+                dismissed = true;
+            }
         });
-        let x_id = clay.id_index(id_prefix, 100 + idx as u32);
-        if render_icon_dismiss_btn(clay, ctx, x_id, entry.dismiss_meta, t.radius_xs) {
-            dismissed = true;
-        }
+
+        let mut bar_wrap = Declaration::new();
+        bar_wrap
+            .layout()
+            .width(grow!())
+            .padding(Padding::new(t.space_sm, t.space_sm, 0, t.space_2xs))
+            .direction(LayoutDirection::LeftToRight)
+            .end();
+        clay.with(&bar_wrap, |clay| {
+            let mut track_decl = Declaration::new();
+            track_decl
+                .layout()
+                .width(grow!())
+                .height(fixed!(TOAST_PROGRESS_H))
+                .direction(LayoutDirection::LeftToRight)
+                .end();
+            style_surface(
+                &mut track_decl,
+                scale_alpha(t.bg_sunken, alpha),
+                None,
+                t.radius_pill,
+            );
+            let frac = entry.progress.clamp(0.0, 1.0);
+            clay.with(&track_decl, |clay| {
+                if frac > 0.005 {
+                    let mut fill_decl = Declaration::new();
+                    fill_decl
+                        .layout()
+                        .width(Sizing::Percent(frac))
+                        .height(fixed!(TOAST_PROGRESS_H))
+                        .end();
+                    style_surface(
+                        &mut fill_decl,
+                        scale_alpha(pal.fill, alpha),
+                        None,
+                        t.radius_pill,
+                    );
+                    clay.with(&fill_decl, |_| {});
+                }
+            });
+        });
     });
     dismissed
 }
@@ -804,6 +924,12 @@ pub fn ui_toast_viewport<'clay: 'render, 'render>(
     let stack_w = t
         .toast_w
         .min((ctx.input.width - f32::from(t.space_xl)).max(t.modal_min_w));
+    // Gently slide the stack down into place when a new toast enters.
+    let min_enter = entries
+        .iter()
+        .map(|e| e.enter_progress.clamp(0.0, 1.0))
+        .fold(1.0_f32, f32::min);
+    let slide_y = (1.0 - min_enter) * TOAST_SLIDE_OFFSET_PX;
     let mut dismissed_id = None;
 
     ctx.with_overlay_layer(|ctx| {
@@ -821,7 +947,7 @@ pub fn ui_toast_viewport<'clay: 'render, 'render>(
                 FloatingAttachPointType::CenterTop,
                 FloatingAttachPointType::CenterTop,
             )
-            .offset(Vector2::new(0.0, f32::from(t.space_lg)))
+            .offset(Vector2::new(0.0, f32::from(t.space_lg) - slide_y))
             .z_index(t.toast_z)
             .pointer_capture_mode(PointerCaptureMode::Capture)
             .end();

@@ -984,6 +984,45 @@ pub struct BudgetSliderConfig<'render> {
     pub meta: Option<ElementMeta>,
 }
 
+/// Renders one half of [`ui_budget_slider`] with responsive full/short/hidden label fallback.
+#[allow(clippy::too_many_arguments)]
+fn render_budget_segment<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    t: &Theme,
+    id: Id,
+    width: f32,
+    height: f32,
+    bg: Color,
+    full_label: &'render str,
+    short_label: &'render str,
+    font_id: u16,
+    text_color: Color,
+) {
+    if width <= 0.25 {
+        return;
+    }
+    let mut decl = Declaration::new();
+    decl.id(id)
+        .layout()
+        .width(fixed!(width))
+        .height(fixed!(height))
+        .child_alignment(align_center())
+        .end();
+    style_surface(&mut decl, bg, None, t.radius_sm);
+    clay.with(&decl, |clay| {
+        let label = if width >= BUDGET_FULL_LABEL_MIN_W {
+            Some(full_label)
+        } else if width >= BUDGET_SHORT_LABEL_MIN_W {
+            Some(short_label)
+        } else {
+            None
+        };
+        if let Some(txt) = label {
+            text_nowrap(clay, txt, font_id, t.font_xs, text_color);
+        }
+    });
+}
+
 /// Fancy dual-segment slider with poured/spent vs. remaining labels baked directly inside the bar.
 pub fn ui_budget_slider<'clay: 'render, 'render>(
     clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
@@ -1016,7 +1055,7 @@ pub fn ui_budget_slider<'clay: 'render, 'render>(
         .map_or(fallback_w, |b| b.width)
         .max(0.0);
     let inner_w = (track_w - inset * 2.0).max(0.0);
-    let knob_w = t.slider_knob_w.min(inner_w.max(t.slider_knob_w));
+    let knob_w = t.slider_knob_w;
     let fill_h = (track_h - f32::from(pad_y) * 2.0).max(f32::from(pad_y));
 
     let hovered = interactive && clay.pointer_over(track_id);
@@ -1077,29 +1116,18 @@ pub fn ui_budget_slider<'clay: 'render, 'render>(
     );
 
     clay.with(&track_decl, |clay| {
-        if fill_w > 0.25 {
-            let mut fill_decl = Declaration::new();
-            fill_decl
-                .id(fill_id)
-                .layout()
-                .width(fixed!(fill_w))
-                .height(fixed!(fill_h))
-                .child_alignment(align_center())
-                .end();
-            style_surface(&mut fill_decl, spend_fill, None, t.radius_sm);
-            clay.with(&fill_decl, |clay| {
-                let label = if fill_w >= BUDGET_FULL_LABEL_MIN_W {
-                    Some(cfg.spend_label)
-                } else if fill_w >= BUDGET_SHORT_LABEL_MIN_W {
-                    Some(cfg.spend_short)
-                } else {
-                    None
-                };
-                if let Some(txt) = label {
-                    text_nowrap(clay, txt, FONT_SANS_BOLD, t.font_xs, t.white);
-                }
-            });
-        }
+        render_budget_segment(
+            clay,
+            t,
+            fill_id,
+            fill_w,
+            fill_h,
+            spend_fill,
+            cfg.spend_label,
+            cfg.spend_short,
+            FONT_SANS_BOLD,
+            t.white,
+        );
 
         let mut knob_decl = Declaration::new();
         knob_decl
@@ -1111,28 +1139,17 @@ pub fn ui_budget_slider<'clay: 'render, 'render>(
         style_surface(&mut knob_decl, knob_color, None, t.radius_xs);
         clay.with(&knob_decl, |_| {});
 
-        if keep_w > 0.25 {
-            let mut keep_decl = Declaration::new();
-            keep_decl
-                .id(keep_id)
-                .layout()
-                .width(fixed!(keep_w))
-                .height(fixed!(fill_h))
-                .child_alignment(align_center())
-                .end();
-            style_surface(&mut keep_decl, keep_pal.bg_subtle, None, t.radius_sm);
-            clay.with(&keep_decl, |clay| {
-                let label = if keep_w >= BUDGET_FULL_LABEL_MIN_W {
-                    Some(cfg.keep_label)
-                } else if keep_w >= BUDGET_SHORT_LABEL_MIN_W {
-                    Some(cfg.keep_short)
-                } else {
-                    None
-                };
-                if let Some(txt) = label {
-                    text_nowrap(clay, txt, FONT_MONO, t.font_xs, keep_pal.text_bright);
-                }
-            });
-        }
+        render_budget_segment(
+            clay,
+            t,
+            keep_id,
+            keep_w,
+            fill_h,
+            keep_pal.bg_subtle,
+            cfg.keep_label,
+            cfg.keep_short,
+            FONT_MONO,
+            keep_pal.text_bright,
+        );
     });
 }

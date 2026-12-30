@@ -895,12 +895,12 @@ fn tooltip_modal_toast_and_radial_menu() {
             let tv: Vec<ToastView<'_>> = toasts
                 .entries
                 .iter()
-                .map(|e| ToastView {
-                    id: e.id,
-                    message: e.message.as_str(),
-                    tone: e.tone,
-                    meta: Some(ElementMeta::new("toast-0", "status")),
-                        dismiss_meta: Some(ElementMeta::new("toast-dismiss-0", "button")),
+                .map(|e| {
+                    ToastView::from_entry(
+                        e,
+                        Some(ElementMeta::new("toast-0", "status")),
+                        Some(ElementMeta::new("toast-dismiss-0", "button")),
+                    )
                 })
                 .collect();
             ui_toast_viewport(&mut $c, &mut $x, "toasts", &tv);
@@ -994,12 +994,12 @@ fn scroll_area_and_toast_dismiss_register_meta() {
             let tv: Vec<ToastView<'_>> = toasts
                 .entries
                 .iter()
-                .map(|e| ToastView {
-                    id: e.id,
-                    message: e.message.as_str(),
-                    tone: e.tone,
-                    meta: Some(ElementMeta::new("toast-card-0", "status")),
-                    dismiss_meta: Some(ElementMeta::new("toast-x-0", "button")),
+                .map(|e| {
+                    ToastView::from_entry(
+                        e,
+                        Some(ElementMeta::new("toast-card-0", "status")),
+                        Some(ElementMeta::new("toast-x-0", "button")),
+                    )
                 })
                 .collect();
             if let Some(id) = ui_toast_viewport(&mut $c, &mut $x, "toasts", &tv) {
@@ -2634,4 +2634,52 @@ fn budget_slider_grow_width_does_not_drift_over_frames() {
             );
         }
     }
+}
+
+#[test]
+fn toast_animates_slide_alpha_and_countdown_progress() {
+    let mut h = HeadlessHarness::new(800.0, 500.0);
+    let mut toasts = ToastQueue::default();
+    toasts.push("Użyto: Opatrunek (+6 HP)", Tone::Emerald, 2.0);
+
+    // Frame 0 (elapsed = 0.0): still renders with test_id, starts slid up & faded.
+    let render_once = |h: &mut HeadlessHarness, toasts: &ToastQueue| {
+        harness_idle_at!(*h, 0.0, 0.0, |c, x| {
+            let tv: Vec<ToastView<'_>> = toasts
+                .entries
+                .iter()
+                .map(|e| {
+                    ToastView::from_entry(
+                        e,
+                        Some(ElementMeta::new("toast-anim-0", "status")),
+                        Some(ElementMeta::new("toast-anim-x-0", "button")),
+                    )
+                })
+                .collect();
+            ui_toast_viewport(&mut c, &mut x, "toasts-anim", &tv);
+        });
+    };
+
+    render_once(&mut h, &toasts);
+    assert!(h.sink.has_test_id("toast-anim-0"));
+    let y_start = h.sink.bbox_of("toast-anim-0").y;
+    let alpha_start = toasts.entries[0].anim_alpha();
+    assert!(alpha_start < 0.1);
+
+    // After 0.2s: entrance finished -> slid down into resting y, full alpha, progress < 1.0
+    toasts.tick(0.2);
+    render_once(&mut h, &toasts);
+    let y_settled = h.sink.bbox_of("toast-anim-0").y;
+    assert!(
+        y_settled > y_start + 10.0,
+        "toast should slide down during entrance (start={y_start}, settled={y_settled})"
+    );
+    assert!((toasts.entries[0].anim_alpha() - 1.0).abs() < 1e-4);
+    assert!(toasts.entries[0].progress() < 0.95 && toasts.entries[0].progress() > 0.85);
+
+    // Near expiry (remaining = 0.05s): alpha fades out smoothly before removal
+    toasts.tick(1.75);
+    assert!(toasts.entries[0].anim_alpha() < 0.5);
+    toasts.tick(0.1);
+    assert!(toasts.entries.is_empty());
 }

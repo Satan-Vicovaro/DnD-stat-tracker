@@ -100,3 +100,7 @@ Format: **Symptom** → **Root cause** → **Fix / Rule**.
 * **All borders inside floating overlays (`ui_modal`, `ui_select`, `ui_tooltip_box`, `ui_toast_viewport`) disappear behind the modal backdrop**
   * *Root cause:* Upstream `clay-layout 0.4.0` (`clay.h`) omits `.zIndex = root->zIndex` when constructing `CLAY_RENDER_COMMAND_TYPE_BORDER` (and `betweenChildren` border rectangles), emitting them with `zIndex = 0` even inside `zIndex = 120` modals.
   * *Fix / Rule:* `emit_render_commands` in `ui-kit/src/context.rs` carries forward `current_z` from Clay's sorted floating root commands whenever `cmd.z_index == 0`, preserving the active floating layer `z_index` on all child borders.
+
+* **`grow!()` container sizing fixed children from its own previous-frame `bounding_box(id).width` drifts wider every frame (e.g. `ui_budget_slider`)**
+  * *Root cause:* Computing `fixed!(fill_w)` from `bounding_box(track_id).width` while `track_decl` also has `child_gap` (or unfloored fractional sums) makes children's minimum width `track_w + gap`, which expands the `grow!()` track every frame (+120px/sec at 60 FPS).
+  * *Fix / Rule:* Guarantee `2*padding + sum(children) <= track_w` strictly (use `child_gap = 0`, `.floor()` segment widths, and `fixed!()` on all inner segments), and add a multi-frame (10+ frame) headless width-stability test at boundary values (`0.0`, `0.5`, `1.0`).

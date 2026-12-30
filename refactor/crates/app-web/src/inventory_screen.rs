@@ -47,6 +47,8 @@ use crate::{
 };
 
 const SMALL_INPUT_W: f32 = 110.0;
+const HEAL_INPUT_W: f32 = 54.0;
+const HEAL_INPUT_MAX_H: f32 = 30.0;
 const ITEM_OPTIONS_COL_W: f32 = 140.0;
 const ITEM_MODAL_BODY_MAX_H: f32 = 700.0;
 const SPLIT_SLIDER_W: f32 = 340.0;
@@ -2248,8 +2250,8 @@ fn render_item_options_column<'clay: 'render, 'render>(
                         card.heal_draft.as_str(),
                         "HP",
                     );
-                    in_cfg.width = fixed!(54.0);
-                    in_cfg.height = Some(t.toolbar_control_h.min(30.0));
+                    in_cfg.width = fixed!(HEAL_INPUT_W);
+                    in_cfg.height = Some(t.toolbar_control_h.min(HEAL_INPUT_MAX_H));
                     in_cfg.kind = ui_kit::context::OverlayKind::Number;
                     in_cfg.meta = Some(ElementMeta::new(INV_HEAL_IN_IDS[card.slot_idx], "textbox"));
                     ui_text_input(clay, ctx, &in_cfg);
@@ -2551,6 +2553,85 @@ pub fn render_inventory_modals<'clay: 'render, 'render>(
     render_item_editor_modal(clay, ctx, ui, strings, item_controls, actions_out);
 }
 
+fn render_repair_hero_banner<'clay: 'render, 'render>(
+    clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
+    ctx: &mut UiContext<'render>,
+    rm: &RepairModalState,
+    strings: &'render InventoryScreenStrings,
+    actions_out: &mut Vec<InventoryUiAction>,
+) {
+    let t = ctx.theme;
+    let em = t.palette(Tone::Emerald);
+    let max_hp = rm.max_repairable_hp;
+    let mut hero = Declaration::new();
+    hero.layout()
+        .width(grow!())
+        .padding(Padding::new(t.space_lg, t.space_lg, t.space_md, t.space_md))
+        .child_gap(t.space_md)
+        .child_alignment(Alignment::new(
+            LayoutAlignmentX::Left,
+            LayoutAlignmentY::Center,
+        ))
+        .direction(LayoutDirection::LeftToRight)
+        .end()
+        .corner_radius()
+        .all(t.radius_md)
+        .end()
+        .border()
+        .color(em.border)
+        .all_directions(t.border_thin)
+        .end()
+        .background_color(em.bg_subtle);
+    clay.with(&hero, |clay| {
+        ui_icon(clay, ctx, "inv-repair-ico", 1, IconId::Shield, t.emblem_md, em.text_bright);
+        ui_grow(clay, |clay| {
+            ui_col(clay, t.space_3xs, |clay| {
+                ui_text_nowrap(
+                    clay,
+                    "PANCERZ PO NAPRAWIE",
+                    FONT_SANS_BOLD,
+                    t.font_2xs,
+                    em.text,
+                );
+                ui_text_nowrap(
+                    clay,
+                    strings.repair_hero_hp.as_str(),
+                    FONT_SANS_BOLD,
+                    t.font_xl,
+                    t.text_primary,
+                );
+            });
+        });
+
+        let st_act = ui_stepper(
+            clay,
+            ctx,
+            &StepperConfig {
+                id: "inv-repair-stepper",
+                value_text: strings.repair_amount_text.as_str(),
+                editable: false,
+                can_decrement: rm.repair_hp > 1,
+                can_increment: rm.repair_hp < max_hp,
+                disabled: false,
+                size: StepperSize::Md,
+                tone: Tone::Emerald,
+                dec_meta: Some(ElementMeta::new("inv-repair-dec", "button")),
+                val_meta: Some(ElementMeta::new("inv-repair-val", "status")),
+                inc_meta: Some(ElementMeta::new("inv-repair-inc", "button")),
+            },
+        );
+        match st_act {
+            StepperAction::Decrement => {
+                actions_out.push(InventoryUiAction::SetRepairHp((rm.repair_hp - 1).max(1)));
+            }
+            StepperAction::Increment => {
+                actions_out.push(InventoryUiAction::SetRepairHp((rm.repair_hp + 1).min(max_hp)));
+            }
+            StepperAction::None | StepperAction::FocusInput => {}
+        }
+    });
+}
+
 fn render_repair_modal<'clay: 'render, 'render>(
     clay: &mut ClayLayoutScope<'clay, 'render, (), ()>,
     ctx: &mut UiContext<'render>,
@@ -2591,79 +2672,7 @@ fn render_repair_modal<'clay: 'render, 'render>(
                     t.palette(Tone::Amber).text,
                 );
             } else {
-                // Hero armor healing banner (large, distinct visual + integrated stepper)
-                let em = t.palette(Tone::Emerald);
-                let mut hero = Declaration::new();
-                hero.layout()
-                    .width(grow!())
-                    .padding(Padding::new(t.space_lg, t.space_lg, t.space_md, t.space_md))
-                    .child_gap(t.space_md)
-                    .child_alignment(Alignment::new(
-                        LayoutAlignmentX::Left,
-                        LayoutAlignmentY::Center,
-                    ))
-                    .direction(LayoutDirection::LeftToRight)
-                    .end()
-                    .corner_radius()
-                    .all(t.radius_md)
-                    .end()
-                    .border()
-                    .color(em.border)
-                    .all_directions(t.border_thin)
-                    .end()
-                    .background_color(em.bg_subtle);
-                clay.with(&hero, |clay| {
-                    ui_icon(clay, ctx, "inv-repair-ico", 1, IconId::Shield, t.emblem_md, em.text_bright);
-                    ui_grow(clay, |clay| {
-                        ui_col(clay, t.space_3xs, |clay| {
-                            ui_text_nowrap(
-                                clay,
-                                "PANCERZ PO NAPRAWIE",
-                                FONT_SANS_BOLD,
-                                t.font_2xs,
-                                em.text,
-                            );
-                            ui_text_nowrap(
-                                clay,
-                                strings.repair_hero_hp.as_str(),
-                                FONT_SANS_BOLD,
-                                t.font_xl,
-                                t.text_primary,
-                            );
-                        });
-                    });
-
-                    let st_act = ui_stepper(
-                        clay,
-                        ctx,
-                        &StepperConfig {
-                            id: "inv-repair-stepper",
-                            value_text: strings.repair_amount_text.as_str(),
-                            editable: false,
-                            can_decrement: rm.repair_hp > 1,
-                            can_increment: rm.repair_hp < max_hp,
-                            disabled: false,
-                            size: StepperSize::Md,
-                            tone: Tone::Emerald,
-                            dec_meta: Some(ElementMeta::new("inv-repair-dec", "button")),
-                            val_meta: Some(ElementMeta::new("inv-repair-val", "status")),
-                            inc_meta: Some(ElementMeta::new("inv-repair-inc", "button")),
-                        },
-                    );
-                    match st_act {
-                        StepperAction::Decrement => {
-                            body_actions.push(InventoryUiAction::SetRepairHp(
-                                (rm.repair_hp - 1).max(1),
-                            ));
-                        }
-                        StepperAction::Increment => {
-                            body_actions.push(InventoryUiAction::SetRepairHp(
-                                (rm.repair_hp + 1).min(max_hp),
-                            ));
-                        }
-                        StepperAction::None | StepperAction::FocusInput => {}
-                    }
-                });
+                render_repair_hero_banner(clay, ctx, rm, strings, &mut body_actions);
 
                 if max_hp > 1 {
                     if !repair_slider.dragging {

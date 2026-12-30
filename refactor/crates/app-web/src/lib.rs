@@ -682,6 +682,7 @@ impl ShowcaseApp {
         self.inv_ui.split_modal.slider.tick(dt);
         self.inv_ui.repair_modal.slider.tick(dt);
         self.char_ui.status_modal.controls.active_toggle.tick(dt);
+        self.char_ui.tick_bars(&self.engine, dt);
         self.battle_ui.tick_bars(&self.engine, dt);
         self.state.toasts.tick(dt);
 
@@ -743,6 +744,8 @@ impl ShowcaseApp {
                 self.focus.blur();
                 if target_view == AppView::Battle {
                     self.battle_ui.snap_bars(&self.engine.combat_snapshot());
+                } else if target_view == AppView::Character {
+                    self.char_ui.snap_bars(&self.engine);
                 }
             }
             let prev_engine = self.online_mode.then(|| self.engine.clone());
@@ -1475,125 +1478,7 @@ impl ShowcaseApp {
                     }
                 }
                 InventoryUiAction::UseConsumable { id, is_wagon, kind } => {
-                    if is_wagon {
-                        let name = self
-                            .wagon
-                            .items
-                            .iter()
-                            .find(|i| i.id == id)
-                            .map(|i| i.name.clone())
-                            .unwrap_or_else(|| "Przedmiot".to_string());
-                        self.dispatch_wagon_command(WagonCommand::UseItem { id }, None);
-                        self.state.toasts.push(
-                            format!("Użyto z wozu: {name}"),
-                            Tone::Sky,
-                            TOAST_DURATION_SECS,
-                        );
-                    } else {
-                        if self.pending_deposit_ids.contains(&id) {
-                            continue;
-                        }
-                        let Some(item_name) = self
-                            .engine
-                            .inventory
-                            .iter()
-                            .find(|i| i.id == id)
-                            .map(|i| i.name.clone())
-                        else {
-                            continue;
-                        };
-                        let heal_override = match kind {
-                            UseItemKind::HealWithInput => {
-                                let raw = self
-                                    .inv_ui
-                                    .heal_drafts
-                                    .get(&id)
-                                    .map(|s| s.trim())
-                                    .unwrap_or("");
-                                match raw.parse::<i32>() {
-                                    Ok(v) if v > 0 => Some(v),
-                                    _ => {
-                                        self.state.toasts.push(
-                                            "Podaj wartość leczenia (HP) obok przycisku Użyj."
-                                                .to_string(),
-                                            Tone::Amber,
-                                            TOAST_DURATION_SECS,
-                                        );
-                                        continue;
-                                    }
-                                }
-                            }
-                            UseItemKind::HealHalfMaxHp => {
-                                let max_hp = self.engine.combat_snapshot().base_max_hp;
-                                Some(((max_hp as f64) / 2.0).round() as i32)
-                            }
-                            UseItemKind::GenericConsumable
-                            | UseItemKind::RepairKit
-                            | UseItemKind::None => None,
-                        };
-                        let hp_before = self.engine.combat_snapshot().base_current_hp;
-                        match self.engine.apply(game_core::GameCommand::UseItem {
-                            id,
-                            heal_override,
-                        }) {
-                            Ok(events) => {
-                                let mut used_info = None;
-                                for ev in events {
-                                    if let game_core::DomainEvent::ItemUsed {
-                                        remaining_quantity,
-                                        removed,
-                                        heal_amount,
-                                        ..
-                                    } = ev
-                                    {
-                                        used_info = Some((remaining_quantity, removed, heal_amount));
-                                    }
-                                }
-                                let (remaining_qty, removed, heal_amount) =
-                                    used_info.unwrap_or((0, false, None));
-                                if removed {
-                                    self.inv_ui.expanded_item_ids.remove(&id);
-                                    self.inv_ui.heal_drafts.remove(&id);
-                                }
-                                if let Some(req_heal) = heal_amount
-                                    && req_heal > 0
-                                {
-                                    let snap = self.engine.combat_snapshot();
-                                    let actual = (snap.base_current_hp - hp_before).max(0);
-                                    if actual > 0 {
-                                        self.battle_ui.record_hp_adjust(actual);
-                                    }
-                                    self.battle_ui.snap_bars(&snap);
-                                    self.state.toasts.push(
-                                        format!(
-                                            "Użyto: {item_name} (+{actual} HP · {}/{} HP)",
-                                            snap.base_current_hp, snap.base_max_hp
-                                        ),
-                                        Tone::Emerald,
-                                        TOAST_DURATION_SECS,
-                                    );
-                                } else {
-                                    let suffix = if removed {
-                                        "zużyto ostatnią sztukę".to_string()
-                                    } else {
-                                        format!("pozostało: {remaining_qty}")
-                                    };
-                                    self.state.toasts.push(
-                                        format!("Użyto: {item_name} ({suffix})"),
-                                        Tone::Sky,
-                                        TOAST_DURATION_SECS,
-                                    );
-                                }
-                            }
-                            Err(err) => {
-                                self.state.toasts.push(
-                                    err.to_string(),
-                                    Tone::Rose,
-                                    TOAST_DURATION_SECS,
-                                );
-                            }
-                        }
-                    }
+                    self.handle_use_consumable(id, is_wagon, kind);
                 }
                 InventoryUiAction::OpenRepairModal(kit_id) => {
                     if self.pending_deposit_ids.contains(&kit_id) {
@@ -1630,47 +1515,7 @@ impl ShowcaseApp {
                     self.inv_ui.repair_modal.repair_hp = hp.clamp(1, max_hp.max(1));
                 }
                 InventoryUiAction::ConfirmRepairModal => {
-                    let kit_id = self.inv_ui.repair_modal.kit_id;
-                    let hp_amount = self.inv_ui.repair_modal.repair_hp;
-                    match self.engine.apply(game_core::GameCommand::RepairArmorWithKit {
-                        kit_id,
-                        hp_amount,
-                    }) {
-                        Ok(events) => {
-                            let silver_cost = events
-                                .iter()
-                                .find_map(|e| match e {
-                                    game_core::DomainEvent::ArmorRepaired { silver_cost, .. } => {
-                                        Some(*silver_cost)
-                                    }
-                                    _ => None,
-                                })
-                                .unwrap_or(0);
-                            if !self.engine.inventory.iter().any(|i| i.id == kit_id) {
-                                self.inv_ui.expanded_item_ids.remove(&kit_id);
-                            }
-                            self.inv_ui.repair_modal.close();
-                            self.focus.blur();
-                            let armor = self.engine.armor_snapshot();
-                            self.battle_ui.record_armor_adjust(true, hp_amount);
-                            self.battle_ui.snap_bars(&self.engine.combat_snapshot());
-                            self.state.toasts.push(
-                                format!(
-                                    "Naprawiono pancerz: +{hp_amount} HP ({}/{} HP · koszt: {silver_cost} Ag)",
-                                    armor.armor_current_hp, armor.armor_max_hp
-                                ),
-                                Tone::Emerald,
-                                TOAST_DURATION_SECS,
-                            );
-                        }
-                        Err(err) => {
-                            self.state.toasts.push(
-                                err.to_string(),
-                                Tone::Rose,
-                                TOAST_DURATION_SECS,
-                            );
-                        }
-                    }
+                    self.handle_confirm_repair_modal();
                 }
                 InventoryUiAction::OpenCreateCategoryModal => {
                     self.focus.blur();
@@ -1846,6 +1691,160 @@ impl ShowcaseApp {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    fn handle_use_consumable(&mut self, id: u64, is_wagon: bool, kind: UseItemKind) {
+        if is_wagon {
+            let name = self
+                .wagon
+                .items
+                .iter()
+                .find(|i| i.id == id)
+                .map(|i| i.name.clone())
+                .unwrap_or_else(|| "Przedmiot".to_string());
+            self.dispatch_wagon_command(WagonCommand::UseItem { id }, None);
+            self.state.toasts.push(
+                format!("Użyto z wozu: {name}"),
+                Tone::Sky,
+                TOAST_DURATION_SECS,
+            );
+            return;
+        }
+        if self.pending_deposit_ids.contains(&id) {
+            return;
+        }
+        let Some(item_name) = self
+            .engine
+            .inventory
+            .iter()
+            .find(|i| i.id == id)
+            .map(|i| i.name.clone())
+        else {
+            return;
+        };
+        let heal_override = match kind {
+            UseItemKind::HealWithInput => {
+                let raw = self
+                    .inv_ui
+                    .heal_drafts
+                    .get(&id)
+                    .map(|s| s.trim())
+                    .unwrap_or("");
+                match raw.parse::<i32>() {
+                    Ok(v) if v > 0 => Some(v),
+                    _ => {
+                        self.state.toasts.push(
+                            "Podaj wartość leczenia (HP) obok przycisku Użyj.".to_string(),
+                            Tone::Amber,
+                            TOAST_DURATION_SECS,
+                        );
+                        return;
+                    }
+                }
+            }
+            UseItemKind::HealHalfMaxHp => {
+                let max_hp = self.engine.combat_snapshot().base_max_hp;
+                Some(((max_hp as f64) / 2.0).round() as i32)
+            }
+            UseItemKind::GenericConsumable | UseItemKind::RepairKit | UseItemKind::None => None,
+        };
+        let hp_before = self.engine.combat_snapshot().base_current_hp;
+        match self.engine.apply(game_core::GameCommand::UseItem { id, heal_override }) {
+            Ok(events) => {
+                let (remaining_qty, removed, heal_amount) = events
+                    .iter()
+                    .find_map(|ev| match ev {
+                        game_core::DomainEvent::ItemUsed {
+                            remaining_quantity,
+                            removed,
+                            heal_amount,
+                            ..
+                        } => Some((*remaining_quantity, *removed, *heal_amount)),
+                        _ => None,
+                    })
+                    .unwrap_or((0, false, None));
+                if removed {
+                    self.inv_ui.expanded_item_ids.remove(&id);
+                    self.inv_ui.heal_drafts.remove(&id);
+                }
+                if let Some(req_heal) = heal_amount
+                    && req_heal > 0
+                {
+                    let snap = self.engine.combat_snapshot();
+                    let actual = (snap.base_current_hp - hp_before).max(0);
+                    if actual > 0 {
+                        self.battle_ui.record_hp_adjust(actual);
+                    }
+                    self.battle_ui.snap_bars(&snap);
+                    self.state.toasts.push(
+                        format!(
+                            "Użyto: {item_name} (+{actual} HP · {}/{} HP)",
+                            snap.base_current_hp, snap.base_max_hp
+                        ),
+                        Tone::Emerald,
+                        TOAST_DURATION_SECS,
+                    );
+                } else {
+                    let suffix = if removed {
+                        "zużyto ostatnią sztukę".to_string()
+                    } else {
+                        format!("pozostało: {remaining_qty}")
+                    };
+                    self.state.toasts.push(
+                        format!("Użyto: {item_name} ({suffix})"),
+                        Tone::Sky,
+                        TOAST_DURATION_SECS,
+                    );
+                }
+            }
+            Err(err) => {
+                self.state
+                    .toasts
+                    .push(err.to_string(), Tone::Rose, TOAST_DURATION_SECS);
+            }
+        }
+    }
+
+    fn handle_confirm_repair_modal(&mut self) {
+        let kit_id = self.inv_ui.repair_modal.kit_id;
+        let hp_amount = self.inv_ui.repair_modal.repair_hp;
+        match self.engine.apply(game_core::GameCommand::RepairArmorWithKit {
+            kit_id,
+            hp_amount,
+        }) {
+            Ok(events) => {
+                let silver_cost = events
+                    .iter()
+                    .find_map(|e| match e {
+                        game_core::DomainEvent::ArmorRepaired { silver_cost, .. } => {
+                            Some(*silver_cost)
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or(0);
+                if !self.engine.inventory.iter().any(|i| i.id == kit_id) {
+                    self.inv_ui.expanded_item_ids.remove(&kit_id);
+                }
+                self.inv_ui.repair_modal.close();
+                self.focus.blur();
+                let armor = self.engine.armor_snapshot();
+                self.battle_ui.record_armor_adjust(true, hp_amount);
+                self.battle_ui.snap_bars(&self.engine.combat_snapshot());
+                self.state.toasts.push(
+                    format!(
+                        "Naprawiono pancerz: +{hp_amount} HP ({}/{} HP · koszt: {silver_cost} Ag)",
+                        armor.armor_current_hp, armor.armor_max_hp
+                    ),
+                    Tone::Emerald,
+                    TOAST_DURATION_SECS,
+                );
+            }
+            Err(err) => {
+                self.state
+                    .toasts
+                    .push(err.to_string(), Tone::Rose, TOAST_DURATION_SECS);
             }
         }
     }
@@ -2301,13 +2300,11 @@ fn render_app_toasts<'clay: 'render, 'render>(
         .enumerate()
         .map(|(i, e)| {
             let slot = i.min(TOAST_IDS.len() - 1);
-            ToastView {
-                id: e.id,
-                message: e.message.as_str(),
-                tone: e.tone,
-                meta: Some(ElementMeta::new(TOAST_IDS[slot], "status")),
-                dismiss_meta: Some(ElementMeta::new(TOAST_DISMISS_IDS[slot], "button")),
-            }
+            ToastView::from_entry(
+                e,
+                Some(ElementMeta::new(TOAST_IDS[slot], "status")),
+                Some(ElementMeta::new(TOAST_DISMISS_IDS[slot], "button")),
+            )
         })
         .collect();
     if let Some(dismissed_id) = ui_toast_viewport(clay, ctx, "app-toasts", &toast_views) {
@@ -4471,10 +4468,18 @@ mod tests {
             combat.base_current_hp, combat.base_max_hp
         )));
 
-        // Clicking "Zakończ dzień" restores mana to full.
+        // Clicking "Zakończ dzień" restores mana to full and glides char_ui.mana_bar upward.
+        app.char_ui.snap_bars(&app.engine);
+        assert!(app.char_ui.mana_bar.current < 0.01);
         click_test_id(&mut app, &mut sink, "char-end-day-btn");
         assert_eq!(app.engine.combat_snapshot().current_mana, max_mana);
         assert!(sink.has_text(&format!("{max_mana} / {max_mana}")));
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, 0.05, &mut sink);
+        assert!(
+            app.char_ui.mana_bar.current > 0.05 && app.char_ui.mana_bar.current < 1.0,
+            "mana bar should animate smoothly toward 1.0, got {}",
+            app.char_ui.mana_bar.current
+        );
 
         // Clicking "Ulecz za pozostałą manę" heals base HP and spends mana.
         let hp_before = app.engine.combat_snapshot().base_current_hp;
