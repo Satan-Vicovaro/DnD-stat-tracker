@@ -775,6 +775,23 @@ fn migrate_legacy_imports_characters_custom_items_and_wagon() {
         .unwrap();
     assert_eq!(staff.actions.len(), 4);
 
+    // Khorak's Markdown notes should migrate into valid Quill Delta JSON with headings, lists, and italic
+    let k_delta: serde_json::Value = serde_json::from_str(&k_engine.notes).unwrap();
+    let k_ops = k_delta["ops"].as_array().unwrap();
+    assert!(k_ops.iter().any(|op| op["insert"] == "Krasnolud Khorak,"));
+    assert!(k_ops.iter().any(|op| op["attributes"]["header"] == 2));
+    assert!(k_ops.iter().any(|op| op["attributes"]["list"] == "bullet"));
+    assert!(k_ops.iter().any(|op| op["attributes"]["list"] == "ordered"));
+    assert!(k_ops.iter().any(|op| {
+        op["insert"] == "super dowlonego" && op["attributes"]["italic"] == true
+    }));
+    assert!(
+        k_ops
+            .iter()
+            .any(|op| op["insert"] == "- Zasięg broni"),
+        "escaped markdown dash should unescape cleanly"
+    );
+
     let (m_id, created, m_rep) =
         import_character_into_db(&db, "mansza", "temp_pass_123", &mansza).unwrap();
     assert!(created);
@@ -783,6 +800,9 @@ fn migrate_legacy_imports_characters_custom_items_and_wagon() {
     let (_, m_engine, _) = db.load_character(m_id).unwrap();
     assert_eq!(m_engine.armor_snapshot().armor_current_hp, 26);
     assert_eq!(m_engine.armor_snapshot().armor_max_hp, 30);
+    let m_delta: serde_json::Value = serde_json::from_str(&m_engine.notes).unwrap();
+    let m_ops = m_delta["ops"].as_array().unwrap();
+    assert!(m_ops.iter().any(|op| op["insert"] == "moge robic lepiej potki"));
     let morningstar = m_engine
         .inventory
         .iter()

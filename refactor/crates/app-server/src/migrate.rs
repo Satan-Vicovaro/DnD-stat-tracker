@@ -54,6 +54,8 @@ pub struct LegacyCharacterExport {
     pub status_effects: Vec<LegacyStatusEffect>,
     #[serde(default)]
     pub inventory: Vec<LegacyItem>,
+    #[serde(default)]
+    pub notes: String,
 }
 
 fn default_level() -> u32 {
@@ -409,7 +411,187 @@ fn convert_legacy_item(item: &LegacyItem, for_wagon: bool) -> (ItemDraft, ItemLo
     (draft, location)
 }
 
-/// Convert a legacy character JSON export into a live [`GameEngine`] (notes intentionally omitted).
+fn push_inline_markdown_ops(text: &str, ops: &mut Vec<serde_json::Value>) {
+    let bytes = text.as_bytes();
+    let len = bytes.len();
+    let mut i = 0usize;
+    let mut plain = String::new();
+
+    let flush_plain = |buf: &mut String, out: &mut Vec<serde_json::Value>| {
+        if !buf.is_empty() {
+            out.push(serde_json::json!({ "insert": std::mem::take(buf) }));
+        }
+    };
+
+    while i < len {
+        // Markdown backslash escape (e.g. `\-`, `\*`, `\_`)
+        if bytes[i] == b'\\' && i + 1 < len {
+            let next_ch = text[i + 1..].chars().next();
+            if let Some(ch) = next_ch
+                && matches!(ch, '\\' | '*' | '_' | '-' | '#' | '[' | ']' | '~' | '`' | '>')
+            {
+                plain.push(ch);
+                i += 1 + ch.len_utf8();
+                continue;
+            }
+        }
+
+        // Bold `**...**`
+        if text[i..].starts_with("**")
+            && let Some(rel_end) = text[i + 2..].find("**")
+            && rel_end > 0
+        {
+            flush_plain(&mut plain, ops);
+            let inner = &text[i + 2..i + 2 + rel_end];
+            ops.push(serde_json::json!({
+                "insert": inner,
+                "attributes": { "bold": true }
+            }));
+            i += 4 + rel_end;
+            continue;
+        }
+
+        // Strikethrough `~~...~~`
+        if text[i..].starts_with("~~")
+            && let Some(rel_end) = text[i + 2..].find("~~")
+            && rel_end > 0
+        {
+            flush_plain(&mut plain, ops);
+            let inner = &text[i + 2..i + 2 + rel_end];
+            ops.push(serde_json::json!({
+                "insert": inner,
+                "attributes": { "strike": true }
+            }));
+            i += 4 + rel_end;
+            continue;
+        }
+
+        // Inline code `` `...` ``
+        if bytes[i] == b'`'
+            && let Some(rel_end) = text[i + 1..].find('`')
+            && rel_end > 0
+        {
+            flush_plain(&mut plain, ops);
+            let inner = &text[i + 1..i + 1 + rel_end];
+            ops.push(serde_json::json!({
+                "insert": inner,
+                "attributes": { "code": true }
+            }));
+            i += 2 + rel_end;
+            continue;
+        }
+
+        // Italic `*...*` (must not start with space after `*`)
+        if bytes[i] == b'*'
+            && !text[i + 1..].starts_with(' ')
+            && let Some(rel_end) = text[i + 1..].find('*')
+            && rel_end > 0
+            && !text[i + 1..i + 1 + rel_end].ends_with(' ')
+        {
+            flush_plain(&mut plain, ops);
+            let inner = &text[i + 1..i + 1 + rel_end];
+            ops.push(serde_json::json!({
+                "insert": inner,
+                "attributes": { "italic": true }
+            }));
+            i += 2 + rel_end;
+            continue;
+        }
+
+        if let Some(ch) = text[i..].chars().next() {
+            plain.push(ch);
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+
+    flush_plain(&mut plain, ops);
+}
+
+fn parse_ordered_prefix(line: &str) -> Option<&str> {
+    let digits = line.bytes().take_while(|b| b.is_ascii_digit()).count();
+    if digits > 0 && line[digits..].starts_with(". ") {
+        Some(&line[digits + 2..])
+    } else {
+        None
+    }
+}
+
+/// Convert legacy TOAST UI Markdown notes into Quill 2 Delta JSON (`{"ops":[...]}`).
+pub fn markdown_to_quill_delta(md: &str) -> String {
+    let normalized = md.replace("\r\n", "\n");
+    if normalized.trim().is_empty() {
+        return String::new();
+    }
+
+    let mut lines: Vec<&str> = normalized.split('\n').collect();
+    while lines.last().is_some_and(|l| {
+        let t = l.trim();
+        t.is_empty() || t.eq_ignore_ascii_case("<br>") || t.eq_ignore_ascii_case("<br/>") || t.eq_ignore_ascii_case("<br />")
+    }) {
+        lines.pop();
+    }
+    if lines.is_empty() {
+        return String::new();
+    }
+
+    let mut ops: Vec<serde_json::Value> = Vec::new();
+    for raw_line in lines {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty()
+            || trimmed.eq_ignore_ascii_case("<br>")
+            || trimmed.eq_ignore_ascii_case("<br/>")
+            || trimmed.eq_ignore_ascii_case("<br />")
+        {
+            ops.push(serde_json::json!({ "insert": "\n" }));
+            continue;
+        }
+
+        let (body, block_attrs): (&str, Option<serde_json::Value>) =
+            if let Some(rest) = raw_line.strip_prefix("### ") {
+                (rest, Some(serde_json::json!({ "header": 3 })))
+            } else if let Some(rest) = raw_line.strip_prefix("## ") {
+                (rest, Some(serde_json::json!({ "header": 2 })))
+            } else if let Some(rest) = raw_line.strip_prefix("# ") {
+                (rest, Some(serde_json::json!({ "header": 1 })))
+            } else if let Some(rest) = raw_line
+                .strip_prefix("* [x] ")
+                .or_else(|| raw_line.strip_prefix("* [X] "))
+                .or_else(|| raw_line.strip_prefix("- [x] "))
+                .or_else(|| raw_line.strip_prefix("- [X] "))
+            {
+                (rest, Some(serde_json::json!({ "list": "checked" })))
+            } else if let Some(rest) = raw_line
+                .strip_prefix("* [ ] ")
+                .or_else(|| raw_line.strip_prefix("- [ ] "))
+            {
+                (rest, Some(serde_json::json!({ "list": "unchecked" })))
+            } else if let Some(rest) = raw_line
+                .strip_prefix("* ")
+                .or_else(|| raw_line.strip_prefix("- "))
+            {
+                (rest, Some(serde_json::json!({ "list": "bullet" })))
+            } else if let Some(rest) = parse_ordered_prefix(raw_line) {
+                (rest, Some(serde_json::json!({ "list": "ordered" })))
+            } else if let Some(rest) = raw_line.strip_prefix("> ") {
+                (rest, Some(serde_json::json!({ "blockquote": true })))
+            } else {
+                (raw_line, None)
+            };
+
+        push_inline_markdown_ops(body, &mut ops);
+        if let Some(attrs) = block_attrs {
+            ops.push(serde_json::json!({ "insert": "\n", "attributes": attrs }));
+        } else {
+            ops.push(serde_json::json!({ "insert": "\n" }));
+        }
+    }
+
+    serde_json::to_string(&serde_json::json!({ "ops": ops })).unwrap_or_default()
+}
+
+/// Convert a legacy character JSON export into a live [`GameEngine`].
 pub fn convert_legacy_character(
     export: &LegacyCharacterExport,
 ) -> Result<(GameEngine, MigrationReport), DbError> {
@@ -536,6 +718,13 @@ pub fn convert_legacy_character(
         {
             engine.combat.mana_buffs.insert(kind, *val);
         }
+    }
+
+    let delta_notes = markdown_to_quill_delta(&export.notes);
+    if !delta_notes.is_empty() {
+        engine.apply(GameCommand::SetNotes {
+            content: delta_notes,
+        })?;
     }
 
     let report = MigrationReport {

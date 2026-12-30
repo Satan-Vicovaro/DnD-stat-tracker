@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use clay_layout::{Color, math::BoundingBox};
 use ui_kit::{
@@ -101,6 +101,17 @@ unsafe extern "C" {
     fn js_pop_clip();
     fn js_ws_send(ptr: *const u8, len: i32);
     fn js_logout();
+    #[allow(clippy::too_many_arguments)]
+    fn js_sync_notes_editor(
+        active: i32,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        content_ptr: *const u8,
+        content_len: i32,
+        remote_rev: u32,
+    );
     #[allow(clippy::too_many_arguments)]
     fn js_sync_text_overlay(
         active: i32,
@@ -340,6 +351,7 @@ thread_local! {
     // INVARIANT: Single-threaded Wasm host never synchronously re-enters exported functions
     // while `update()` holds `APP.borrow_mut()`.
     static APP: RefCell<Option<ShowcaseApp>> = const { RefCell::new(None) };
+    static LAST_NOTES_REMOTE_REV: Cell<u64> = const { Cell::new(0) };
 }
 
 #[unsafe(no_mangle)]
@@ -476,7 +488,7 @@ pub extern "C" fn update(
     is_down: i32,
     delta_time: f32,
 ) {
-    APP.with(|cell| {
+    let notes_sync: Option<(BoundingBox, Option<String>, u64)> = APP.with(|cell| {
         let mut slot = cell.borrow_mut();
         let app = slot.get_or_insert_with(|| {
             ShowcaseApp::new(width, height, true, |text, font_id, font_size| {
@@ -498,6 +510,57 @@ pub extern "C" fn update(
             delta_time,
             &mut sink,
         );
+        app.notes_editor_overlay().map(|(bbox, content, rev)| {
+            let last_rev = LAST_NOTES_REMOTE_REV.with(Cell::get);
+            let payload = if rev != last_rev {
+                LAST_NOTES_REMOTE_REV.with(|c| c.set(rev));
+                Some(content.to_string())
+            } else {
+                None
+            };
+            (bbox, payload, rev)
+        })
     });
+    match notes_sync {
+        Some((bbox, Some(content), rev)) => {
+            let (ptr, len) = str_ffi(&content);
+            // SAFETY: `content` is valid UTF-8 for the synchronous duration of
+            // `js_sync_notes_editor`, and `APP` is not borrowed.
+            unsafe {
+                js_sync_notes_editor(
+                    1,
+                    bbox.x,
+                    bbox.y,
+                    bbox.width,
+                    bbox.height,
+                    ptr,
+                    len,
+                    rev as u32,
+                );
+            }
+        }
+        Some((bbox, None, rev)) => {
+            // SAFETY: `content_ptr` is null with `content_len = 0` when `remote_rev` is unchanged;
+            // the JS host only reads memory when `remote_rev` differs from its last applied rev.
+            unsafe {
+                js_sync_notes_editor(
+                    1,
+                    bbox.x,
+                    bbox.y,
+                    bbox.width,
+                    bbox.height,
+                    core::ptr::null(),
+                    0,
+                    rev as u32,
+                );
+            }
+        }
+        None => {
+            // SAFETY: Inactive overlay passes `active = 0` and null/zero slice pairs.
+            unsafe {
+                js_sync_notes_editor(0, 0.0, 0.0, 0.0, 0.0, core::ptr::null(), 0, 0);
+            }
+        }
+    }
     flush_host_side_effects();
 }

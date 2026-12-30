@@ -6,6 +6,7 @@ mod economy_bar;
 mod gallery;
 mod inventory_screen;
 mod item_components;
+mod notes_screen;
 mod roll_feed_dock;
 mod shop_screen;
 mod strip_showcase;
@@ -18,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use clay_layout::{
     Clay, ClayLayoutScope, Declaration, grow,
     layout::{Alignment, LayoutAlignmentX, LayoutAlignmentY, LayoutDirection, Padding},
-    math::{Dimensions, Vector2},
+    math::{BoundingBox, Dimensions, Vector2},
 };
 use game_core::{
     ClientWsMessage, GameEngine, ItemLocation, ServerWsMessage, WagonCommand, WagonState,
@@ -55,6 +56,7 @@ use crate::{
         InventoryScreenState, InventoryScreenStrings, InventoryUiAction, ItemModalControls,
         UseItemKind, parse_heal_input_field, render_inventory_modals, render_inventory_screen,
     },
+    notes_screen::{FIELD_NOTES_EDITOR, NOTES_HOST_CLAY_ID, render_notes_screen},
     roll_feed_dock::{RollFeedStrings, RollFeedUiState, render_roll_feed_dock},
     shop_screen::{
         ShopScreenState, ShopScreenStrings, ShopUiAction, render_shop_payment_modal,
@@ -69,6 +71,7 @@ const KEY_ESCAPE: i32 = 1;
 const KEY_ENTER: i32 = 2;
 const TOAST_DURATION_SECS: f32 = 4.5;
 const SNAPSHOT_TYPING_DEBOUNCE_SECS: f32 = 0.25;
+const NOTES_TYPING_DEBOUNCE_SECS: f32 = 0.6;
 const TOAST_IDS: [&str; 4] = ["toast-0", "toast-1", "toast-2", "toast-3"];
 const TOAST_DISMISS_IDS: [&str; 4] = [
     "toast-dismiss-0",
@@ -77,7 +80,7 @@ const TOAST_DISMISS_IDS: [&str; 4] = [
     "toast-dismiss-3",
 ];
 
-const APP_TABS: [TabItem<'static>; 4] = [
+const APP_TABS: [TabItem<'static>; 5] = [
     TabItem::new(
         "Postać",
         Tone::Amber,
@@ -98,6 +101,11 @@ const APP_TABS: [TabItem<'static>; 4] = [
         Tone::Rose,
         Some(ElementMeta::new("nav-tab-battle", "tab")),
     ),
+    TabItem::new(
+        "Notatki",
+        Tone::Purple,
+        Some(ElementMeta::new("nav-tab-notes", "tab")),
+    ),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,6 +114,7 @@ pub enum AppView {
     Battle,
     Inventory,
     Shop,
+    Notes,
     StripVariants,
     Gallery,
 }
@@ -131,6 +140,8 @@ pub struct ShowcaseApp {
     pub snapshot_rev: u64,
     snapshot_dirty: bool,
     snapshot_debounce: f32,
+    notes_remote_rev: u64,
+    notes_slot_bbox: Option<BoundingBox>,
     next_request_id: u64,
     pub pending_deposit_ids: BTreeSet<u64>,
     pending_deposit_requests: BTreeMap<u64, u64>,
@@ -215,6 +226,8 @@ impl ShowcaseApp {
             snapshot_rev: 0,
             snapshot_dirty: false,
             snapshot_debounce: 0.0,
+            notes_remote_rev: 1,
+            notes_slot_bbox: None,
             next_request_id: 1,
             pending_deposit_ids: BTreeSet::new(),
             pending_deposit_requests: BTreeMap::new(),
@@ -294,6 +307,15 @@ impl ShowcaseApp {
         self.char_ui = CharacterScreenState::from_engine(&self.engine);
         self.battle_ui = BattleScreenState::from_engine(&self.engine);
         self.inv_ui.drag = None;
+        self.notes_remote_rev = self.notes_remote_rev.saturating_add(1);
+    }
+
+    pub fn notes_editor_overlay(&self) -> Option<(BoundingBox, &str, u64)> {
+        if self.view != AppView::Notes || self.is_modal_open() {
+            return None;
+        }
+        let bbox = self.notes_slot_bbox?;
+        Some((bbox, self.engine.notes.as_str(), self.notes_remote_rev))
     }
 
     pub fn on_ws_message(&mut self, payload: &str) {
@@ -506,6 +528,15 @@ impl ShowcaseApp {
     }
 
     pub fn on_text_input(&mut self, field_id: &str, text: &str) {
+        if field_id == FIELD_NOTES_EDITOR {
+            if self.engine.notes != text {
+                let _ = self.engine.apply(game_core::GameCommand::SetNotes {
+                    content: text.to_string(),
+                });
+                self.mark_snapshot_dirty(NOTES_TYPING_DEBOUNCE_SECS);
+            }
+            return;
+        }
         if handle_economy_text_input(&mut self.engine, field_id, text) {
             self.mark_snapshot_dirty(SNAPSHOT_TYPING_DEBOUNCE_SECS);
             return;
@@ -734,6 +765,10 @@ impl ShowcaseApp {
             || next_view.is_some()
         {
             if let Some(target_view) = next_view {
+                if self.view == AppView::Notes && target_view != AppView::Notes && self.snapshot_dirty
+                {
+                    self.snapshot_debounce = 0.0;
+                }
                 self.view = target_view;
                 self.widgets.page_scroll.offset_y = 0.0;
                 self.inv_ui.drag = None;
@@ -794,6 +829,7 @@ impl ShowcaseApp {
                     .rebuild(&self.engine, &self.wagon, &self.inv_ui);
             }
             AppView::Shop => self.shop_strings.rebuild(&self.engine, &self.shop_ui),
+            AppView::Notes => {}
             AppView::StripVariants => {}
             AppView::Gallery => self.strings.rebuild(&self.state, &self.widgets),
         }
@@ -816,7 +852,7 @@ impl ShowcaseApp {
         let mut next_view: Option<AppView> = None;
         let mut logout_clicked = false;
 
-        let pending_ov = {
+        let (pending_ov, notes_slot_id) = {
             let mut ctx = UiContext::new(input, &self.theme, &mut self.meta, &mut self.focus);
             ctx.hide_focused_text = self.hide_focused_text;
             ctx.read_only = self.state.read_only;
@@ -859,10 +895,17 @@ impl ShowcaseApp {
 
             let mut clay = self.clay.begin::<(), ()>();
             render_root(&mut clay, &mut ctx, &mut root);
+            let slot_id = (view == AppView::Notes).then(|| clay.id(NOTES_HOST_CLAY_ID));
             let ov = ctx.take_overlay_owned();
             let cmds = clay.end();
             emit_render_commands(cmds, ctx.meta, sink);
-            ov
+            (ov, slot_id)
+        };
+
+        self.notes_slot_bbox = if !overlay_blocking {
+            notes_slot_id.and_then(|id| self.clay.bounding_box(id))
+        } else {
+            None
         };
 
         self.char_ui.status_modal.controls = status_controls;
@@ -2164,6 +2207,7 @@ fn render_top_toolbar<'clay: 'render, 'render>(
             AppView::Inventory => 1,
             AppView::Shop => 2,
             AppView::Battle => 3,
+            AppView::Notes => 4,
             AppView::StripVariants | AppView::Gallery => usize::MAX,
         };
 
@@ -2185,7 +2229,8 @@ fn render_top_toolbar<'clay: 'render, 'render>(
                     0 => AppView::Character,
                     1 => AppView::Inventory,
                     2 => AppView::Shop,
-                    _ => AppView::Battle,
+                    3 => AppView::Battle,
+                    _ => AppView::Notes,
                 };
                 if target != view {
                     *next_view = Some(target);
@@ -2298,6 +2343,11 @@ fn render_root<'clay: 'render, 'render>(
             );
         }
 
+        if root.view == AppView::Notes {
+            render_notes_screen(clay, ctx);
+            return;
+        }
+
         let mut page_scroll = root.widgets.page_scroll;
         let battle_scroll_y = page_scroll.offset_y;
         ui_scroll_area(
@@ -2362,6 +2412,7 @@ fn render_root<'clay: 'render, 'render>(
                         root.shop_actions,
                     );
                 }
+                AppView::Notes => {}
                 AppView::StripVariants => {
                     render_strip_showcase(clay, ctx, root.strip_ui, root.strip_actions);
                 }
@@ -4444,5 +4495,74 @@ mod tests {
         click_test_id(&mut app, &mut sink, "char-heal-mana-btn");
         assert!(app.engine.combat_snapshot().base_current_hp > hp_before);
         assert!(app.engine.combat_snapshot().current_mana < max_mana);
+    }
+
+    #[test]
+    fn notes_tab_mounts_editor_slot_and_tracks_local_vs_remote_revisions() {
+        let (mut app, mut sink) = new_test_app();
+        app.online_mode = true;
+        app.ws_connected = true;
+        app.snapshot_rev = 1;
+
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
+        assert!(app.notes_editor_overlay().is_none());
+
+        // Switch to the Notatki tab via the top toolbar.
+        click_test_id(&mut app, &mut sink, "nav-tab-notes");
+        assert_eq!(app.view, AppView::Notes);
+        assert!(sink.has_text("Notatki"));
+
+        let (bbox, content, rev_initial) = app
+            .notes_editor_overlay()
+            .expect("notes editor slot must be active on Notes tab");
+        assert!(bbox.width > 200.0 && bbox.height > 200.0);
+        assert_eq!(content, "");
+
+        // Local edits update engine.notes and mark snapshot dirty WITHOUT bumping remote rev.
+        let delta_json = r#"{"ops":[{"insert":"Spotkanie w karczmie\n"}]}"#;
+        app.on_text_input(FIELD_NOTES_EDITOR, delta_json);
+        assert_eq!(app.engine.notes, delta_json);
+        assert!(app.snapshot_dirty);
+        let (_, content_after_local, rev_after_local) = app
+            .notes_editor_overlay()
+            .expect("notes editor slot must remain active");
+        assert_eq!(content_after_local, delta_json);
+        assert_eq!(rev_after_local, rev_initial);
+
+        // Remote CharacterSync bumps remote rev so Quill reloads external edits.
+        let mut remote_engine = app.engine.clone();
+        remote_engine
+            .apply(game_core::GameCommand::SetNotes {
+                content: r#"{"ops":[{"insert":"Zdalna edycja\n"}]}"#.to_string(),
+            })
+            .expect("SetNotes should succeed");
+        let msg = serde_json::to_string(&ServerWsMessage::CharacterSync {
+            rev: 2,
+            state: Box::new(remote_engine),
+        })
+        .expect("serialize sync");
+        app.on_ws_message(&msg);
+
+        let (_, content_after_remote, rev_after_remote) = app
+            .notes_editor_overlay()
+            .expect("notes editor slot must stay active after sync");
+        assert_eq!(
+            content_after_remote,
+            r#"{"ops":[{"insert":"Zdalna edycja\n"}]}"#
+        );
+        assert!(rev_after_remote > rev_initial);
+
+        // Switching away hides the notes overlay and flushes any pending dirty debounce.
+        app.on_text_input(FIELD_NOTES_EDITOR, r#"{"ops":[{"insert":"Ostatnia zmiana\n"}]}"#);
+        click_test_id(&mut app, &mut sink, "nav-tab-character");
+        assert_eq!(app.view, AppView::Character);
+        assert!(app.notes_editor_overlay().is_none());
+        let outgoing = app.take_outgoing_ws();
+        assert!(
+            outgoing
+                .iter()
+                .any(|m| matches!(m, ClientWsMessage::SaveSnapshot { .. })),
+            "leaving Notes tab with dirty notes must flush SaveSnapshot immediately"
+        );
     }
 }

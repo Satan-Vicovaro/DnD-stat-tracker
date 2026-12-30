@@ -16,6 +16,11 @@ Tag every item with its owning crate: `[game-core]`, `[ui-kit]`, `[app-web]`, or
 
 ## Recently Completed
 
+* [x] `[game-core]` + `[app-server]` + `[app-web]` + `[web]` Implemented **Notatki (Quill 2 Rich-Text Notes Tab)** (`ADR-012`):
+  * **`game-core`:** Added `#[serde(default)] pub notes: String`, `GameCommand::SetNotes { content }`, and `DomainEvent::NotesUpdated { byte_len }` in [engine.rs](file:///home/lukasz/VibeCoding/giera_kajzera/refactor/crates/game-core/src/engine.rs) (plus `app-cli` formatting in [text.rs](file:///home/lukasz/VibeCoding/giera_kajzera/refactor/crates/app-cli/src/text.rs)).
+  * **`app-server`:** Vendored Quill 2.0.3 (`quill.js` + `quill.snow.css`) in `web/vendor/` and exposed `/vendor/quill.js` + `/vendor/quill.snow.css` in [routes.rs](file:///home/lukasz/VibeCoding/giera_kajzera/refactor/crates/app-server/src/routes.rs) (offline/Docker self-hosted).
+  * **`app-web` + `web`:** Added 5th top-level tab `Notatki` (`AppView::Notes`) and [notes_screen.rs](file:///home/lukasz/VibeCoding/giera_kajzera/refactor/crates/app-web/src/notes_screen.rs) with live save-status chip (`Zapisano` / `Zapisywanie…` / `Offline` / `Lokalnie`), zero-copy `js_sync_notes_editor` FFI in [wasm_bridge.rs](file:///home/lukasz/VibeCoding/giera_kajzera/refactor/crates/app-web/src/wasm_bridge.rs) keyed on `notes_remote_rev` (prevents cursor reset / echo loops), dark-themed Quill 2 Snow overlay with full pointer/wheel/keydown event isolation in [index.html](file:///home/lukasz/VibeCoding/giera_kajzera/refactor/web/index.html), 600ms typing debounce with immediate flush on tab switch, and headless test coverage in [lib.rs](file:///home/lukasz/VibeCoding/giera_kajzera/refactor/crates/app-web/src/lib.rs).
+
 * [x] `[game-core]` + `[ui-kit]` + `[app-web]` Polished **`Walka` (Battle)** dashboard:
   * Removed round counter from sticky AP bar and unified all toolbar control heights (`Theme::toolbar_control_h: 36.0`, optional `height` on `ButtonConfig` & `TextInputConfig`); removed redundant round-reset toast.
   * Made `STATYSTYKI POSTACI` sticky on wide layouts (CSS-sticky clamped spacer in [battle_screen.rs](file:///home/lukasz/VibeCoding/giera_kajzera/refactor/crates/app-web/src/battle_screen.rs)).

@@ -1268,6 +1268,9 @@ fn format_events(events: &[DomainEvent]) -> String {
                     format!("Item #{id} quantity -> {quantity}")
                 }
             }
+            DomainEvent::NotesUpdated { byte_len } => {
+                format!("Notes updated ({byte_len} bytes)")
+            }
             DomainEvent::EngineReset { name } => format!("Reset character '{name}' to Level 1"),
         })
         .collect::<Vec<_>>()

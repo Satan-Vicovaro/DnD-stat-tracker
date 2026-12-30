@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Giera Kajzera</title>
   <link rel="stylesheet" href="/gm.css" />
+  <link rel="stylesheet" href="/vendor/quill.snow.css" />
   <style>
     :root {
       --bg-canvas: #000000;
@@ -190,6 +191,153 @@
       overflow-y: auto;
     }
 
+    #notes-editor-host {
+      position: fixed;
+      left: 0;
+      top: 0;
+      display: none;
+      flex-direction: column;
+      z-index: 50000;
+      overflow: hidden;
+      border-radius: 6px;
+      background: #050506;
+      border: 1px solid #26262a;
+      user-select: text;
+    }
+
+    #notes-editor-host .ql-toolbar.ql-snow {
+      background: #0f0f12;
+      border: none;
+      border-bottom: 1px solid #26262a;
+      padding: 8px 10px;
+      flex: 0 0 auto;
+      font-family: var(--font-sans);
+    }
+
+    #notes-editor-host .ql-container.ql-snow {
+      border: none;
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow: hidden;
+      background: #050506;
+      font-family: var(--font-sans);
+      font-size: 15px;
+    }
+
+    #notes-editor-host .ql-editor {
+      height: 100%;
+      overflow-y: auto;
+      color: #f4f4f6;
+      line-height: 1.65;
+      padding: 16px 20px;
+      caret-color: #c084fc;
+    }
+
+    #notes-editor-host .ql-editor.ql-blank::before {
+      color: #7a7a85;
+      font-style: normal;
+      left: 20px;
+      right: 20px;
+    }
+
+    #notes-editor-host .ql-editor h1,
+    #notes-editor-host .ql-editor h2,
+    #notes-editor-host .ql-editor h3 {
+      color: #ffffff;
+    }
+
+    #notes-editor-host .ql-editor a {
+      color: #60a5fa;
+    }
+
+    #notes-editor-host .ql-editor blockquote {
+      border-left: 3px solid #a855f7;
+      color: #b4b4bc;
+      padding-left: 12px;
+      margin: 8px 0;
+    }
+
+    #notes-editor-host .ql-editor pre.ql-syntax,
+    #notes-editor-host .ql-editor .ql-code-block-container {
+      background: #111115;
+      color: #e2e8f0;
+      border: 1px solid #26262a;
+      border-radius: 6px;
+      padding: 10px 12px;
+      font-family: ui-monospace, "JetBrains Mono", "Fira Code", monospace;
+      font-size: 13px;
+    }
+
+    #notes-editor-host .ql-snow .ql-stroke {
+      stroke: #b4b4bc;
+    }
+
+    #notes-editor-host .ql-snow .ql-fill,
+    #notes-editor-host .ql-snow .ql-stroke.ql-fill {
+      fill: #b4b4bc;
+    }
+
+    #notes-editor-host .ql-snow .ql-picker {
+      color: #b4b4bc;
+    }
+
+    #notes-editor-host .ql-snow .ql-picker-options {
+      background: #161618;
+      border: 1px solid #3a3a44;
+      border-radius: 6px;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.65);
+    }
+
+    #notes-editor-host .ql-snow .ql-picker-label:hover,
+    #notes-editor-host .ql-snow .ql-picker-item:hover,
+    #notes-editor-host .ql-snow .ql-picker-item.ql-selected,
+    #notes-editor-host .ql-snow button:hover,
+    #notes-editor-host .ql-snow button.ql-active {
+      color: #c084fc;
+    }
+
+    #notes-editor-host .ql-snow button:hover .ql-stroke,
+    #notes-editor-host .ql-snow button.ql-active .ql-stroke,
+    #notes-editor-host .ql-snow .ql-picker-label:hover .ql-stroke,
+    #notes-editor-host .ql-snow .ql-picker-label.ql-active .ql-stroke {
+      stroke: #c084fc;
+    }
+
+    #notes-editor-host .ql-snow button:hover .ql-fill,
+    #notes-editor-host .ql-snow button.ql-active .ql-fill,
+    #notes-editor-host .ql-snow .ql-picker-label:hover .ql-fill,
+    #notes-editor-host .ql-snow .ql-picker-label.ql-active .ql-fill {
+      fill: #c084fc;
+    }
+
+    #notes-editor-host .ql-snow .ql-tooltip {
+      background: #161618;
+      border: 1px solid #3a3a44;
+      color: #f4f4f6;
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.6);
+      border-radius: 6px;
+    }
+
+    #notes-editor-host .ql-snow .ql-tooltip input[type="text"] {
+      background: #0a0a0d;
+      border: 1px solid #3a3a44;
+      color: #ffffff;
+      border-radius: 4px;
+    }
+
+    #notes-editor-host .ql-editor::-webkit-scrollbar {
+      width: 10px;
+    }
+
+    #notes-editor-host .ql-editor::-webkit-scrollbar-track {
+      background: #0b0b0c;
+    }
+
+    #notes-editor-host .ql-editor::-webkit-scrollbar-thumb {
+      background: #3f3f46;
+      border-radius: 5px;
+    }
+
     #boot-status {
       position: fixed;
       inset: 0;
@@ -233,8 +381,12 @@
   <div id="clay-root"></div>
   <input id="clay-overlay-input" type="text" autocomplete="off" spellcheck="false" />
   <textarea id="clay-overlay-textarea" autocomplete="off" spellcheck="false"></textarea>
+  <div id="notes-editor-host" data-testid="notes-editor-host">
+    <div id="notes-quill-editor"></div>
+  </div>
   <div id="boot-status">Sprawdzanie sesji…</div>
 
+  <script src="/vendor/quill.js"></script>
   <script src="/gm.js"></script>
   <script>
     (() => {
@@ -336,6 +488,7 @@
       const rootEl = document.getElementById("clay-root");
       const inputEl = document.getElementById("clay-overlay-input");
       const textareaEl = document.getElementById("clay-overlay-textarea");
+      const notesHostEl = document.getElementById("notes-editor-host");
       const bootStatusEl = document.getElementById("boot-status");
 
       const measureCanvas = document.createElement("canvas");
@@ -360,6 +513,71 @@
 
       let activeFieldId = "";
       let activeOverlayEl = null;
+
+      let quillInstance = null;
+      let notesVisible = false;
+      let lastNotesRemoteRev = -1;
+      let lastNotesRectKey = "";
+      let applyingRemoteNotes = false;
+
+      function isInsideNotesEditor(target) {
+        return Boolean(notesVisible && notesHostEl && target instanceof Node && notesHostEl.contains(target));
+      }
+
+      function ensureQuillInitialized() {
+        if (quillInstance || typeof window.Quill !== "function") {
+          return quillInstance;
+        }
+        quillInstance = new window.Quill("#notes-quill-editor", {
+          theme: "snow",
+          placeholder: "Zapisz tutaj notatki z sesji, NPC, zadania, wskazówki…",
+          modules: {
+            toolbar: [
+              [{ header: [1, 2, 3, false] }],
+              ["bold", "italic", "underline", "strike"],
+              [{ color: [] }, { background: [] }],
+              [{ list: "ordered" }, { list: "bullet" }, { list: "check" }],
+              ["blockquote", "code-block", "link"],
+              ["clean"],
+            ],
+          },
+        });
+        quillInstance.on("text-change", (_delta, _oldDelta, source) => {
+          if (source !== "user" || applyingRemoteNotes) {
+            return;
+          }
+          const json = JSON.stringify(quillInstance.getContents());
+          sendTextInput("notes-editor", json);
+        });
+        return quillInstance;
+      }
+
+      function applyNotesContent(raw) {
+        const q = ensureQuillInitialized();
+        if (!q) {
+          return;
+        }
+        applyingRemoteNotes = true;
+        try {
+          if (!raw) {
+            q.setText("", "silent");
+          } else {
+            let parsed = null;
+            try {
+              parsed = JSON.parse(raw);
+            } catch (_) {
+              parsed = null;
+            }
+            if (parsed && Array.isArray(parsed.ops)) {
+              q.setContents(parsed, "silent");
+            } else {
+              q.setText(raw, "silent");
+            }
+          }
+        } finally {
+          applyingRemoteNotes = false;
+        }
+      }
 
       const pointer = {
         x: -1000,
@@ -804,6 +1022,43 @@
           performLogout();
         },
 
+        js_sync_notes_editor(active, x, y, w, h, contentPtr, contentLen, remoteRev) {
+          if (!active || w < 20 || h < 20) {
+            if (notesVisible) {
+              notesHostEl.style.display = "none";
+              notesVisible = false;
+              lastNotesRectKey = "";
+            }
+            return;
+          }
+
+          if (!notesVisible) {
+            notesHostEl.style.display = "flex";
+            notesVisible = true;
+          }
+
+          const rx = Math.round(x);
+          const ry = Math.round(y);
+          const rw = Math.max(20, Math.round(w));
+          const rh = Math.max(20, Math.round(h));
+          const rectKey = `${rx},${ry},${rw},${rh}`;
+          if (rectKey !== lastNotesRectKey) {
+            notesHostEl.style.transform = `translate3d(${rx}px, ${ry}px, 0)`;
+            notesHostEl.style.width = `${rw}px`;
+            notesHostEl.style.height = `${rh}px`;
+            lastNotesRectKey = rectKey;
+          }
+
+          ensureQuillInitialized();
+
+          const uRev = remoteRev >>> 0;
+          if (uRev !== lastNotesRemoteRev) {
+            lastNotesRemoteRev = uRev;
+            const raw = contentLen > 0 ? readWasmString(contentPtr, contentLen) : "";
+            applyNotesContent(raw);
+          }
+        },
+
         js_sync_text_overlay(
           active,
           kind,
@@ -885,7 +1140,7 @@
       });
 
       window.addEventListener("pointerdown", (e) => {
-        if (!playerActive || e.button !== 0) {
+        if (!playerActive || e.button !== 0 || isInsideNotesEditor(e.target)) {
           return;
         }
         pointer.x = e.clientX;
@@ -909,7 +1164,7 @@
       window.addEventListener(
         "wheel",
         (e) => {
-          if (!playerActive || e.ctrlKey || e.metaKey) {
+          if (!playerActive || e.ctrlKey || e.metaKey || isInsideNotesEditor(e.target)) {
             return;
           }
           if (wasmExports) {
@@ -923,7 +1178,12 @@
       );
 
       window.addEventListener("keydown", (e) => {
-        if (!playerActive || !wasmExports) {
+        if (
+          !playerActive ||
+          !wasmExports ||
+          isInsideNotesEditor(e.target) ||
+          isInsideNotesEditor(document.activeElement)
+        ) {
           return;
         }
         const editingOverlay =

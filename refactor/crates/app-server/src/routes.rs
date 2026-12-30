@@ -139,6 +139,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/app.wasm", get(serve_wasm))
         .route("/gm.js", get(serve_gm_js))
         .route("/gm.css", get(serve_gm_css))
+        .route("/vendor/quill.js", get(serve_quill_js))
+        .route("/vendor/quill.snow.css", get(serve_quill_css))
         // Auth endpoints
         .route("/api/me", get(api_me))
         .route("/api/login", post(api_login))
@@ -318,6 +320,14 @@ async fn serve_gm_js(State(state): State<AppState>) -> Result<Response, ApiError
 
 async fn serve_gm_css(State(state): State<AppState>) -> Result<Response, ApiError> {
     serve_static_file(&state, "gm.css", "text/css; charset=utf-8").await
+}
+
+async fn serve_quill_js(State(state): State<AppState>) -> Result<Response, ApiError> {
+    serve_static_file(&state, "vendor/quill.js", "application/javascript; charset=utf-8").await
+}
+
+async fn serve_quill_css(State(state): State<AppState>) -> Result<Response, ApiError> {
+    serve_static_file(&state, "vendor/quill.snow.css", "text/css; charset=utf-8").await
 }
 
 // --- Auth API ---

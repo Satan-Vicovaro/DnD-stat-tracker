@@ -235,6 +235,9 @@ pub enum GameCommand {
         id: u64,
         delta: i32,
     },
+    SetNotes {
+        content: String,
+    },
     Reset {
         #[serde(default)]
         name: Option<String>,
@@ -426,6 +429,9 @@ pub enum DomainEvent {
         id: u64,
         quantity: u32,
         removed: bool,
+    },
+    NotesUpdated {
+        byte_len: usize,
     },
     EngineReset {
         name: String,
@@ -686,6 +692,8 @@ pub struct GameEngine {
     pub armor_damage_taken: i32,
     #[serde(default)]
     pub combat: CombatState,
+    #[serde(default)]
+    pub notes: String,
     next_status_id: u64,
     next_item_id: u64,
     next_category_id: u64,
@@ -711,6 +719,7 @@ impl GameEngine {
             stash_max_space: None,
             armor_damage_taken: 0,
             combat: CombatState::default(),
+            notes: String::new(),
             next_status_id: 1,
             next_item_id: 1,
             next_category_id: 1,
@@ -1173,6 +1182,11 @@ impl GameEngine {
                 slot_index,
             } => self.undo_weapon_slot_action(item_id, slot_index),
             GameCommand::ModifyItemQuantity { id, delta } => self.modify_item_quantity(id, delta),
+            GameCommand::SetNotes { content } => {
+                let byte_len = content.len();
+                self.notes = content;
+                Ok(vec![DomainEvent::NotesUpdated { byte_len }])
+            }
             GameCommand::Reset { name } => {
                 let next_name = match name {
                     Some(n) => {
@@ -1193,6 +1207,7 @@ impl GameEngine {
                 self.stash_max_space = None;
                 self.armor_damage_taken = 0;
                 self.combat = CombatState::default();
+                self.notes.clear();
                 Ok(vec![DomainEvent::EngineReset { name: next_name }])
             }
         }
