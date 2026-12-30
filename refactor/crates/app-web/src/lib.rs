@@ -4465,6 +4465,11 @@ mod tests {
         app.view = AppView::Character;
         app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
         assert!(sink.has_text(&format!("0 / {max_mana}")));
+        let combat = app.engine.combat_snapshot();
+        assert!(sink.has_text(&format!(
+            "{} / {}",
+            combat.base_current_hp, combat.base_max_hp
+        )));
 
         // Clicking "Zakończ dzień" restores mana to full.
         click_test_id(&mut app, &mut sink, "char-end-day-btn");

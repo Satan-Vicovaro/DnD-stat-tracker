@@ -858,6 +858,7 @@ impl CharacterScreenStrings {
         self.max_mana = build_tooltip("Szczegóły Max Many", &snap.max_mana, None);
         self.mana_per_turn = build_tooltip("Szczegóły Mana na turę", &snap.mana_per_turn, None);
         let combat = engine.combat_snapshot();
+        self.derived[0].total = format!("{} / {}", combat.base_current_hp, combat.base_max_hp);
         self.mana_ratio = format!("{} / {}", combat.current_mana, combat.max_mana);
         self.mana_fill_ratio = if combat.max_mana > 0 {
             (combat.current_mana as f32 / combat.max_mana as f32).clamp(0.0, 1.0)
