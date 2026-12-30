@@ -28,9 +28,7 @@ use ui_kit::{
         ElementMeta, FocusState, InputState, MetaRegistry, RenderSink, UiContext,
         emit_render_commands, emit_text_overlay,
     },
-    controls::{
-        ButtonConfig, ButtonSize, ButtonStyle, SliderState, ToggleConfig, ui_button, ui_toggle,
-    },
+    controls::{ButtonConfig, ButtonSize, ButtonStyle, SliderState, ui_button},
     display::{ChipStyle, ui_chip},
     dice::RollFeedDockOutcome,
     layout::{ScrollAreaConfig, ScrollState, ui_grow, ui_scroll_area, ui_text, ui_text_nowrap},
@@ -79,7 +77,7 @@ const TOAST_DISMISS_IDS: [&str; 4] = [
     "toast-dismiss-3",
 ];
 
-const APP_TABS: [TabItem<'static>; 5] = [
+const APP_TABS: [TabItem<'static>; 4] = [
     TabItem::new(
         "Postać",
         Tone::Amber,
@@ -99,11 +97,6 @@ const APP_TABS: [TabItem<'static>; 5] = [
         "Walka",
         Tone::Rose,
         Some(ElementMeta::new("nav-tab-battle", "tab")),
-    ),
-    TabItem::new(
-        "Warianty UI",
-        Tone::Purple,
-        Some(ElementMeta::new("nav-tab-variants", "tab")),
     ),
 ];
 
@@ -2132,7 +2125,6 @@ fn render_top_toolbar<'clay: 'render, 'render>(
     ws_connected: bool,
     account_username: Option<&'render str>,
     logout_clicked: &mut bool,
-    widgets: &mut GalleryWidgets,
     next_view: &mut Option<AppView>,
 ) {
     let t = ctx.theme;
@@ -2172,8 +2164,7 @@ fn render_top_toolbar<'clay: 'render, 'render>(
             AppView::Inventory => 1,
             AppView::Shop => 2,
             AppView::Battle => 3,
-            AppView::StripVariants => 4,
-            AppView::Gallery => usize::MAX,
+            AppView::StripVariants | AppView::Gallery => usize::MAX,
         };
 
         let mut tab_slot = Declaration::new();
@@ -2194,8 +2185,7 @@ fn render_top_toolbar<'clay: 'render, 'render>(
                     0 => AppView::Character,
                     1 => AppView::Inventory,
                     2 => AppView::Shop,
-                    3 => AppView::Battle,
-                    _ => AppView::StripVariants,
+                    _ => AppView::Battle,
                 };
                 if target != view {
                     *next_view = Some(target);
@@ -2237,47 +2227,6 @@ fn render_top_toolbar<'clay: 'render, 'render>(
             ) {
                 *logout_clicked = true;
             }
-        }
-
-        if ui_toggle(
-            clay,
-            ctx,
-            &ToggleConfig {
-                id: "tb-readonly",
-                label: Some("Tylko odczyt"),
-                disabled: false,
-                bypass_readonly: true,
-                tone: Tone::Primary,
-                meta: Some(ElementMeta::new("tb-readonly", "switch")),
-            },
-            &mut widgets.ro_toggle,
-        ) {
-            widgets
-                .actions
-                .push(GalleryAction::ToggleReadOnly(widgets.ro_toggle.on));
-        }
-
-        let gal_label = if view == AppView::Gallery {
-            "Karta Postaci"
-        } else {
-            "Galeria UI"
-        };
-        if ui_button(
-            clay,
-            ctx,
-            &ButtonConfig {
-                style: ButtonStyle::Ghost,
-                size: ButtonSize::Sm,
-                bypass_readonly: true,
-                meta: Some(ElementMeta::new("tb-toggle-gallery", "button")),
-                ..ButtonConfig::new("tb-toggle-gallery", gal_label)
-            },
-        ) {
-            *next_view = Some(if view == AppView::Gallery {
-                AppView::Character
-            } else {
-                AppView::Gallery
-            });
         }
     });
 }
@@ -2336,7 +2285,6 @@ fn render_root<'clay: 'render, 'render>(
             root.ws_connected,
             root.account_username,
             root.logout_clicked,
-            root.widgets,
             root.next_view,
         );
 
@@ -2481,8 +2429,10 @@ mod tests {
     fn new_gallery_app() -> (ShowcaseApp, HeadlessSink) {
         let (mut app, mut sink) = new_test_app();
         app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
-        click_test_id(&mut app, &mut sink, "tb-toggle-gallery");
-        assert_eq!(app.view, AppView::Gallery);
+        assert!(!sink.has_test_id("nav-tab-variants"));
+        assert!(!sink.has_test_id("tb-toggle-gallery"));
+        assert!(!sink.has_test_id("tb-readonly"));
+        app.view = AppView::Gallery;
         app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
         (app, sink)
     }
@@ -2774,10 +2724,8 @@ mod tests {
         });
         let mut sink = HeadlessSink::default();
 
+        app.view = AppView::Gallery;
         app.update(TEST_W, COMPACT_H, 0.0, 0.0, false, TEST_DT, &mut sink);
-        let (gx, gy) = sink.center_of("tb-toggle-gallery");
-        app.update(TEST_W, COMPACT_H, gx, gy, true, TEST_DT, &mut sink);
-        app.update(TEST_W, COMPACT_H, gx, gy, false, TEST_DT, &mut sink);
         assert_eq!(app.view, AppView::Gallery);
 
         app.update(TEST_W, COMPACT_H, 0.0, 0.0, false, TEST_DT, &mut sink);
@@ -3286,7 +3234,8 @@ mod tests {
         let (mut app, mut sink) = new_test_app();
         app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
 
-        click_test_id(&mut app, &mut sink, "nav-tab-variants");
+        app.view = AppView::StripVariants;
+        app.update(TEST_W, TEST_H, 0.0, 0.0, false, TEST_DT, &mut sink);
         assert_eq!(app.view, AppView::StripVariants);
         assert!(sink.has_test_id("var-sec-a"));
         assert!(sink.has_test_id("var-sec-b"));

@@ -1,7 +1,10 @@
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, Query, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
@@ -17,6 +20,55 @@ use crate::db::{AccountRecord, Database, DbError, SESSION_TTL_SECS, now_epoch};
 use crate::hub::Hub;
 
 pub const SESSION_COOKIE_NAME: &str = "gk_session";
+/// Shared upper bound for both HTTP request bodies and WebSocket messages/frames (512 KiB).
+pub const MAX_PAYLOAD_BYTES: usize = 512 * 1024;
+
+const LOGIN_RATE_LIMIT_MAX: usize = 10;
+const LOGIN_RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
+const LOGIN_RATE_LIMIT_MAX_KEYS: usize = 4096;
+
+/// Per-IP sliding-window rate limiter protecting `POST /api/login` against brute-force & Argon2 DoS.
+#[derive(Clone, Default)]
+pub struct LoginRateLimiter {
+    buckets: Arc<Mutex<HashMap<String, VecDeque<Instant>>>>,
+}
+
+impl LoginRateLimiter {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Records a login attempt for `key` and returns `true` if allowed, `false` if rate-limited.
+    pub fn check_and_record(&self, key: &str) -> bool {
+        let Ok(mut map) = self.buckets.lock() else {
+            return true;
+        };
+        let now = Instant::now();
+        let cutoff = now.checked_sub(LOGIN_RATE_LIMIT_WINDOW).unwrap_or(now);
+
+        if map.len() >= LOGIN_RATE_LIMIT_MAX_KEYS && !map.contains_key(key) {
+            map.retain(|_, q| {
+                while q.front().is_some_and(|&ts| ts < cutoff) {
+                    q.pop_front();
+                }
+                !q.is_empty()
+            });
+            if map.len() >= LOGIN_RATE_LIMIT_MAX_KEYS {
+                return false;
+            }
+        }
+
+        let bucket = map.entry(key.to_string()).or_default();
+        while bucket.front().is_some_and(|&ts| ts < cutoff) {
+            bucket.pop_front();
+        }
+        if bucket.len() >= LOGIN_RATE_LIMIT_MAX {
+            return false;
+        }
+        bucket.push_back(now);
+        true
+    }
+}
 
 #[derive(Clone)]
 pub struct AppState {
@@ -27,6 +79,10 @@ pub struct AppState {
     /// Shared secret required in `X-Roll-Token` by `POST /api/rolls` (Roll20 userscript).
     /// `None` disables the endpoint.
     pub roll_token: Option<String>,
+    /// Optional explicit origin (e.g. `https://giera.example.com`) required on WebSocket upgrades.
+    /// When `None`, any present `Origin` header must still match the request's `Host` header.
+    pub allowed_origin: Option<String>,
+    pub login_limiter: LoginRateLimiter,
 }
 
 #[derive(Debug)]
@@ -104,7 +160,86 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/gm/db/tables/{table}", get(api_gm_db_browse_table))
         .route("/api/gm/db/query", post(api_gm_db_query))
         .route("/api/gm/db/backup", get(api_gm_db_backup))
+        .layer(DefaultBodyLimit::max(MAX_PAYLOAD_BYTES))
         .with_state(state)
+}
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn extract_client_ip(headers: &HeaderMap) -> String {
+    if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok())
+        && let Some(first) = xff.split(',').next().map(str::trim).filter(|s| !s.is_empty())
+    {
+        return first.chars().take(64).collect();
+    }
+    if let Some(xri) = headers.get("x-real-ip").and_then(|v| v.to_str().ok()) {
+        let trimmed = xri.trim();
+        if !trimmed.is_empty() {
+            return trimmed.chars().take(64).collect();
+        }
+    }
+    "direct".to_string()
+}
+
+fn normalize_origin(raw: &str) -> String {
+    raw.trim().trim_end_matches('/').to_ascii_lowercase()
+}
+
+fn extract_origin_host(origin: &str) -> Option<&str> {
+    let rest = origin
+        .trim()
+        .strip_prefix("https://")
+        .or_else(|| origin.trim().strip_prefix("http://"))?;
+    let host = rest.split('/').next()?.trim();
+    (!host.is_empty()).then_some(host)
+}
+
+/// Validates WebSocket `Origin` to prevent Cross-Site WebSocket Hijacking (CSWSH).
+fn validate_ws_origin(state: &AppState, headers: &HeaderMap) -> Result<(), ApiError> {
+    let origin = headers
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    if let Some(allowed) = state.allowed_origin.as_deref() {
+        let Some(origin) = origin else {
+            return Err(ApiError::forbidden("Brak wymaganego nagłówka Origin."));
+        };
+        if normalize_origin(origin) != normalize_origin(allowed) {
+            return Err(ApiError::forbidden("Niedozwolony Origin dla połączenia WebSocket."));
+        }
+        return Ok(());
+    }
+
+    // Even without ALLOWED_ORIGIN configured, reject cross-host browser Origin headers.
+    if let Some(origin) = origin {
+        let Some(origin_host) = extract_origin_host(origin) else {
+            return Err(ApiError::forbidden("Nieprawidłowy nagłówek Origin."));
+        };
+        let req_host = headers
+            .get("x-forwarded-host")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.split(',').next())
+            .or_else(|| headers.get(header::HOST).and_then(|v| v.to_str().ok()))
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if let Some(host) = req_host
+            && !origin_host.eq_ignore_ascii_case(host)
+        {
+            return Err(ApiError::forbidden("Niedozwolony Origin dla połączenia WebSocket."));
+        }
+    }
+    Ok(())
 }
 
 fn extract_session_token(headers: &HeaderMap) -> Option<String> {
@@ -239,8 +374,18 @@ struct LoginRequest {
 
 async fn api_login(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(req): Json<LoginRequest>,
 ) -> Result<Response, ApiError> {
+    let client_ip = extract_client_ip(&headers);
+    if !state.login_limiter.check_and_record(&client_ip) {
+        warn!(client_ip = %client_ip, "Login rate limit exceeded");
+        return Err(ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Zbyt wiele prób logowania. Spróbuj ponownie za minutę.",
+        ));
+    }
+
     let db = state.db.clone();
     let username = req.username;
     let password = req.password;
@@ -557,7 +702,7 @@ async fn api_ingest_rolls(
         .get(ROLL_TOKEN_HEADER)
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default();
-    if provided != expected {
+    if !constant_time_eq(provided.as_bytes(), expected.as_bytes()) {
         return Err(ApiError::unauthorized("Nieprawidłowy token rzutów."));
     }
 
@@ -589,11 +734,15 @@ async fn ws_player(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
+    validate_ws_origin(&state, &headers)?;
     let account = require_account(&state, &headers)?;
     if account.role != AccountRole::Player {
         return Err(ApiError::forbidden("Endpoint tylko dla kont graczy."));
     }
-    Ok(ws.on_upgrade(move |socket| handle_player_socket(socket, state, account)))
+    Ok(ws
+        .max_message_size(MAX_PAYLOAD_BYTES)
+        .max_frame_size(MAX_PAYLOAD_BYTES)
+        .on_upgrade(move |socket| handle_player_socket(socket, state, account)))
 }
 
 async fn handle_player_socket(socket: WebSocket, state: AppState, account: AccountRecord) {
@@ -889,8 +1038,12 @@ async fn ws_gm(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
+    validate_ws_origin(&state, &headers)?;
     let _gm = require_gm(&state, &headers)?;
-    Ok(ws.on_upgrade(move |socket| handle_gm_socket(socket, state)))
+    Ok(ws
+        .max_message_size(MAX_PAYLOAD_BYTES)
+        .max_frame_size(MAX_PAYLOAD_BYTES)
+        .on_upgrade(move |socket| handle_gm_socket(socket, state)))
 }
 
 async fn handle_gm_socket(socket: WebSocket, state: AppState) {

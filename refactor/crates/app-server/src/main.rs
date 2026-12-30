@@ -4,7 +4,7 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
-use app_server::{AppState, Database, Hub, build_router};
+use app_server::{AppState, Database, Hub, LoginRateLimiter, build_router};
 use tracing::{error, info};
 
 fn read_dotenv_map() -> std::collections::HashMap<String, String> {
@@ -67,6 +67,12 @@ async fn main() {
     if roll_token.is_none() {
         info!("ROLL20_TOKEN not set; POST /api/rolls is disabled");
     }
+    let allowed_origin = Some(env_or(&dotenv, "ALLOWED_ORIGIN", "")).filter(|o| !o.is_empty());
+    if let Some(ref origin) = allowed_origin {
+        info!(allowed_origin = %origin, "WebSocket Origin strictly pinned");
+    } else {
+        info!("ALLOWED_ORIGIN not set; WebSocket Origin will enforce same-host matching");
+    }
 
     let db = match Database::open(&db_path) {
         Ok(db) => db,
@@ -91,6 +97,8 @@ async fn main() {
         web_dir: web_dir.clone(),
         secure_cookies,
         roll_token,
+        allowed_origin,
+        login_limiter: LoginRateLimiter::new(),
     };
 
     let app = build_router(state);

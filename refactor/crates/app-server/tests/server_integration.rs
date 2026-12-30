@@ -2,7 +2,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use app_server::{AppState, Database, Hub, build_router};
+use app_server::{AppState, Database, Hub, LoginRateLimiter, MAX_PAYLOAD_BYTES, build_router};
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use futures_util::{SinkExt, StreamExt};
@@ -37,6 +37,8 @@ fn setup_state(label: &str) -> (AppState, PathBuf) {
         web_dir: PathBuf::from("./web"),
         secure_cookies: false,
         roll_token: Some(TEST_ROLL_TOKEN.to_string()),
+        allowed_origin: None,
+        login_limiter: LoginRateLimiter::new(),
     };
     (state, path)
 }
@@ -632,4 +634,99 @@ async fn roll20_ingest_requires_token_and_dedupes() {
 fn roll_feed_json_prefix_matches_html_host() {
     let json = serde_json::to_string(&ServerWsMessage::RollFeed { rolls: vec![] }).unwrap();
     assert!(json.starts_with(r#"{"type":"roll_feed""#), "{json}");
+}
+
+#[tokio::test]
+async fn security_login_rate_limit_ws_origin_and_payload_cap() {
+    let (mut state, db_path) = setup_state("security_hardening");
+    state.allowed_origin = Some("https://giera.example.com".to_string());
+    let app = build_router(state);
+
+    // 1) Login rate limiting per X-Forwarded-For IP (10 allowed, 11th returns 429)
+    for i in 0..11 {
+        let req = Request::builder()
+            .method("POST")
+            .uri("/api/login")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header("x-forwarded-for", "203.0.113.10")
+            .body(Body::from(
+                serde_json::json!({ "username": "gm", "password": "wrong" }).to_string(),
+            ))
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        if i < 10 {
+            assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        } else {
+            assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
+        }
+    }
+
+    // Different IP is unaffected and can log in cleanly
+    let ok_login = Request::builder()
+        .method("POST")
+        .uri("/api/login")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-forwarded-for", "203.0.113.11")
+        .body(Body::from(
+            serde_json::json!({ "username": "gm", "password": "gm_secret_123" }).to_string(),
+        ))
+        .unwrap();
+    let resp = app.clone().oneshot(ok_login).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let gm_cookie = resp
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+
+    // 2) HTTP body cap matches MAX_PAYLOAD_BYTES (oversized request rejected with 413)
+    let oversized = "x".repeat(MAX_PAYLOAD_BYTES + 1024);
+    let big_req = Request::builder()
+        .method("POST")
+        .uri("/api/rolls")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-roll-token", TEST_ROLL_TOKEN)
+        .body(Body::from(oversized))
+        .unwrap();
+    let resp = app.clone().oneshot(big_req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::PAYLOAD_TOO_LARGE);
+
+    // 3) WebSocket Origin check rejects missing or mismatched Origin with 403
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr: SocketAddr = listener.local_addr().unwrap();
+    let server_handle = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let ws_url = format!("ws://{addr}/ws/gm");
+    let mut bad_req = ws_url.clone().into_client_request().unwrap();
+    bad_req
+        .headers_mut()
+        .insert(header::COOKIE, gm_cookie.parse().unwrap());
+    bad_req
+        .headers_mut()
+        .insert(header::ORIGIN, "https://evil.example.net".parse().unwrap());
+    let bad_err = tokio_tungstenite::connect_async(bad_req).await.unwrap_err();
+    assert!(
+        format!("{bad_err}").contains("403"),
+        "expected 403 Forbidden for bad WS Origin, got: {bad_err}"
+    );
+
+    let mut ok_req = ws_url.into_client_request().unwrap();
+    ok_req
+        .headers_mut()
+        .insert(header::COOKIE, gm_cookie.parse().unwrap());
+    ok_req
+        .headers_mut()
+        .insert(header::ORIGIN, "https://giera.example.com".parse().unwrap());
+    let (mut ws_stream, _) = tokio_tungstenite::connect_async(ok_req).await.unwrap();
+    let _ = ws_stream.close(None).await;
+
+    server_handle.abort();
+    let _ = std::fs::remove_file(db_path);
 }
